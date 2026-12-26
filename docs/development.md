@@ -112,6 +112,7 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 2. 运行 `python3 scripts/preflight.py --tests` 与 `bash scripts/package.sh --test`，确认全部通过并记下产物 SHA-256。
 3. 检查签名状态；如需真机验证，通过应用中心手动安装 / 覆盖升级并逐项复验。
 4. 由人决定提交审核、面向用户发布或在 GitHub 创建 Release；AI 不代做发布决定。
+5. GitHub Release 规范：tag 与标题只用版本号（如 `v0.1.35`），标题不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容并附安装方式与运行要求；附件为 `com.silasspace.maibo-<version>.fpk`。
 
 ### 商店截图
 

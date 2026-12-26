@@ -40,4 +40,5 @@ bash scripts/package.sh --test              # 先跑全量回归再打包
 - 前端：切页同步 `?page=`（保留 `?theme=`）；只渲染当前可见页；`fetch` 超时 + 隐藏页暂停轮询；`prefers-reduced-motion` 关闭动效；面向用户的文案使用用户语言，不暴露内部路径 / 命令 / 规则 id。
 - 告警：9 条内置规则，默认值定义在 `package/app/maibo/rules.py`；事件与四态处置在 `alerts.py`；保留近 1 年、最多 5000 条。
 - fnOS 版本读取顺序：`TRIM_SYS_VERSION` → 官方 API `trim.system.getPlatformConfig`（token 从 `TRIM_API_TOKEN` 读取，不落盘）→ `/etc/os-release`。
+- GitHub Release：tag 与标题只用版本号 `v<version>`，不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容，附件为 `com.silasspace.maibo-<version>.fpk`。
 - 文档索引：`README.md`（English）/ `README.zh-CN.md`（中文）/ `docs/architecture.md` / `docs/data-sources.md` / `docs/ui-spec.md` / `docs/development.md` / `docs/roadmap.md` / `CHANGELOG.md`。
