@@ -1,6 +1,6 @@
 # Maibo · 脉搏
 
-[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![platform](https://img.shields.io/badge/platform-fnOS-lightgrey)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![platform](https://img.shields.io/badge/platform-fnOS-lightgrey) [![release](https://img.shields.io/github/v/release/Silas0x00/maibo?color=blue)](https://github.com/Silas0x00/maibo/releases)
 
 **A local-first system monitor for fnOS (飞牛 fnOS).**
 
