@@ -146,9 +146,6 @@ def history_columns(granularity):
     headers = ["时间（%s）" % tz_label()]
     for name, _avg, mx, mn in AGG_COLUMNS:
         label, unit = AGG_LABELS.get(name, (name, ""))
-        if name in ("cpu", "mem"):
-            # 历史表列名与导出列名对齐（mem → mem_pct 仅 samples 表如此，聚合表为 mem_*）
-            pass
         cols.append("%s_avg" % name)
         headers.append("%s均值（%s）" % (label, unit) if unit else "%s均值" % label)
         if mx:

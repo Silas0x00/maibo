@@ -25,6 +25,7 @@ jobs:
         run: python3 scripts/preflight.py
       - name: Regression tests
         run: |
+          python3 tests/test_0_2_backend.py
           python3 tests/test_alert_disposition.py
           python3 tests/test_parameter_iteration.py
           python3 tests/test_production_hardening.py
