@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: JS syntax
+        run: node --check package/app/www/maibo.js
+      - name: Preflight
+        run: python3 scripts/preflight.py
+      - name: Regression tests
+        run: |
+          python3 tests/test_alert_disposition.py
+          python3 tests/test_parameter_iteration.py
+          python3 tests/test_production_hardening.py
+          python3 tests/test_production_round.py
+          python3 tests/test_review_round.py
