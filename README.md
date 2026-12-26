@@ -1,5 +1,7 @@
 # Maibo · 脉搏
 
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![platform](https://img.shields.io/badge/platform-fnOS-lightgrey)
+
 **A local-first system monitor for fnOS (飞牛 fnOS).**
 
 English | [简体中文](README.zh-CN.md)

@@ -1,5 +1,7 @@
 # Maibo · 脉搏
 
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![platform](https://img.shields.io/badge/platform-fnOS-lightgrey)
+
 **飞牛 fnOS 上的本机系统监控应用。**
 
 [English](README.md) | 简体中文
