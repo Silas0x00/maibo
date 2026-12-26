@@ -1,0 +1,8 @@
+#!/bin/bash
+# 卸载前钩子：趁应用文件还在，先停掉服务。
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "$here/main" ]; then
+    "$here/main" stop >/dev/null 2>&1 || true
+fi
+exit 0

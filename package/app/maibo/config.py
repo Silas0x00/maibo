@@ -1,0 +1,195 @@
+"""路径、环境变量与用户设置。
+
+生产环境由 fnOS 注入 TRIM_APPDEST / TRIM_PKGETC / TRIM_PKGVAR / TRIM_PKGTMP；
+本地调试用 MAIBO_DEV=1 + MAIBO_DATA_DIR 指向临时目录，不触碰系统路径。
+"""
+import json
+import logging
+import os
+import tempfile
+import threading
+from pathlib import Path
+
+from .rules import sanitize_overrides
+
+log = logging.getLogger("maibo.config")
+
+DEFAULT_GATEWAY_PREFIX = "/app/com-silasspace-maibo"
+
+DEFAULT_SETTINGS = {
+    "version": 1,
+    "refresh_interval": 2,
+    "collect": {
+        "sensors": True,
+        "containers": True,
+        "smart": True,
+        "history": True,
+    },
+    "rule_overrides": {},
+}
+
+COLLECT_KEYS = ("sensors", "containers", "smart", "history")
+REFRESH_CHOICES = (1, 2, 5, 10)
+
+
+def _env_path(name, fallback):
+    value = os.environ.get(name)
+    return Path(value) if value else Path(fallback)
+
+
+class Paths:
+    """应用运行时用到的全部目录与文件。"""
+
+    def __init__(self, appdest=None, etcdir=None, vardir=None, tmpdir=None,
+                 proc_root=None, sys_root=None, etc_root=None,
+                 vol_root=None, run_root=None,
+                 socket_path=None, docker_sock=None, gateway_prefix=None,
+                 dev=None):
+        here = Path(__file__).resolve().parent          # app/maibo
+        app_root = here.parent                          # app
+        data_dir = os.environ.get("MAIBO_DATA_DIR")
+        self.dev = dev if dev is not None else os.environ.get("MAIBO_DEV") == "1"
+
+        if appdest is not None:
+            self.appdest = Path(appdest)
+        elif os.environ.get("TRIM_APPDEST"):
+            self.appdest = Path(os.environ["TRIM_APPDEST"])
+        else:
+            self.appdest = app_root
+
+        if etcdir is not None:
+            self.etcdir = Path(etcdir)
+        elif data_dir:
+            self.etcdir = Path(data_dir) / "etc"
+        else:
+            self.etcdir = _env_path("TRIM_PKGETC", self.appdest / "etc")
+
+        if vardir is not None:
+            self.vardir = Path(vardir)
+        elif data_dir:
+            self.vardir = Path(data_dir) / "var"
+        else:
+            self.vardir = _env_path("TRIM_PKGVAR", self.appdest / "var")
+
+        if tmpdir is not None:
+            self.tmpdir = Path(tmpdir)
+        elif data_dir:
+            self.tmpdir = Path(data_dir) / "tmp"
+        else:
+            self.tmpdir = _env_path("TRIM_PKGTMP", self.appdest / "tmp")
+
+        self.www_dir = app_root / "www"
+        self.settings_path = self.etcdir / "config.json"
+        self.db_path = self.vardir / "maibo.db"
+        self.log_path = self.vardir / "app.log"
+        self.socket_path = Path(socket_path) if socket_path else Path(
+            os.environ.get("SOCKET_PATH", str(self.appdest / "app.sock")))
+        self.gateway_prefix = gateway_prefix or os.environ.get(
+            "GATEWAY_PREFIX", DEFAULT_GATEWAY_PREFIX)
+
+        # 数据来源根目录：便于测试时替换为夹具目录
+        self.proc = Path(proc_root) if proc_root else Path(
+            os.environ.get("MAIBO_PROC_ROOT", "/proc"))
+        self.sys = Path(sys_root) if sys_root else Path(
+            os.environ.get("MAIBO_SYS_ROOT", "/sys"))
+        self.etc = Path(etc_root) if etc_root else Path(
+            os.environ.get("MAIBO_ETC_ROOT", "/etc"))
+        # 仅测试用：把 /volN 挂载点映射到夹具目录，生产保持 /
+        self.vol_root = Path(vol_root) if vol_root else Path(
+            os.environ.get("MAIBO_VOL_ROOT", "/"))
+        self.run = Path(run_root) if run_root else Path(
+            os.environ.get("MAIBO_RUN_ROOT", "/run"))
+        self.docker_sock = docker_sock or os.environ.get(
+            "MAIBO_DOCKER_SOCK", "/var/run/docker.sock")
+
+    def ensure_dirs(self):
+        for d in (self.etcdir, self.vardir, self.tmpdir):
+            d.mkdir(parents=True, exist_ok=True)
+
+
+def sanitize_settings(raw, base=None):
+    """把任意输入收敛成合法设置；非法字段抛 ValueError。"""
+    if base is None:
+        base = json.loads(json.dumps(DEFAULT_SETTINGS))
+    if not isinstance(raw, dict):
+        raise ValueError("设置必须是 JSON 对象")
+    out = json.loads(json.dumps(base))
+
+    if "refresh_interval" in raw:
+        val = raw["refresh_interval"]
+        if isinstance(val, bool) or not isinstance(val, int) or val not in REFRESH_CHOICES:
+            raise ValueError("刷新间隔只能是 1 / 2 / 5 / 10 秒")
+        out["refresh_interval"] = val
+
+    if "collect" in raw:
+        collect = raw["collect"]
+        if not isinstance(collect, dict):
+            raise ValueError("collect 必须是对象")
+        for key, val in collect.items():
+            if key not in COLLECT_KEYS:
+                raise ValueError("未知的采集开关：%s" % key)
+            if not isinstance(val, bool):
+                raise ValueError("采集开关必须是布尔值：%s" % key)
+            out["collect"][key] = val
+
+    if "rule_overrides" in raw:
+        out["rule_overrides"] = sanitize_overrides(raw["rule_overrides"])
+
+    # version 由本函数自行写入；读回文件时允许出现，但忽略其值
+    unknown = set(raw) - {"version", "refresh_interval", "collect", "rule_overrides"}
+    if unknown:
+        raise ValueError("未知的设置项：%s" % ", ".join(sorted(unknown)))
+
+    out["version"] = 1
+    return out
+
+
+class SettingsStore:
+    """线程安全的 config.json 读写（配置目录，权限 0600）。"""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._data = None
+
+    def load(self):
+        with self._lock:
+            if self._data is None:
+                self._data = self._read()
+            return json.loads(json.dumps(self._data))
+
+    def _read(self):
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            return sanitize_settings(raw)
+        except FileNotFoundError:
+            return json.loads(json.dumps(DEFAULT_SETTINGS))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            log.warning("读取设置失败，已恢复默认值：%s", exc)
+            return json.loads(json.dumps(DEFAULT_SETTINGS))
+
+    def update(self, patch):
+        with self._lock:
+            if self._data is None:
+                self._data = self._read()
+            new_data = sanitize_settings(patch, base=self._data)
+            self._write(new_data)
+            self._data = new_data
+            return json.loads(json.dumps(new_data))
+
+    def _write(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".config.", dir=str(self.path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, self.path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise

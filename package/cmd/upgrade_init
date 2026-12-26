@@ -1,0 +1,12 @@
+#!/bin/bash
+# 升级前钩子：备份配置到持久数据目录，防止升级过程丢失。
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+mkdir -p "$var" 2>/dev/null || true
+if [ -r "$etc/config.json" ]; then
+    cp -f "$etc/config.json" "$var/config.backup.json" 2>/dev/null || true
+fi
+exit 0

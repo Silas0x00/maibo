@@ -1,0 +1,8 @@
+{
+  "defaults": {
+    "run-as": "package"
+  },
+  "username": "maibo",
+  "groupname": "maibo",
+  "join-groups": ["docker"]
+}

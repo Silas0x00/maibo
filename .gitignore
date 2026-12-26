@@ -1,0 +1,16 @@
+# local / tooling
+.tmp/
+.DS_Store
+__pycache__/
+*.pyc
+
+# local signing material (never commit)
+developer.crt
+
+# build artifacts and old prototypes stay local
+dist/
+design/
+
+# packaging leftovers
+/app.tgz
+/config/
