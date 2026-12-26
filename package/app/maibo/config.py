@@ -16,9 +16,13 @@ log = logging.getLogger("maibo.config")
 
 DEFAULT_GATEWAY_PREFIX = "/app/com-silasspace-maibo"
 
+CONFIG_VERSION = 2
+
 DEFAULT_SETTINGS = {
     "version": 1,
+    "config_version": CONFIG_VERSION,
     "refresh_interval": 2,
+    "alert_profile": "quiet",
     "collect": {
         "sensors": True,
         "containers": True,
@@ -30,6 +34,8 @@ DEFAULT_SETTINGS = {
 
 COLLECT_KEYS = ("sensors", "containers", "smart", "history")
 REFRESH_CHOICES = (1, 2, 5, 10)
+ALERT_PROFILES = ("quiet", "standard")
+ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
 
 
 def _env_path(name, fallback):
@@ -135,12 +141,20 @@ def sanitize_settings(raw, base=None):
     if "rule_overrides" in raw:
         out["rule_overrides"] = sanitize_overrides(raw["rule_overrides"])
 
-    # version 由本函数自行写入；读回文件时允许出现，但忽略其值
-    unknown = set(raw) - {"version", "refresh_interval", "collect", "rule_overrides"}
+    if "alert_profile" in raw:
+        val = raw["alert_profile"]
+        if not isinstance(val, str) or val not in ALERT_PROFILES:
+            raise ValueError("提醒档位只能是 安静 / 标准")
+        out["alert_profile"] = val
+
+    # version / config_version 由本函数自行写入；读回文件时允许出现，但忽略其值
+    unknown = set(raw) - {"version", "config_version", "refresh_interval",
+                          "collect", "rule_overrides", "alert_profile"}
     if unknown:
         raise ValueError("未知的设置项：%s" % ", ".join(sorted(unknown)))
 
     out["version"] = 1
+    out["config_version"] = CONFIG_VERSION
     return out
 
 

@@ -15,34 +15,37 @@ from pathlib import Path
 GROUPS = [
     {"key": "history", "label": "历史采样"},
     {"key": "alerts", "label": "告警记录"},
+    {"key": "events", "label": "系统事件"},
 ]
 
 # ts 为该表用来计算时间跨度的列；None 表示不计算（如 meta）
 TABLE_SPECS = [
     {"key": "samples", "group": "history", "label": "原始采样",
-     "retention": "保留 48 小时", "ts": "ts"},
+     "retention": "保留 48 小时", "ts": "ts", "clear": "history"},
     {"key": "minutes", "group": "history", "label": "1 分钟聚合",
-     "retention": "保留 30 天", "ts": "ts"},
+     "retention": "保留 30 天", "ts": "ts", "clear": "history"},
     {"key": "hours", "group": "history", "label": "小时聚合",
-     "retention": "保留 1 年", "ts": "ts"},
+     "retention": "保留 1 年", "ts": "ts", "clear": "history"},
     {"key": "days", "group": "history", "label": "日聚合",
-     "retention": "保留 1 年", "ts": "ts"},
+     "retention": "保留 1 年", "ts": "ts", "clear": "history"},
     {"key": "sensor_minutes", "group": "history", "label": "传感器分钟聚合",
-     "retention": "保留 48 小时", "ts": "ts"},
+     "retention": "保留 48 小时", "ts": "ts", "clear": "history"},
     {"key": "sensor_hours", "group": "history", "label": "传感器小时聚合",
-     "retention": "保留 1 年", "ts": "ts"},
+     "retention": "保留 1 年", "ts": "ts", "clear": "history"},
     {"key": "meta", "group": "history", "label": "运行元数据",
-     "retention": "清空历史时重置", "ts": None},
+     "retention": "清空历史时重置（重启基准保留）", "ts": None, "clear": "history"},
     {"key": "alert_events", "group": "alerts", "label": "告警记录",
-     "retention": "保留近 1 年 · 最多 5000 条", "ts": "started_at"},
+     "retention": "保留近 1 年 · 最多 5000 条", "ts": "started_at", "clear": "alerts"},
     {"key": "alert_daily", "group": "alerts", "label": "每日告警计数",
-     "retention": "随告警记录清理", "ts": "day_ts"},
+     "retention": "随告警记录清理", "ts": "day_ts", "clear": "alerts"},
     {"key": "alert_reads", "group": "alerts", "label": "已读状态",
-     "retention": "随告警记录清理", "ts": "read_at"},
+     "retention": "随告警记录清理", "ts": "read_at", "clear": "reads"},
     {"key": "alert_acks", "group": "alerts", "label": "处置状态",
-     "retention": "随告警记录清理", "ts": "updated_at"},
+     "retention": "随告警记录清理", "ts": "updated_at", "clear": "alerts"},
     {"key": "alert_snoozes", "group": "alerts", "label": "稍后提醒",
-     "retention": "随告警记录清理", "ts": "created_at"},
+     "retention": "随告警记录清理", "ts": "created_at", "clear": "alerts"},
+    {"key": "system_events", "group": "events", "label": "系统事件",
+     "retention": "保留近 1 年 · 最多 1000 条", "ts": "created_at", "clear": "events"},
 ]
 
 
@@ -112,17 +115,22 @@ def build_data_stats(db_path, log_path, now=None):
         for spec in TABLE_SPECS:
             table = spec["key"]
             ts_col = spec["ts"]
-            if ts_col:
-                row = conn.execute(
-                    "SELECT COUNT(*), MIN(%s), MAX(%s) FROM %s" %
-                    (ts_col, ts_col, table)).fetchone()
-            else:
-                row = conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()
-                row = (row[0], None, None)
+            try:
+                if ts_col:
+                    row = conn.execute(
+                        "SELECT COUNT(*), MIN(%s), MAX(%s) FROM %s" %
+                        (ts_col, ts_col, table)).fetchone()
+                else:
+                    row = conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()
+                    row = (row[0], None, None)
+            except sqlite3.Error:
+                # 旧库尚未建某张表时按空表显示，不让整个统计失败
+                row = (0, None, None)
             table_stats[table] = {
                 "key": table,
                 "label": spec["label"],
                 "retention": spec["retention"],
+                "clear": spec.get("clear"),
                 "rows": int(row[0] or 0),
                 "bytes": int(dbstat.get(table, 0)) if dbstat is not None else None,
                 "first_ts": int(row[1]) if row[1] is not None else None,

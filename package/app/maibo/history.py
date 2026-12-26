@@ -14,6 +14,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .schema import run_migrations
+
 log = logging.getLogger("maibo.history")
 
 MIB = 1024 * 1024
@@ -225,6 +227,56 @@ class History:
                                     "ALTER TABLE %s ADD COLUMN %s REAL" % (table, col))
                 except sqlite3.Error:
                     pass
+        try:
+            run_migrations(self._conn)
+        except sqlite3.Error as exc:
+            log.warning("历史库结构迁移失败：%s", exc)
+
+    def get_meta(self, key, default=None):
+        """读取通用元数据（如 last_boot_time）；失败返回默认值。"""
+        try:
+            with self._lock:
+                row = self._conn.execute(
+                    "SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            return row[0] if row and row[0] is not None else default
+        except sqlite3.Error:
+            return default
+
+    def set_meta(self, key, value):
+        """写入通用元数据（不随清空历史重置）。"""
+        try:
+            with self._lock:
+                with self._conn:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+                        (key, str(value)))
+            return True
+        except sqlite3.Error as exc:
+            log.warning("写入元数据失败（%s）：%s", key, exc)
+            return False
+
+    def export_aggregates(self, granularity, max_rows=50000, now=None):
+        """读取历史聚合表用于 CSV 导出（最常用的分钟 / 小时 / 日，不导原始秒样本）。"""
+        table = {"minute": "minutes", "hour": "hours", "day": "days"}.get(granularity)
+        if not table:
+            raise ValueError("granularity 只能是 minute / hour / day")
+        try:
+            max_rows = max(1, min(50000, int(max_rows)))
+        except (TypeError, ValueError):
+            max_rows = 50000
+        try:
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM %s ORDER BY ts DESC LIMIT ?" % table,
+                    (max_rows + 1,)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("读取历史聚合用于导出失败：%s", exc)
+            raise
+        truncated = len(rows) > max_rows
+        rows = rows[:max_rows]
+        rows.reverse()
+        return {"rows": [dict(r) for r in rows], "truncated": truncated,
+                "granularity": granularity, "limit": max_rows}
 
     def _load_first_ts(self):
         try:

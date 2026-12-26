@@ -8,15 +8,42 @@ from collections import deque
 from . import VERSION
 from .alerts import AlertEngine
 from .collectors import (CoreCollector, common_port_usage,
-                         read_listening_ports, read_services,
-                         read_socket_units, scan_socket_inodes)
+                         read_failed_services, read_listening_ports,
+                         read_services, read_socket_units, scan_socket_inodes)
 from .config import Paths, SettingsStore
 from .datastats import build_data_stats
 from .docker_client import (DockerClient, DockerPoller, SPARK_SECONDS,
                             resample_spark)
+from .events import SystemEvents
+from .exports import export_alerts_csv, export_history_csv
 from .history import History
+from .judgment import build_judgment
 
 log = logging.getLogger("maibo.engine")
+
+SYNC_ACTION_LABELS = {
+    "recovery": "重建",
+    "resync": "重新同步",
+    "reshape": "扩容 / 形态调整",
+    "check": "一致性检查",
+    "repair": "修复",
+}
+
+
+def _fmt_uptime(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "不到 1 分钟"
+    minutes = seconds // 60
+    if minutes < 60:
+        return "%d 分钟" % minutes
+    hours = minutes // 60
+    if hours < 24:
+        rest = minutes % 60
+        return "%d 小时%s" % (hours, (" %d 分钟" % rest) if rest else "")
+    days = hours // 24
+    rest_h = hours % 24
+    return "%d 天%s" % (days, (" %d 小时" % rest_h) if rest_h else "")
 
 
 class Monitor:
@@ -25,9 +52,16 @@ class Monitor:
         self.settings = settings
         self.collector = CoreCollector(paths)
         self.history = History(paths.db_path)
-        self.alerts = AlertEngine(paths.db_path)
+        self.events = SystemEvents(paths.db_path)
         try:
-            self.alerts.set_rules(settings.load().get("rule_overrides"))
+            initial = settings.load() or {}
+        except Exception:
+            initial = {}
+        profile = initial.get("alert_profile") or "quiet"
+        self.alerts = AlertEngine(paths.db_path, on_event=self.events.record_alert,
+                                  profile=profile)
+        try:
+            self.alerts.set_rules(initial.get("rule_overrides"), profile)
         except Exception:
             log.exception("初始化告警规则失败，使用默认规则")
         self.docker_client = DockerClient(paths.docker_sock)
@@ -54,6 +88,11 @@ class Monitor:
         self._trend_ts = 0
         self._alerts_cache = None
         self._alerts_ts = 0
+        self._events_cache = None
+        self._events_ts = 0
+        self._failed_units = []
+        self._failed_error = None
+        self._array_state = {}
         self._tick_count = 0
         self._started_at = int(time.time())
 
@@ -66,10 +105,14 @@ class Monitor:
             return True
 
     def apply_settings(self, settings):
-        """设置变更后热更新依赖的状态（目前是告警规则覆盖值）。"""
-        self.alerts.set_rules((settings or {}).get("rule_overrides") or {})
+        """设置变更后热更新依赖的状态（告警规则覆盖值与提醒档位）。"""
+        settings = settings or {}
+        self.alerts.set_rules(settings.get("rule_overrides") or {},
+                              settings.get("alert_profile") or "quiet")
         self._alerts_ts = 0
         self._alerts_cache = None
+        self._events_ts = 0
+        self._events_cache = None
 
     def set_alert_state(self, event_id, state, user=None, snooze_minutes=None):
         res = self.alerts.set_event_state(event_id, state, user=user,
@@ -87,17 +130,25 @@ class Monitor:
         return self.alerts.heatmap(year=year, monitored_since=since)
 
     def clear_data(self, scope):
-        """清空应用自己的数据：alerts / history / reads。只操作本地 SQLite。"""
+        """清空应用自己的数据：alerts / history / reads / events。只操作本地 SQLite。"""
         if scope == "alerts":
             res = self.alerts.clear_all()
+            try:
+                res["events"] = self.events.clear_alerts()
+            except Exception:
+                log.exception("清理告警来源系统事件失败")
         elif scope == "history":
             res = self.history.clear_all()
         elif scope == "reads":
             res = self.alerts.clear_reads()
+        elif scope == "events":
+            res = self.events.clear_all()
         else:
-            raise ValueError("scope 只能是 alerts / history / reads")
+            raise ValueError("scope 只能是 alerts / history / reads / events")
         self._alerts_cache = None
         self._alerts_ts = 0
+        self._events_ts = 0
+        self._events_cache = None
         self._totals_cache = None
         self._totals_ts = 0
         self._trend_cache = None
@@ -146,6 +197,10 @@ class Monitor:
             self.alerts.close()
         except Exception:
             pass
+        try:
+            self.events.close()
+        except Exception:
+            pass
 
     # ---------- 线程 ----------
 
@@ -184,6 +239,10 @@ class Monitor:
             self.alerts.on_sample(sample, docker_snap if docker_snap.get("available") else None, now)
         except Exception:
             log.exception("告警评估异常")
+        try:
+            self._check_system_state(sample, now)
+        except Exception:
+            log.exception("系统事件检查异常")
         snap = self._build_snapshot(sample, docker_snap, settings, now)
         with self._lock:
             self._snapshot = snap
@@ -197,6 +256,99 @@ class Monitor:
                      sample.get("sensors", {}).get("count", 0),
                      sample.get("processes", {}).get("total", 0),
                      "on" if docker_snap.get("available") else "off")
+
+    def _check_system_state(self, sample, now):
+        """意外重启与阵列状态变化写入系统事件（首次观测只建基准，不产生事件）。"""
+        self._check_boot(sample, now)
+        self._check_arrays(sample, now)
+
+    def _check_boot(self, sample, now):
+        host = (sample or {}).get("host") or {}
+        boot = host.get("boot_time")
+        if boot is None:
+            return
+        boot = int(boot)
+        prev_raw = self.history.get_meta("last_boot_time")
+        if prev_raw is None:
+            self.history.set_meta("last_boot_time", str(boot))
+            return
+        try:
+            prev = int(float(prev_raw))
+        except (TypeError, ValueError):
+            prev = boot
+        if boot > prev + 30:
+            detail = "检测到本机重新启动"
+            up = host.get("uptime")
+            if up is not None:
+                detail += "，当前已运行 %s" % _fmt_uptime(up)
+            self.events.add("reboot", "系统已重启", detail=detail, level="info",
+                            entity_kind="host", entity_id="host", now=int(now))
+            self.history.set_meta("last_boot_time", str(boot))
+            self._events_ts = 0
+            self._events_cache = None
+        elif boot < prev - 30:
+            # 系统时间 / 时钟源被调整：只更新基准，不误报重启
+            self.history.set_meta("last_boot_time", str(boot))
+
+    def _check_arrays(self, sample, now):
+        arrays = ((sample or {}).get("storage") or {}).get("arrays") or []
+        cur = {}
+        for a in arrays:
+            name = a.get("name")
+            if not name:
+                continue
+            sync = a.get("sync") or {}
+            cur[name] = {
+                "degraded": bool(a.get("degraded")),
+                "action": sync.get("action") or None,
+                "label": a.get("raid_label") or a.get("level_label") or a.get("level") or "阵列",
+            }
+        if not self._array_state:
+            self._array_state = cur
+            return
+        changed = False
+        now_i = int(now)
+        for name, st in cur.items():
+            prev = self._array_state.get(name)
+            if prev is None:
+                continue
+            label = st.get("label") or "阵列"
+            subject = "%s（%s）" % (name, label)
+            if st["degraded"] and not prev["degraded"]:
+                self.events.add(
+                    "array_degraded", "阵列降级 · %s" % subject,
+                    detail="阵列 %s 进入降级状态，请优先备份并检查故障盘。" % name,
+                    level="alert", severity="critical", subject=subject,
+                    entity_kind="array", entity_id=name, now=now_i)
+                changed = True
+            elif prev["degraded"] and not st["degraded"]:
+                self.events.add(
+                    "array_recovered", "阵列已恢复 · %s" % subject,
+                    detail="阵列 %s 已恢复正常状态。" % name, level="info",
+                    subject=subject, entity_kind="array", entity_id=name, now=now_i)
+                changed = True
+            cur_sync = bool(st["action"])
+            prev_sync = bool(prev["action"])
+            if cur_sync and not prev_sync:
+                action_label = SYNC_ACTION_LABELS.get(st["action"], st["action"])
+                self.events.add(
+                    "array_sync_start", "阵列开始同步 · %s" % subject,
+                    detail="阵列 %s 开始%s。" % (name, action_label), level="info",
+                    subject=subject, entity_kind="array", entity_id=name, now=now_i)
+                changed = True
+            elif prev_sync and not cur_sync:
+                self.events.add(
+                    "array_sync_done", "阵列同步完成 · %s" % subject,
+                    detail="阵列 %s 的同步 / 检查任务已结束。" % name, level="info",
+                    subject=subject, entity_kind="array", entity_id=name, now=now_i)
+                changed = True
+        for name in list(self._array_state.keys()):
+            if name not in cur:
+                self._array_state.pop(name, None)
+        self._array_state = cur
+        if changed:
+            self._events_ts = 0
+            self._events_cache = None
 
     def _record_proc_sparks(self, sample, now):
         """每 5 秒记录一次 top 进程的 CPU / 内存，供详情抽屉画近 1 小时趋势。"""
@@ -249,13 +401,17 @@ class Monitor:
                     with self._lock:
                         self._services = None
                         self._services_error = "已在设置中关闭"
+                        self._failed_units = []
                     self._services_checked = 0
                 elif now - self._services_checked >= 30:
                     self._services_checked = now
                     services = read_services()
+                    failed = read_failed_services() if services is not None else None
                     with self._lock:
                         self._services = services
                         self._services_error = None if services is not None else "系统服务列表不可用或无权查询"
+                        self._failed_units = failed or []
+                        self._failed_error = None if failed is not None else "系统服务列表不可用或无权查询"
             except Exception:
                 log.exception("辅助采集异常")
             self._stop.wait(5)
@@ -512,7 +668,16 @@ class Monitor:
                 }
         storage["system_io"] = system_io
 
+        if self._events_cache is None or now - self._events_ts >= 5:
+            self._events_cache = self.events.recent(limit=5, now=now_i)
+            self._events_ts = now
+        with self._lock:
+            failed_units = [dict(x) for x in (self._failed_units or [])]
         capabilities = self._build_capabilities(sample, docker_snap, services, ports)
+        judgment = build_judgment(
+            sample, alerts_data, capabilities, self._events_cache,
+            failed_units=failed_units, now=now_i,
+            first_sample_ts=totals.get("first_sample_ts"))
         sn = {
             "loading": False,
             "ts": now_i,
@@ -533,6 +698,8 @@ class Monitor:
                 "items": services or [],
                 "count": len(services) if services is not None else 0,
                 "error": self._services_error,
+                "failed_items": failed_units,
+                "failed_count": len(failed_units),
             },
             "ports": ports,
             "ports_total": len(ports),
@@ -549,6 +716,7 @@ class Monitor:
                 "pending_count": alerts_data.get("pending_count", 0),
                 "recently_recovered": alerts_data.get("recently_recovered", []),
             },
+            "judgment": judgment,
             "capabilities": capabilities,
             "settings": settings,
             "totals": {
@@ -571,9 +739,73 @@ class Monitor:
         return self.history.query_history(range_key, page=page)
 
     def alerts_query(self, days=30, limit=100, offset=0, date=None, rules=None, month=None,
-                     year=None):
+                     year=None, only_call=False):
         return self.alerts.summary(days=days, limit=limit, offset=offset, date=date,
-                                   rules=rules, month=month, year=year)
+                                   rules=rules, month=month, year=year,
+                                   only_call=only_call)
+
+    def events_query(self, limit=50, since=None):
+        return self.events.query(limit=limit, since=since)
+
+    def alerts_export(self, days=30, date=None, rules=None, month=None, year=None,
+                      only_call=False, now=None):
+        """按当前告警页筛选导出 CSV（与页面同源同一套过滤）。"""
+        now_i = int(now or time.time())
+        res = self.alerts.export_events(
+            days=days, date=date, rules=rules, month=month, year=year,
+            only_call=only_call, now=now_i, max_rows=5000)
+        events = res.get("events") or []
+        rule_names = {r["id"]: r["name"] for r in self.alerts.rules()}
+        for ev in events:
+            ev["rule_name"] = rule_names.get(ev.get("rule"), ev.get("rule"))
+        parts = []
+        if date:
+            parts.append("日期 %s" % date)
+        elif month:
+            parts.append("月份 %s" % month)
+        elif year:
+            parts.append("年份 %s" % year)
+        else:
+            parts.append("近 %d 天" % int(days))
+        if rules:
+            names = [rule_names.get(r, r) for r in rules]
+            parts.append("规则：" + "、".join(names))
+        if only_call:
+            parts.append("只看会叫我")
+        scope = " · ".join(parts)
+        body = export_alerts_csv(events, scope, now=now_i,
+                                 truncated=bool(res.get("truncated")), limit=5000)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now_i))
+        return {
+            "body": body,
+            "rows": int(res.get("rows") or 0),
+            "filtered_total": int(res.get("filtered_total") or 0),
+            "truncated": bool(res.get("truncated")),
+            "scope": scope,
+            "filename": "maibo-alerts-%s.csv" % stamp,
+        }
+
+    def history_export(self, granularity="hour", now=None):
+        """导出历史聚合（1 分钟 / 1 小时 / 日，不导出 48 小时原始秒样本）。"""
+        if granularity not in ("minute", "hour", "day"):
+            raise ValueError("granularity 只能是 minute / hour / day")
+        now_i = int(now or time.time())
+        res = self.history.export_aggregates(granularity, max_rows=50000)
+        labels = {"minute": "1 分钟聚合", "hour": "1 小时聚合", "day": "日聚合"}
+        retention = {"minute": "保留近 30 天", "hour": "保留近 1 年", "day": "保留近 1 年"}
+        scope = "%s · %s" % (labels[granularity], retention[granularity])
+        rows = res.get("rows") or []
+        body = export_history_csv(rows, granularity, scope, now=now_i,
+                                  truncated=bool(res.get("truncated")),
+                                  limit=int(res.get("limit") or 50000))
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now_i))
+        return {
+            "body": body,
+            "rows": len(rows),
+            "truncated": bool(res.get("truncated")),
+            "scope": scope,
+            "filename": "maibo-history-%s-%s.csv" % (granularity, stamp),
+        }
 
     def notifications(self, limit=50, offset=0):
         return self.alerts.notifications(limit=limit, offset=offset)

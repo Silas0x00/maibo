@@ -90,6 +90,9 @@ class DockerClient:
     def stats(self, container_id, timeout=3.0):
         return self._get("/containers/%s/stats?stream=false" % container_id, timeout=timeout)
 
+    def inspect(self, container_id, timeout=2.5):
+        return self._get("/containers/%s/json" % container_id, timeout=timeout)
+
 
 def _calc_cpu(stats):
     try:
@@ -152,6 +155,30 @@ def _calc_blkio(stats):
     return (read_b, write_b) if seen else (None, None)
 
 
+def _extract_inspect(data):
+    """只提取诊断所需的白名单字段（不落 env / 命令行等敏感内容）。"""
+    if not isinstance(data, dict):
+        return {}
+    state = data.get("State") or {}
+    health = state.get("Health") or {}
+    hostcfg = data.get("HostConfig") or {}
+    rp = hostcfg.get("RestartPolicy") or {}
+    out = {
+        "restart_count": data.get("RestartCount"),
+        "oom_killed": state.get("OOMKilled"),
+        "exit_code": state.get("ExitCode"),
+        "started_at": state.get("StartedAt"),
+        "health": health.get("Status") if isinstance(health, dict) else None,
+        "restart_policy": rp.get("Name"),
+        "restart_max_retries": rp.get("MaximumRetryCount"),
+    }
+    for k in ("restart_count", "oom_killed", "exit_code", "started_at",
+              "health", "restart_policy", "restart_max_retries"):
+        if isinstance(out.get(k), (dict, list)):
+            out[k] = None
+    return out
+
+
 def _container_item(c, stats):
     name = (c.get("Names") or ["未命名"])[0].lstrip("/")
     cid = c.get("Id") or ""
@@ -183,6 +210,15 @@ def _container_item(c, stats):
         "disk_write_bytes": None,
         "disk_read_mbps": None,
         "disk_write_mbps": None,
+        "net_rx_mbps": None,
+        "net_tx_mbps": None,
+        "restart_count": None,
+        "oom_killed": None,
+        "exit_code": None,
+        "started_at": None,
+        "health": None,
+        "restart_policy": None,
+        "restart_max_retries": None,
     }
     if stats:
         item["cpu_pct"] = _calc_cpu(stats)
@@ -216,6 +252,7 @@ class DockerPoller:
         self._data = self._empty("尚未读取")
         self._sparks = {}   # container id -> deque[(ts, cpu_pct, mem_bytes)]
         self._io_prev = {}  # container id -> (ts, read_bytes, write_bytes)
+        self._net_prev = {}  # container id -> (ts, net_rx, net_tx)
         self._first_seen = {}
         self._last_err_key = None
         self._last_err_ts = 0.0
@@ -276,6 +313,7 @@ class DockerPoller:
                     self._data = self._empty("已在设置中关闭")
                 self._sparks.clear()
                 self._io_prev.clear()
+                self._net_prev.clear()
             self._stop.wait(self.interval)
 
     def poll_once(self, now=None):
@@ -284,19 +322,34 @@ class DockerPoller:
             raw = self.client.containers()
             running = [c for c in raw if (c.get("State") or "").lower() == "running"]
             stats_map = {}
-            if running:
-                with ThreadPoolExecutor(max_workers=min(4, len(running))) as pool:
+            inspect_map = {}
+            if raw:
+                inspect_fn = getattr(self.client, "inspect", None)
+                with ThreadPoolExecutor(max_workers=min(6, max(1, len(raw)))) as pool:
                     futures = {}
-                    for c in running:
+                    for c in raw:
                         cid = c.get("Id") or ""
-                        if cid:
-                            futures[cid] = pool.submit(self.client.stats, cid)
-                    for cid, fut in futures.items():
+                        if not cid:
+                            continue
+                        if callable(inspect_fn):
+                            futures[("i", cid)] = pool.submit(inspect_fn, cid)
+                        if (c.get("State") or "").lower() == "running":
+                            futures[("s", cid)] = pool.submit(self.client.stats, cid)
+                    for (kind, cid), fut in futures.items():
                         try:
-                            stats_map[cid] = fut.result(timeout=4)
+                            val = fut.result(timeout=4)
                         except Exception:
-                            stats_map[cid] = None
-            items = [_container_item(c, stats_map.get(c.get("Id") or "")) for c in raw]
+                            val = None
+                        if kind == "s":
+                            stats_map[cid] = val
+                        else:
+                            inspect_map[cid] = val
+            items = []
+            for c in raw:
+                cid = c.get("Id") or ""
+                it = _container_item(c, stats_map.get(cid))
+                it.update(_extract_inspect(inspect_map.get(cid)))
+                items.append(it)
             # 用相邻两次累计字节差计算容器读写速率（首次采样为 None，不伪造 0）
             io_next = {}
             for it in items:
@@ -313,6 +366,22 @@ class DockerPoller:
                     it["disk_write_mbps"] = round(max(0, wb - prev[2]) / dt / 1e6, 2)
                 io_next[cid] = (now, rb, wb)
             self._io_prev = io_next
+            # 容器网络速率：相邻两次累计字节差（首次采样为 None，不伪造 0）
+            net_next = {}
+            for it in items:
+                if it["state"] != "running":
+                    continue
+                rx, tx = it.get("net_rx"), it.get("net_tx")
+                if rx is None or tx is None:
+                    continue
+                cid = it["id"]
+                prev = self._net_prev.get(cid)
+                if prev and now > prev[0]:
+                    dt = now - prev[0]
+                    it["net_rx_mbps"] = round(max(0, rx - prev[1]) / dt / 1e6, 2)
+                    it["net_tx_mbps"] = round(max(0, tx - prev[2]) / dt / 1e6, 2)
+                net_next[cid] = (now, rx, tx)
+            self._net_prev = net_next
             items.sort(key=lambda x: (
                 0 if x["state"] == "running" else 1,
                 -(x["cpu_pct"] or 0), x["name"].lower()))
@@ -350,6 +419,7 @@ class DockerPoller:
         except DockerError as exc:
             self._note_error("容器引擎请求失败", str(exc))
             self._io_prev.clear()
+            self._net_prev.clear()
             with self._lock:
                 self._data = self._empty(str(exc))
         except (OSError, socket.error) as exc:
@@ -357,11 +427,13 @@ class DockerPoller:
                    else "无法连接容器引擎（未检测到或未运行）")
             self._note_error("连接容器引擎失败", "%s（%s）" % (msg, exc))
             self._io_prev.clear()
+            self._net_prev.clear()
             with self._lock:
                 self._data = self._empty(msg)
         except Exception as exc:
             self._note_error("读取容器信息失败", str(exc) or type(exc).__name__, exc)
             self._io_prev.clear()
+            self._net_prev.clear()
             with self._lock:
                 self._data = self._empty("容器信息读取失败")
 

@@ -35,6 +35,33 @@ MAX_BODY = 16 * 1024
 ENTITY_KINDS = {"container", "process", "service", "alert", "disk", "iface", "gpu", "npu", "port"}
 SAFE_ID = re.compile(r"^[A-Za-z0-9_.:@\-]{1,128}$")
 
+# 路由表：path → handler 方法名；写接口标注是否仅管理员（权限口径集中在这里与各 handler 双保险）
+GET_ROUTES = {
+    "/api/snapshot": "_get_snapshot",
+    "/api/history": "_get_history",
+    "/api/history/export": "_get_history_export",
+    "/api/alerts": "_get_alerts",
+    "/api/alerts/export": "_get_alerts_export",
+    "/api/alerts/heatmap": "_get_alerts_heatmap",
+    "/api/notifications": "_get_notifications",
+    "/api/events": "_get_events",
+    "/api/capabilities": "_get_capabilities",
+    "/api/data/stats": "_get_data_stats",
+    "/api/rules": "_get_rules",
+    "/api/settings": "_get_settings",
+    "/api/health": "_get_health",
+}
+POST_ROUTES = {
+    "/api/notifications/read": ("_handle_notifications_read", False, ""),
+    "/api/alerts/state": ("_handle_alert_state", True, "需要管理员权限才能处置告警"),
+    "/api/data/clear": ("_handle_data_clear", True, "需要管理员权限才能清理数据"),
+}
+PUT_ROUTES = {
+    "/api/settings": ("_handle_settings_put", True, "需要管理员权限才能修改设置"),
+    "/api/rules": ("_handle_rules_put", True, "需要管理员权限才能修改告警规则"),
+}
+CLEAR_SCOPES = ("alerts", "history", "reads", "events")
+
 
 class MaiboHandler(BaseHTTPRequestHandler):
     server_version = "Maibo/" + VERSION
@@ -200,12 +227,14 @@ class MaiboHandler(BaseHTTPRequestHandler):
         if path is None:
             self._error_json(400, "非法路径")
             return
-        if path == "/api/settings":
-            self._handle_settings_put(user)
-        elif path == "/api/rules":
-            self._handle_rules_put(user)
-        else:
+        route = PUT_ROUTES.get(path)
+        if route is None:
             self._error_json(405, "不支持的请求方法")
+            return
+        handler_name, admin_only, admin_msg = route
+        if admin_only and not self._require_admin(user, admin_msg):
+            return
+        getattr(self, handler_name)(user)
 
     def _dispatch_post(self):
         # 写接口统一关闭连接，避免未读取的请求体污染 keep-alive
@@ -218,137 +247,243 @@ class MaiboHandler(BaseHTTPRequestHandler):
         if path is None:
             self._error_json(400, "非法路径")
             return
-        if path == "/api/notifications/read":
-            self._handle_notifications_read(user)
-        elif path == "/api/alerts/state":
-            self._handle_alert_state(user)
-        elif path == "/api/data/clear":
-            self._handle_data_clear(user)
-        else:
+        route = POST_ROUTES.get(path)
+        if route is None:
             self._error_json(405, "不支持的请求方法")
+            return
+        handler_name, admin_only, admin_msg = route
+        if admin_only and not self._require_admin(user, admin_msg):
+            return
+        getattr(self, handler_name)(user)
 
-    # ---------- API ----------
+    # ---------- 路由 ----------
+
+    def _require_admin(self, user, message):
+        if user["is_admin"]:
+            return True
+        self._error_json(403, message)
+        return False
+
+    def _query(self):
+        return parse_qs(urlsplit(self.path).query)
 
     def _handle_api_get(self, path, user, head_only):
-        qs = parse_qs(urlsplit(self.path).query)
-        if path == "/api/snapshot":
-            self._send_json(200, self.mon.snapshot(), head_only=head_only)
-        elif path == "/api/history":
-            range_key = (qs.get("range") or ["1h"])[0]
-            if range_key not in RANGES:
-                self._error_json(400, "range 只能是 1h / 24h / 7d / 30d")
-                return
-            page = (qs.get("page") or [""])[0][:32]
-            self._send_json(200, self.mon.history_query(range_key, page=page), head_only=head_only)
-        elif path == "/api/alerts":
+        route = GET_ROUTES.get(path)
+        if route is not None:
+            getattr(self, route)(user, head_only)
+            return
+        if path.startswith("/api/entity/"):
+            self._handle_entity_get(path, user, head_only)
+            return
+        self._error_json(404, "接口不存在")
+
+    def _send_csv(self, res):
+        extra = {
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="%s"' % res["filename"],
+            "X-Maibo-Rows": str(res.get("rows", 0)),
+            "X-Maibo-Truncated": "1" if res.get("truncated") else "0",
+        }
+        self._send(200, res["body"], "text/csv; charset=utf-8", extra)
+
+    # ---------- GET ----------
+
+    def _get_snapshot(self, user, head_only):
+        self._send_json(200, self.mon.snapshot(), head_only=head_only)
+
+    def _get_history(self, user, head_only):
+        qs = self._query()
+        range_key = (qs.get("range") or ["1h"])[0]
+        if range_key not in RANGES:
+            self._error_json(400, "range 只能是 1h / 24h / 7d / 30d")
+            return
+        page = (qs.get("page") or [""])[0][:32]
+        self._send_json(200, self.mon.history_query(range_key, page=page), head_only=head_only)
+
+    def _get_history_export(self, user, head_only):
+        qs = self._query()
+        granularity = (qs.get("granularity") or ["hour"])[0]
+        if granularity not in ("minute", "hour", "day"):
+            self._error_json(400, "granularity 只能是 minute / hour / day")
+            return
+        try:
+            res = self.mon.history_export(granularity)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        except Exception:
+            log.exception("导出历史聚合失败")
+            self._error_json(500, "导出历史聚合失败")
+            return
+        self._send_csv(res)
+
+    def _parse_alert_params(self, qs):
+        try:
+            days = int((qs.get("days") or ["30"])[0])
+        except ValueError:
+            days = 30
+        days = max(1, min(365, days))
+        try:
+            limit = int((qs.get("limit") or ["100"])[0])
+        except ValueError:
+            limit = 100
+        limit = max(1, min(500, limit))
+        try:
+            offset = int((qs.get("offset") or ["0"])[0])
+        except ValueError:
+            offset = 0
+        offset = max(0, offset)
+        raw_date = (qs.get("date") or [""])[0].strip()
+        if raw_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
+            raise ValueError("date 必须是 YYYY-MM-DD")
+        raw_month = (qs.get("month") or [""])[0].strip()
+        if raw_month and not re.match(r"^\d{4}-\d{2}$", raw_month):
+            raise ValueError("month 必须是 YYYY-MM")
+        raw_year = (qs.get("year") or [""])[0].strip()
+        if raw_year and not re.match(r"^\d{4}$", raw_year):
+            raise ValueError("year 必须是 YYYY")
+        rules = [r for r in (qs.get("rule") or [""])[0].split(",")
+                 if re.match(r"^[a-z0-9_]{1,32}$", r.strip())]
+        only_call = (qs.get("call") or [""])[0] in ("1", "true", "yes")
+        return {"days": days, "limit": limit, "offset": offset, "raw_date": raw_date,
+                "raw_month": raw_month, "raw_year": raw_year, "rules": rules,
+                "only_call": only_call}
+
+    def _get_alerts(self, user, head_only):
+        qs = self._query()
+        try:
+            parsed = self._parse_alert_params(qs)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        days, limit, offset = parsed["days"], parsed["limit"], parsed["offset"]
+        raw_date, raw_month, raw_year = parsed["raw_date"], parsed["raw_month"], parsed["raw_year"]
+        rules, only_call = parsed["rules"], parsed["only_call"]
+        try:
+            data = self.mon.alerts_query(days, limit=limit, offset=offset,
+                                          date=raw_date or None, rules=rules,
+                                          month=raw_month or None, year=raw_year or None,
+                                          only_call=only_call)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_alerts_export(self, user, head_only):
+        qs = self._query()
+        try:
+            parsed = self._parse_alert_params(qs)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        try:
+            res = self.mon.alerts_export(
+                days=parsed["days"], date=parsed["raw_date"] or None,
+                rules=parsed["rules"], month=parsed["raw_month"] or None,
+                year=parsed["raw_year"] or None, only_call=parsed["only_call"])
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        self._send_csv(res)
+
+    def _get_notifications(self, user, head_only):
+        qs = self._query()
+        try:
+            limit = int((qs.get("limit") or ["50"])[0])
+        except ValueError:
+            limit = 50
+        limit = max(1, min(200, limit))
+        try:
+            offset = int((qs.get("offset") or ["0"])[0])
+        except ValueError:
+            offset = 0
+        offset = max(0, offset)
+        self._send_json(200, self.mon.notifications(limit=limit, offset=offset),
+                        head_only=head_only)
+
+    def _get_events(self, user, head_only):
+        qs = self._query()
+        try:
+            limit = int((qs.get("limit") or ["50"])[0])
+        except ValueError:
+            limit = 50
+        limit = max(1, min(200, limit))
+        since = (qs.get("since") or [""])[0].strip()
+        since_ts = None
+        if since:
             try:
-                days = int((qs.get("days") or ["30"])[0])
+                since_ts = int(since)
             except ValueError:
-                days = 30
-            days = max(1, min(365, days))
+                self._error_json(400, "since 必须是时间戳")
+                return
+        self._send_json(200, self.mon.events_query(limit=limit, since=since_ts),
+                        head_only=head_only)
+
+    def _get_capabilities(self, user, head_only):
+        self._send_json(200, self.mon.capabilities_query(), head_only=head_only)
+
+    def _get_data_stats(self, user, head_only):
+        try:
+            data = self.mon.data_stats()
+        except Exception:
+            log.exception("读取数据统计失败")
+            self._error_json(500, "读取数据统计失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_rules(self, user, head_only):
+        self._send_json(200, {
+            "rules": self.mon.alerts.rules(),
+            "admin": user["is_admin"],
+        }, head_only=head_only)
+
+    def _get_alerts_heatmap(self, user, head_only):
+        qs = self._query()
+        raw_year = (qs.get("year") or [""])[0]
+        year = None
+        if raw_year:
             try:
-                limit = int((qs.get("limit") or ["100"])[0])
+                year = int(raw_year)
             except ValueError:
-                limit = 100
-            limit = max(1, min(500, limit))
-            try:
-                offset = int((qs.get("offset") or ["0"])[0])
-            except ValueError:
-                offset = 0
-            offset = max(0, offset)
-            raw_date = (qs.get("date") or [""])[0].strip()
-            if raw_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
-                self._error_json(400, "date 必须是 YYYY-MM-DD")
+                self._error_json(400, "year 必须是年份数字")
                 return
-            raw_month = (qs.get("month") or [""])[0].strip()
-            if raw_month and not re.match(r"^\d{4}-\d{2}$", raw_month):
-                self._error_json(400, "month 必须是 YYYY-MM")
-                return
-            raw_year = (qs.get("year") or [""])[0].strip()
-            if raw_year and not re.match(r"^\d{4}$", raw_year):
-                self._error_json(400, "year 必须是 YYYY")
-                return
-            rules = [r for r in (qs.get("rule") or [""])[0].split(",")
-                     if re.match(r"^[a-z0-9_]{1,32}$", r.strip())]
-            try:
-                data = self.mon.alerts_query(days, limit=limit, offset=offset,
-                                              date=raw_date or None, rules=rules,
-                                              month=raw_month or None, year=raw_year or None)
-            except ValueError as exc:
-                self._error_json(400, str(exc))
-                return
-            self._send_json(200, data, head_only=head_only)
-        elif path == "/api/notifications":
-            try:
-                limit = int((qs.get("limit") or ["50"])[0])
-            except ValueError:
-                limit = 50
-            limit = max(1, min(200, limit))
-            try:
-                offset = int((qs.get("offset") or ["0"])[0])
-            except ValueError:
-                offset = 0
-            offset = max(0, offset)
-            self._send_json(200, self.mon.notifications(limit=limit, offset=offset),
-                            head_only=head_only)
-        elif path == "/api/capabilities":
-            self._send_json(200, self.mon.capabilities_query(), head_only=head_only)
-        elif path == "/api/data/stats":
-            try:
-                data = self.mon.data_stats()
-            except Exception:
-                log.exception("读取数据统计失败")
-                self._error_json(500, "读取数据统计失败")
-                return
-            self._send_json(200, data, head_only=head_only)
-        elif path == "/api/rules":
-            self._send_json(200, {
-                "rules": self.mon.alerts.rules(),
-                "admin": user["is_admin"],
-            }, head_only=head_only)
-        elif path == "/api/alerts/heatmap":
-            raw_year = (qs.get("year") or [""])[0]
-            year = None
-            if raw_year:
-                try:
-                    year = int(raw_year)
-                except ValueError:
-                    self._error_json(400, "year 必须是年份数字")
-                    return
-            try:
-                data = self.mon.alerts_heatmap(year)
-            except ValueError as exc:
-                self._error_json(400, str(exc))
-                return
-            self._send_json(200, data, head_only=head_only)
-        elif path == "/api/settings":
-            self._send_json(200, {
-                "settings": self.mon.settings.load(),
-                "admin": user["is_admin"],
-                "refresh_choices": [1, 2, 5, 10],
-            }, head_only=head_only)
-        elif path == "/api/health":
-            self._send_json(200, {"ok": True, "version": VERSION, "ts": int(time.time())},
-                            head_only=head_only)
-        elif path.startswith("/api/entity/"):
-            rest = path[len("/api/entity/"):]
-            parts = rest.split("/", 1)
-            if len(parts) != 2:
-                self._error_json(404, "未找到该对象")
-                return
-            kind, ident = parts[0], unquote(parts[1])
-            if kind not in ENTITY_KINDS or not SAFE_ID.match(ident):
-                self._error_json(400, "无效的对象标识")
-                return
-            result = self.mon.entity(kind, ident)
-            if result is None:
-                self._error_json(404, "未找到该对象")
-                return
-            if kind == "process" and not user["is_admin"]:
-                result = self._redact_process_entity(result)
-            self._send_json(200, result, head_only=head_only)
-        else:
-            self._error_json(404, "接口不存在")
+        try:
+            data = self.mon.alerts_heatmap(year)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_settings(self, user, head_only):
+        self._send_json(200, {
+            "settings": self.mon.settings.load(),
+            "admin": user["is_admin"],
+            "refresh_choices": [1, 2, 5, 10],
+            "alert_profiles": [{"key": "quiet", "label": "安静"},
+                               {"key": "standard", "label": "标准"}],
+        }, head_only=head_only)
+
+    def _get_health(self, user, head_only):
+        self._send_json(200, {"ok": True, "version": VERSION, "ts": int(time.time())},
+                        head_only=head_only)
+
+    def _handle_entity_get(self, path, user, head_only):
+        rest = path[len("/api/entity/"):]
+        parts = rest.split("/", 1)
+        if len(parts) != 2:
+            self._error_json(404, "未找到该对象")
+            return
+        kind, ident = parts[0], unquote(parts[1])
+        if kind not in ENTITY_KINDS or not SAFE_ID.match(ident):
+            self._error_json(400, "无效的对象标识")
+            return
+        result = self.mon.entity(kind, ident)
+        if result is None:
+            self._error_json(404, "未找到该对象")
+            return
+        if kind == "process" and not user["is_admin"]:
+            result = self._redact_process_entity(result)
+        self._send_json(200, result, head_only=head_only)
 
     @staticmethod
     def _redact_process_entity(result):
@@ -483,6 +618,8 @@ class MaiboHandler(BaseHTTPRequestHandler):
                               "rule_overrides": updated.get("rule_overrides") or {}})
 
     def _handle_alert_state(self, user):
+        if not self._require_admin(user, "需要管理员权限才能处置告警"):
+            return
         data, err = self._read_json_body()
         if err:
             self._error_json(400, err)
@@ -535,8 +672,8 @@ class MaiboHandler(BaseHTTPRequestHandler):
             self._error_json(400, err)
             return
         scope = data.get("scope")
-        if scope not in ("alerts", "history", "reads"):
-            self._error_json(400, "scope 只能是 alerts / history / reads")
+        if scope not in CLEAR_SCOPES:
+            self._error_json(400, "scope 只能是 alerts / history / reads / events")
             return
         try:
             res = self.mon.clear_data(scope)

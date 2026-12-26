@@ -17,6 +17,27 @@ SEVERITY_FIELDS = {
     "options": list(SEVERITY_ORDER), "default": "warning",
 }
 
+# 打扰方式（0.2.0 D5）：叫我（进铃铛 / 弹框 / 需要处理）/ 只记录（只进记录）/ 关闭（不评估）
+MODE_ORDER = ("call", "record", "off")
+MODE_LABELS = {"call": "叫我", "record": "只记录", "off": "关闭"}
+MODE_FIELDS = {
+    "key": "mode", "label": "打扰方式", "type": "enum",
+    "options": list(MODE_ORDER), "labels": MODE_LABELS, "default": "call",
+}
+# 提醒档位：安静（默认）下这两条窗口规则默认只记录；标准档下按叫我处理
+ALERT_PROFILES = ("quiet", "standard")
+ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
+RECORD_DEFAULT_RULES = ("disk_write", "net_io")
+
+
+def default_mode_for(rule_id, profile="quiet"):
+    """任一规则在某提醒档位下的默认打扰方式。"""
+    if profile not in ALERT_PROFILES:
+        profile = "quiet"
+    if rule_id in RECORD_DEFAULT_RULES and profile == "quiet":
+        return "record"
+    return "call"
+
 # 每条规则的元数据与可编辑字段定义。
 # type: int / float / bool / enum；min / max / step 用于后端校验与前端输入控件。
 RULE_META = [
@@ -157,9 +178,11 @@ RULE_SEVERITY = {
     "array_degraded": "critical",
     "disk_health": "critical",
 }
-# 严重程度对所有规则开放（枚举型字段），默认取 RULE_SEVERITY
+# 严重程度与打扰方式对所有规则开放（枚举型字段），默认取 RULE_SEVERITY / 各档位默认值
 for _rid, _sev in RULE_SEVERITY.items():
     FIELD_BY_RULE[_rid]["severity"] = dict(SEVERITY_FIELDS, default=_sev)
+for _rid in FIELD_BY_RULE:
+    FIELD_BY_RULE[_rid]["mode"] = dict(MODE_FIELDS, default=default_mode_for(_rid))
 
 
 def _fmt_num(x):
@@ -201,9 +224,10 @@ def sanitize_overrides(raw):
                 continue
             if spec["type"] == "enum":
                 if not isinstance(val, str) or val not in spec["options"]:
+                    labels = spec.get("labels") or SEVERITY_LABELS
                     raise ValueError("%s 的「%s」必须是 %s 之一" % (
                         RULE_BY_ID[rid]["name"], spec["label"],
-                        " / ".join(SEVERITY_LABELS.get(o, o) for o in spec["options"])))
+                        " / ".join(labels.get(o, o) for o in spec["options"])))
                 clean[key] = val
                 continue
             if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -268,20 +292,38 @@ def format_text(rule_id, vals):
     return ""
 
 
-def effective_rules(overrides=None):
+def effective_rules(overrides=None, profile="quiet"):
     """把覆盖值合并到默认值，返回告警引擎 / 界面共用的规则列表。"""
+    if profile not in ALERT_PROFILES:
+        profile = "quiet"
     clean = sanitize_overrides(overrides or {})
     rules = []
     for meta in RULE_META:
         rid = meta["id"]
         vals = default_values(rid)
         vals["severity"] = RULE_SEVERITY.get(rid, "warning")
+        vals["mode"] = default_mode_for(rid, profile)
         patch = clean.get(rid) or {}
         vals.update(patch)
         sev = vals.get("severity")
         if sev not in SEVERITY_ORDER:
             sev = "warning"
+        mode = vals.get("mode")
+        if mode not in MODE_ORDER:
+            mode = default_mode_for(rid, profile)
+        enabled = bool(vals.get("enabled", True))
+        if mode == "off":
+            enabled = False
+        elif "mode" in patch and "enabled" not in patch:
+            enabled = True
+        elif not enabled:
+            mode = "off"
+        if not enabled:
+            mode = "off"
+        vals["enabled"] = enabled
+        vals["mode"] = mode
         fields = copy.deepcopy(meta["fields"])
+        fields.append(dict(MODE_FIELDS, default=default_mode_for(rid, profile)))
         fields.append(dict(SEVERITY_FIELDS, default=RULE_SEVERITY.get(rid, "warning")))
         r = {
             "id": rid,
@@ -290,12 +332,16 @@ def effective_rules(overrides=None):
             "hint": meta.get("hint", ""),
             "kind": meta["kind"],
             "unit": meta["unit"],
-            "enabled": bool(vals.get("enabled", True)),
+            "enabled": bool(enabled),
+            "mode": mode,
+            "mode_label": MODE_LABELS.get(mode, "叫我"),
             "severity": sev,
             "severity_label": SEVERITY_LABELS.get(sev, "警告"),
             "values": vals,
             "fields": fields,
-            "defaults": dict(copy.deepcopy(meta["defaults"]), severity=RULE_SEVERITY.get(rid, "warning")),
+            "defaults": dict(copy.deepcopy(meta["defaults"]),
+                             severity=RULE_SEVERITY.get(rid, "warning"),
+                             mode=default_mode_for(rid, profile)),
             "overridden": sorted(patch.keys()),
             "is_default": not patch,
             "text": format_text(rid, vals),

@@ -24,6 +24,7 @@ from pathlib import Path
 
 from .rules import effective_rules, SEVERITY_LABELS, SEVERITY_ORDER
 from .history import is_corrupt_db_error, quarantine_corrupt_db
+from .schema import run_migrations
 
 log = logging.getLogger("maibo.alerts")
 
@@ -89,6 +90,8 @@ def _fmt_bytes(n):
     return "%.1f %s" % (x, units[i])
 
 COOLDOWN = 3600
+# 只记录模式（不打断）的同类事件记录冷却更长，避免刷屏污染记录
+RECORD_COOLDOWN = 6 * 3600
 MAX_EVENTS = 5000
 RETENTION_DAYS = 365
 # 最大可配规则窗口 120 分钟（rules.py window_min max=120）+ 120 秒余量
@@ -118,6 +121,7 @@ def _create_table(conn):
             status TEXT NOT NULL DEFAULT 'ongoing',
             severity TEXT,
             detail TEXT,
+            record_only INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         )""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_alert_started ON alert_events(started_at)")
@@ -148,7 +152,7 @@ def _create_table(conn):
 
 
 def _ensure_columns(conn):
-    """旧库补列（严重程度 severity 为后加字段）。"""
+    """旧库补列（严重程度 severity / 只记录 record_only 为后加字段）。"""
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_events)")}
     except sqlite3.Error:
@@ -156,6 +160,11 @@ def _ensure_columns(conn):
     if "severity" not in cols:
         try:
             conn.execute("ALTER TABLE alert_events ADD COLUMN severity TEXT")
+        except sqlite3.Error:
+            pass
+    if "record_only" not in cols:
+        try:
+            conn.execute("ALTER TABLE alert_events ADD COLUMN record_only INTEGER NOT NULL DEFAULT 0")
         except sqlite3.Error:
             pass
 
@@ -172,6 +181,7 @@ class AlertEngine:
         with self._conn:
             _create_table(self._conn)
             _ensure_columns(self._conn)
+        run_migrations(self._conn)
 
     def _open_db(self):
         try:
@@ -188,12 +198,14 @@ class AlertEngine:
                       self.db_path, exc, moved or "隔离失败")
             self._connect_db()
 
-    def __init__(self, db_path, now=None):
+    def __init__(self, db_path, now=None, on_event=None, profile="quiet"):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._open_db()
-        self._rules = effective_rules()
+        self._event_hook = on_event
+        self._profile = profile if profile in ("quiet", "standard") else "quiet"
+        self._rules = effective_rules(profile=self._profile)
         self._rule_map = {r["id"]: r for r in self._rules}
         # 上次记录时间（冷却用）
         self._last_record = {}
@@ -225,16 +237,30 @@ class AlertEngine:
         self._active = {}        # (rule, subject_key) -> {id, started_at, peak, ...}
         self._window = deque()   # (ts, dr, dw, rx, tx)
 
-    def set_rules(self, overrides=None):
-        """应用规则覆盖值（热更新，无需重启）。非法覆盖值时保持现有规则。"""
+    def set_rules(self, overrides=None, profile=None):
+        """应用规则覆盖值与提醒档位（热更新，无需重启）。非法覆盖值时保持现有规则。"""
+        if profile is None:
+            profile = self._profile
+        if profile not in ("quiet", "standard"):
+            profile = self._profile
         try:
-            rules = effective_rules(overrides or {})
+            rules = effective_rules(overrides or {}, profile=profile)
         except ValueError:
             return self._rules
         with self._lock:
             self._rules = rules
             self._rule_map = {r["id"]: r for r in rules}
+            self._profile = profile
         return rules
+
+    def _emit_hook(self, action, payload):
+        hook = self._event_hook
+        if not hook:
+            return
+        try:
+            hook(action, payload)
+        except Exception:
+            log.exception("系统事件回调失败：%s", action)
 
     def rules(self):
         with self._lock:
@@ -267,7 +293,7 @@ class AlertEngine:
     # ---------- 写入事件 ----------
 
     def _insert_event(self, rule_id, title, subject, kind, subject_id, peak, unit,
-                      threshold, started_at, detail, now=None, severity=None):
+                      threshold, started_at, detail, now=None, severity=None, record_only=False):
         created = int(time.time())
         now_ts = int(now or created)
         pruned = False
@@ -275,10 +301,10 @@ class AlertEngine:
         with self._conn:
             cur = self._conn.execute(
                 "INSERT INTO alert_events(rule, title, subject, kind, subject_id, peak, unit, "
-                "threshold, started_at, ended_at, status, severity, detail, created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,NULL,'ongoing',?,?,?)",
+                "threshold, started_at, ended_at, status, severity, detail, record_only, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,NULL,'ongoing',?,?,?,?)",
                 (rule_id, title, subject, kind, subject_id, peak, unit, threshold,
-                 int(started_at), sev, detail, created))
+                 int(started_at), sev, detail, 1 if record_only else 0, created))
             event_id = cur.lastrowid
             self._conn.execute(
                 "INSERT INTO alert_daily(day_ts, count) VALUES (?, 1) "
@@ -302,6 +328,13 @@ class AlertEngine:
         if subject_id:
             k = "%s|%s" % (rule_id, subject_id)
             self._last_record[k] = max(self._last_record.get(k, 0), int(started_at))
+        if not record_only:
+            self._emit_hook("alert_trigger", {
+                "id": event_id, "rule": rule_id, "title": title, "subject": subject,
+                "kind": kind, "subject_id": subject_id, "severity": sev,
+                "started_at": int(started_at), "detail": detail,
+                "threshold": threshold, "unit": unit, "record_only": False,
+            })
         return event_id
 
     def _resolve_event(self, state, now, peak=None):
@@ -309,14 +342,28 @@ class AlertEngine:
         event_id = state.get("id")
         if not event_id:
             return
+        info = None
         try:
             with self._conn:
                 self._conn.execute(
                     "UPDATE alert_events SET status='resolved', ended_at=?, peak=?, detail=? WHERE id=?",
                     (int(now), peak if peak is not None else state.get("peak"),
                      state.get("detail", ""), event_id))
+            row = self._conn.execute(
+                "SELECT id, rule, title, subject, kind, subject_id, severity, record_only, "
+                "started_at, ended_at FROM alert_events WHERE id=?", (event_id,)).fetchone()
+            if row is not None and not row["record_only"]:
+                info = dict(row)
         except sqlite3.Error as exc:
             log.warning("标记告警事件结束失败（#%s）：%s", event_id, exc)
+        if info:
+            self._emit_hook("alert_recover", {
+                "id": info["id"], "rule": info["rule"], "title": info["title"],
+                "subject": info["subject"], "kind": info["kind"],
+                "subject_id": info["subject_id"], "severity": info["severity"],
+                "started_at": info["started_at"], "ended_at": info["ended_at"],
+                "record_only": False,
+            })
 
     def _update_peak(self, state, peak):
         if peak is None:
@@ -324,15 +371,15 @@ class AlertEngine:
         if state.get("peak") is None or peak > state["peak"]:
             state["peak"] = peak
 
-    def _can_record(self, rule_id, now):
+    def _can_record(self, rule_id, now, gap=None):
         last = self._last_record.get(rule_id, 0)
-        return (now - last) >= COOLDOWN
+        return (now - last) >= (COOLDOWN if gap is None else gap)
 
-    def _can_record_key(self, rule_id, subject_id, now):
+    def _can_record_key(self, rule_id, subject_id, now, gap=None):
         if subject_id is None:
-            return self._can_record(rule_id, now)
+            return self._can_record(rule_id, now, gap)
         last = self._last_record.get("%s|%s" % (rule_id, subject_id), 0)
-        return (now - last) >= COOLDOWN
+        return (now - last) >= (COOLDOWN if gap is None else gap)
 
     def _update_event_fields(self, state, title, threshold, peak, detail, severity=None):
         event_id = state.get("id")
@@ -406,6 +453,8 @@ class AlertEngine:
         cond_key = (rule_id, key)
         active_key = (rule_id, key)
         thr = rule["threshold"] if threshold is None else threshold
+        record_only = rule.get("mode") == "record"
+        gap = RECORD_COOLDOWN if record_only else COOLDOWN
         if condition:
             st = self._cond.get(cond_key)
             if st is None:
@@ -420,6 +469,7 @@ class AlertEngine:
                 active["detail"] = detail
                 # 同一条事件内阈值升降（例如留意 ↔ 告警）时同步更新记录，
                 # 避免降档后残留高档的标题 / 阈值 / 严重程度；规则分级热更新也在这里落库。
+                old_sev = active.get("severity")
                 sev = self._severity_for(rule_id, title)
                 if (active.get("threshold") is None or thr != active.get("threshold")
                         or active.get("title") != title
@@ -430,15 +480,25 @@ class AlertEngine:
                     active["severity"] = sev
                     self._update_event_fields(active, title, thr, active.get("peak"),
                                               detail, sev)
+                    if (not record_only and old_sev in SEVERITY_RANK and sev in SEVERITY_RANK
+                            and SEVERITY_RANK[sev] > SEVERITY_RANK[old_sev]):
+                        self._emit_hook("alert_escalate", {
+                            "id": active.get("id"), "rule": rule_id, "title": title,
+                            "subject": subject, "kind": kind, "subject_id": subject_id,
+                            "severity": sev, "old_severity": old_sev,
+                            "started_at": active.get("started_at"), "detail": detail,
+                            "record_only": False,
+                        })
                 return
-            can = (self._can_record_key(rule_id, subject_id, now)
-                   if per_subject else self._can_record(rule_id, now))
+            can = (self._can_record_key(rule_id, subject_id, now, gap)
+                   if per_subject else self._can_record(rule_id, now, gap))
             if now - st["start"] >= rule["duration"] and can:
                 detail = make_detail(value)
                 title = make_title(value)
                 event_id = self._insert_event(
                     rule_id, title, subject, kind, subject_id,
-                    st["peak"], rule["unit"], thr, st["start"], detail, now=now)
+                    st["peak"], rule["unit"], thr, st["start"], detail, now=now,
+                    record_only=record_only)
                 self._active[active_key] = {
                     "id": event_id, "started_at": st["start"], "peak": st["peak"],
                     "detail": detail, "rule": rule_id, "subject": subject,
@@ -787,15 +847,17 @@ class AlertEngine:
     def _eval_window_rule(self, rule_id, condition, value_gb, title, subject, detail, now):
         rule = self._rule_map[rule_id]
         key = (rule_id, "window")
+        record_only = rule.get("mode") == "record"
+        gap = RECORD_COOLDOWN if record_only else COOLDOWN
         if condition:
             active = self._active.get(key)
             if active is None:
-                if self._can_record(rule_id, now):
+                if self._can_record(rule_id, now, gap):
                     # 窗口累计类规则没有具体对象，kind 留空（前端回退规则短名：磁盘 / 网络）
                     event_id = self._insert_event(
                         rule_id, title, subject, "", "window",
                         round(value_gb, 2), rule["unit"], rule["threshold"],
-                        now, detail, now=now)
+                        now, detail, now=now, record_only=record_only)
                     self._active[key] = {
                         "id": event_id, "started_at": now, "peak": round(value_gb, 2),
                         "detail": detail, "rule": rule_id,
@@ -899,6 +961,7 @@ class AlertEngine:
         d["severity_label"] = SEVERITY_LABELS.get(d["severity"], "警告")
         d["disposition"] = self._disposition(d)
         d["snoozed"] = bool(d["snoozed_until"] and d["snoozed_until"] > int(now))
+        d["record_only"] = bool(d.get("record_only"))
         return d
 
     def set_event_state(self, event_id, state, now=None, user=None, snooze_minutes=None):
@@ -1182,7 +1245,7 @@ class AlertEngine:
         row = self._conn.execute(
             "SELECT COUNT(*) AS n FROM alert_events e "
             "LEFT JOIN alert_reads r ON r.event_id = e.id "
-            "WHERE r.event_id IS NULL").fetchone()
+            "WHERE r.event_id IS NULL AND COALESCE(e.record_only, 0)=0").fetchone()
         return int(row["n"]) if row and row["n"] is not None else 0
 
     def _pending_count_locked(self, now):
@@ -1190,7 +1253,7 @@ class AlertEngine:
         row = self._conn.execute(
             "SELECT COUNT(*) AS n FROM alert_events e "
             "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-            "WHERE e.status='ongoing' AND a.event_id IS NULL "
+            "WHERE e.status='ongoing' AND a.event_id IS NULL AND COALESCE(e.record_only, 0)=0 "
             "AND (s.event_id IS NULL OR s.until_ts <= ?)", (int(now),)).fetchone()
         return int(row["n"]) if row and row["n"] is not None else 0
 
@@ -1212,7 +1275,7 @@ class AlertEngine:
                 rows = self._conn.execute(
                     "SELECT id, rule, title, subject, kind, severity, started_at, ended_at "
                     "FROM alert_events WHERE status='resolved' AND ended_at IS NOT NULL "
-                    "AND ended_at > ? ORDER BY ended_at DESC LIMIT 5",
+                    "AND COALESCE(record_only, 0)=0 AND ended_at > ? ORDER BY ended_at DESC LIMIT 5",
                     (now - window,)).fetchall()
             for r in rows:
                 d = dict(r)
@@ -1247,13 +1310,15 @@ class AlertEngine:
         total = unread = 0
         try:
             with self._lock:
-                row = self._conn.execute("SELECT COUNT(*) AS n FROM alert_events").fetchone()
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM alert_events WHERE COALESCE(record_only, 0)=0").fetchone()
                 total = int(row["n"]) if row and row["n"] is not None else 0
                 unread = self._unread_count_locked()
                 rows = self._conn.execute(
                     "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
                     "LEFT JOIN alert_reads r ON r.event_id = e.id "
                     "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
+                    "WHERE COALESCE(e.record_only, 0)=0 "
                     "ORDER BY e.started_at DESC, e.id DESC LIMIT ? OFFSET ?",
                     (limit, offset)).fetchall()
             for r in rows:
@@ -1314,7 +1379,7 @@ class AlertEngine:
             return {"marked": 0, "unread_count": self.unread_count()}
 
     def summary(self, days=30, now=None, limit=100, offset=0, date=None, rules=None,
-                month=None, year=None):
+                month=None, year=None, only_call=False):
         now = int(now or time.time())
         try:
             days = int(days)
@@ -1388,6 +1453,8 @@ class AlertEngine:
         if rule_list:
             where_parts.append("e.rule IN (%s)" % ",".join("?" * len(rule_list)))
             where_params += rule_list
+        if only_call:
+            where_parts.append("COALESCE(e.record_only, 0)=0")
         where_sql = " AND ".join(where_parts)
 
         events = []
@@ -1432,17 +1499,19 @@ class AlertEngine:
                     "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
                     "LEFT JOIN alert_reads r ON r.event_id = e.id "
                     "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE e.status='ongoing' OR e.started_at >= ? "
+                    "WHERE COALESCE(e.record_only, 0)=0 AND (e.status='ongoing' OR e.started_at >= ?) "
                     "ORDER BY CASE WHEN e.status='ongoing' THEN 0 ELSE 1 END, "
                     "e.started_at DESC, e.id DESC LIMIT 4", (last24,)).fetchall()
                 attention_rows = self._conn.execute(
                     "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
                     "LEFT JOIN alert_reads r ON r.event_id = e.id "
                     "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE e.status='ongoing' ORDER BY e.started_at DESC, e.id DESC LIMIT 20").fetchall()
+                    "WHERE e.status='ongoing' AND COALESCE(e.record_only, 0)=0 "
+                    "ORDER BY e.started_at DESC, e.id DESC LIMIT 20").fetchall()
                 worth_count_row = self._conn.execute(
                     "SELECT COUNT(*) AS n FROM alert_events "
-                    "WHERE status='ongoing' OR started_at >= ?", (last24,)).fetchone()
+                    "WHERE COALESCE(record_only, 0)=0 AND (status='ongoing' OR started_at >= ?)",
+                    (last24,)).fetchone()
                 counts["worth"] = int(worth_count_row["n"] or 0) if worth_count_row else 0
                 sev_rows = self._conn.execute(
                     "SELECT rule, title, severity FROM alert_events "
@@ -1518,6 +1587,44 @@ class AlertEngine:
             "rule_stats": rule_stats,
             "has_more": offset + len(events) < filtered_total,
             "cooldown": COOLDOWN,
+            "record_cooldown": RECORD_COOLDOWN,
             "max_events": MAX_EVENTS,
             "retention_days": RETENTION_DAYS,
+        }
+
+    def export_events(self, days=30, date=None, rules=None, month=None, year=None,
+                      only_call=False, now=None, max_rows=5000):
+        """按当前筛选导出全部匹配告警（分页读取，有行数上限）。"""
+        now = int(now or time.time())
+        try:
+            max_rows = max(1, min(5000, int(max_rows)))
+        except (TypeError, ValueError):
+            max_rows = 5000
+        out = []
+        filtered_total = 0
+        truncated = False
+        offset = 0
+        while True:
+            page = self.summary(days=days, now=now, limit=500, offset=offset,
+                                date=date, rules=rules, month=month, year=year,
+                                only_call=only_call)
+            rows = page.get("events") or []
+            filtered_total = int(page.get("filtered_total") or 0)
+            if not rows:
+                break
+            if len(out) + len(rows) > max_rows:
+                out.extend(rows[:max_rows - len(out)])
+                truncated = True
+                break
+            out.extend(rows)
+            offset += 500
+            if offset >= filtered_total:
+                break
+        return {
+            "events": out[:max_rows],
+            "rows": min(len(out), max_rows),
+            "filtered_total": filtered_total,
+            "truncated": truncated or len(out) > max_rows,
+            "filters": {"days": days, "date": date, "rules": list(rules or []),
+                        "month": month, "year": year, "only_call": bool(only_call)},
         }

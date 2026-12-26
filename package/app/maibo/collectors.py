@@ -1473,10 +1473,12 @@ class CoreCollector:
             if len(parts) < 3:
                 continue
             spec, mount, fstype = parts[0], parts[1], parts[2]
+            opts = parts[3] if len(parts) > 3 else ""
             mount = mount.replace("\\040", " ")
             if mount == "/" or re.match(r"^/vol\d+$", mount):
                 if mount == "/" or fstype not in ("squashfs", "tmpfs", "devtmpfs", "overlay"):
-                    result.append({"spec": spec, "mount": mount, "fstype": fstype})
+                    result.append({"spec": spec, "mount": mount, "fstype": fstype,
+                                   "readonly": "ro" in opts.split(",")})
         return result
 
     def _resolve_volume_chain(self, spec, disk_names):
@@ -1940,6 +1942,7 @@ class CoreCollector:
                 "kind": kind,
                 "fstype": m["fstype"],
                 "device": m["spec"],
+                "readonly": bool(m.get("readonly")),
                 "total": total,
                 "used": used,
                 "avail": avail,
@@ -2931,6 +2934,40 @@ def read_services():
             "desc": desc,
         })
     return services
+
+
+def read_failed_services():
+    """查询 systemd 处于 failed 状态的服务单元；不可用（非 systemd / 无权限）返回 None。"""
+    cmd = ["systemctl", "list-units", "--type=service", "--state=failed",
+           "--plain", "--no-legend", "--no-pager"]
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    items = []
+    for line in res.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 4)
+        if len(parts) < 4:
+            continue
+        unit, _load, active, sub = parts[0], parts[1], parts[2], parts[3]
+        desc = parts[4] if len(parts) > 4 else ""
+        if not unit.endswith(".service"):
+            continue
+        items.append({
+            "name": unit[:-len(".service")],
+            "unit": unit,
+            "state": active,
+            "sub": sub,
+            "desc": desc,
+        })
+    return items
 
 # ---------- 端口说明 / systemd socket ----------
 

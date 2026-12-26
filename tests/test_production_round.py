@@ -494,7 +494,11 @@ def test_http_api():
             check(st == 200, "管理员可以修改规则")
             st, body = _http(opener, port, "POST", "/api/alerts/state",
                              {"id": id_a, "state": "handled"}, headers=user_only)
-            check(st == 200 and body["state"] == "handled", "普通用户可以处置告警")
+            check(st == 403 and "管理员" in body.get("error", ""),
+                  "普通用户不能处置告警（D4：处置限管理员）")
+            st, body = _http(opener, port, "POST", "/api/alerts/state",
+                             {"id": id_a, "state": "handled"}, headers=admin)
+            check(st == 200 and body["state"] == "handled", "管理员可以处置告警")
             st, body = _http(opener, port, "POST", "/api/data/clear",
                              {"scope": "reads"}, headers=user_only)
             check(st == 403, "普通用户不能清理数据")
@@ -2643,7 +2647,8 @@ def test_settings_p0_ux():
           "侧栏新增独立「数据」分区；清空告警 / 清空历史迁入数据分区，通用保留通知与重置")
 
     # 2) 后端 /api/data/stats 与 datastats 模块
-    check('elif path == "/api/data/stats":' in server
+    check('"/api/data/stats": "_get_data_stats"' in server
+          and "def _get_data_stats(self, user, head_only):" in server
           and "读取数据统计失败" in server
           and "def data_stats(self):" in engine
           and "build_data_stats(self.paths.db_path, self.paths.log_path)" in engine
