@@ -58,7 +58,7 @@ class Monitor:
         except Exception:
             initial = {}
         profile = initial.get("alert_profile") or "quiet"
-        self.alerts = AlertEngine(paths.db_path, on_event=self.events.record_alert,
+        self.alerts = AlertEngine(paths.db_path, on_event=self._on_alert_event,
                                   profile=profile)
         try:
             self.alerts.set_rules(initial.get("rule_overrides"), profile)
@@ -95,6 +95,14 @@ class Monitor:
         self._array_state = {}
         self._tick_count = 0
         self._started_at = int(time.time())
+
+    def _on_alert_event(self, action, payload):
+        """告警引擎事件钩子：写入系统事件后立即让快照的事件缓存失效。"""
+        try:
+            self.events.record_alert(action, payload)
+        finally:
+            self._events_ts = 0
+            self._events_cache = None
 
     # ---------- 生命周期 ----------
 
