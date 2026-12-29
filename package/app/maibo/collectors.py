@@ -189,6 +189,20 @@ def _select_top_cpu(procs, limit=15):
     return items[:limit]
 
 
+# 进程归组：容器 cgroup → systemd 服务单元 → 同名程序（comm）
+_CONTAINER_CGROUP_RE = re.compile(
+    r"(?:docker[-_/]|libpod[-_/]|crio[-_/]|cri-containerd[-_/]|containerd[-_/]|podman[-_/])"
+    r"([0-9a-f]{12,64})(?:\.scope)?")
+_LONG_ID_CGROUP_RE = re.compile(r"/([0-9a-f]{64})(?:\.scope)?(?:/|$)")
+_UNIT_CGROUP_RE = re.compile(r"/([A-Za-z0-9@._\-]+\.service)(?:/|$)")
+_GENERIC_UNITS = ("init.scope",)
+
+
+def min_pid_of(group, entries):
+    pids = [e.get("pid") or 0 for e in entries if e.get("group_key") == group.get("key")]
+    return min(pids) if pids else 0
+
+
 def _rate(cur, prev, dt, scale=MIB):
     """累计计数器差值 → 每秒速率（默认 MB/s）。计数器回绕/重置时返回 0。"""
     if cur is None or prev is None or not dt or dt <= 0:
@@ -200,6 +214,10 @@ def _rate(cur, prev, dt, scale=MIB):
 
 
 SMART_TTL = 60.0
+# 机械硬盘休眠保护：默认只在近期有 I/O 证据时读盘；允许唤醒后也限频到 60 秒
+HDD_ACTIVE_WINDOW = 60.0
+HDD_TEMP_ACTIVE_TTL = 15.0
+HDD_TEMP_WAKE_TTL = 60.0
 MD_ACTIONS = ("resync", "recovery", "reshape", "check", "repair")
 
 
@@ -374,14 +392,21 @@ def _parse_smartctl_output(stdout, returncode, stderr=""):
                 msgs.append(str(m["string"]))
     rc = returncode if returncode is not None else (exit_status if exit_status is not None else 0)
     text = " ".join(msgs + [stderr or ""]).lower()
+    power_mode = ""
+    if isinstance(data, dict):
+        pm = data.get("power_mode")
+        if isinstance(pm, str) and pm.strip():
+            power_mode = pm.strip().lower()
     if any(k in text for k in ("permission denied", "operation not permitted",
                                "not permitted", "permission", "requires root",
                                "must be root", "access denied", "root privileges",
                                "cap_sys_admin", "cap_sys_rawio")):
         return {"ok": False, "error": "需要系统权限"}
-    if any(k in text for k in ("standby", "sleep mode", "sleeping", "low-power",
-                               "low power", "suspended", "device is in sleep")):
-        return {"ok": False, "error": "休眠中（未唤醒）"}
+    if power_mode in ("standby", "sleep", "sleeping") or any(k in text for k in (
+            "standby", "sleep mode", "sleeping", "low-power",
+            "low power", "suspended", "device is in sleep")):
+        return {"ok": False, "error": "休眠中（未唤醒）", "asleep": True,
+                "power_state": "sleeping"}
     open_failed = bool(rc & 2) if rc else False
     if open_failed:
         return {"ok": False, "error": "无法打开设备"}
@@ -461,6 +486,7 @@ def _parse_smartctl_output(stdout, returncode, stderr=""):
     host_write_bytes = _nvme_data_bytes(nlog.get("data_units_written"))
     return {
         "ok": True, "healthy": healthy, "temp_c": _round(temp_c, 1),
+        "asleep": False, "power_state": "active",
         "power_on_hours": power_on, "life_pct": life_pct,
         "reallocated": reallocated, "pending": pending, "crc_errors": crc,
         "offline_uncorrectable": offline_uncorrectable,
@@ -654,6 +680,9 @@ class CoreCollector:
         self._proc_cache_ts = 0
         self._proc_total = 0
         self._proc_mem_total = 0
+        self._proc_group_cache = {"ts": 0, "hints": {}}
+        self._cpu_gov = {}
+        self._cpu_gov_ts = 0.0
         self._disks_meta = None
         self._last_static_load = 0
         self._volstat_loaded = False
@@ -667,6 +696,10 @@ class CoreCollector:
         }
         self._smart_thread = None
         self._smart_last_start = 0.0
+        self._hdd_stats_prev = {}
+        self._hdd_active_at = {}
+        self._hdd_power = {}
+        self._hdd_temp_cache = {}
         self._prev_gpu_idle = {}
         self._prev_npu_busy = {}
         self._fnos_version = None
@@ -780,6 +813,39 @@ class CoreCollector:
             }
         return stats
 
+    def _read_core_freqs(self, n):
+        """每核当前频率（MHz）：sysfs scaling_cur_freq → /proc/cpuinfo cpu MHz 兜底。"""
+        out = {}
+        for i in range(max(0, n)):
+            raw = read_text(self.sys / ("devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq" % i)).strip()
+            khz = _to_float(raw)
+            if khz:
+                out[i] = round(khz / 1000.0, 0)
+        if len(out) < n:
+            idx = 0
+            for line in read_lines(self.proc / "cpuinfo"):
+                low = line.lower()
+                if low.startswith("processor"):
+                    idx = _to_int(line.split(":", 1)[1], idx) if ":" in line else idx
+                elif low.startswith("cpu mhz") and idx not in out:
+                    mhz = _to_float(line.split(":", 1)[1].strip())
+                    if mhz:
+                        out[idx] = round(mhz, 0)
+        return out
+
+    def _read_cpu_governors(self, n):
+        """每核调频策略；60 秒内复用缓存，读不到返回空（不报错）。"""
+        now = time.time()
+        if now - self._cpu_gov_ts > 60:
+            govs = {}
+            for i in range(max(0, n)):
+                g = read_text(self.sys / ("devices/system/cpu/cpu%d/cpufreq/scaling_governor" % i)).strip()
+                if g:
+                    govs[i] = g[:24]
+            self._cpu_gov = govs
+            self._cpu_gov_ts = now
+        return self._cpu_gov
+
     def _sample_cpu(self, host):
         cur = self._read_cpu_stats()
         prev = self._prev_cpu
@@ -799,23 +865,25 @@ class CoreCollector:
             core_keys = sorted(
                 (k for k in cur if k.startswith("cpu") and k != "cpu" and k[3:].isdigit()),
                 key=lambda k: int(k[3:]))
+            # 每核频率 / 调频器：优先 sysfs cpufreq，读不到退回 /proc/cpuinfo 的 cpu MHz
+            core_freqs = self._read_core_freqs(len(core_keys))
+            govs = self._read_cpu_governors(len(core_keys))
             for k in core_keys:
+                cid = int(k[3:])
+                item = {"id": cid, "pct": None,
+                        "freq_mhz": core_freqs.get(cid), "governor": govs.get(cid)}
                 if k in prev:
                     cd = cur[k]["total"] - prev[k]["total"]
                     if cd > 0:
                         cp = (cd - (cur[k]["idle"] - prev[k]["idle"])) / cd * 100
-                        cores.append({"id": int(k[3:]), "pct": _round(_clamp(cp), 1)})
-                    else:
-                        cores.append({"id": int(k[3:]), "pct": None})
-                else:
-                    cores.append({"id": int(k[3:]), "pct": None})
+                        item["pct"] = _round(_clamp(cp), 1)
+                cores.append(item)
         load = [0.0, 0.0, 0.0]
         parts = (read_lines(self.proc / "loadavg") or [""])[0].split()
         for i in range(min(3, len(parts))):
             load[i] = _to_float(parts[i], 0.0)
         freq = None
-        freq_path = self.sys / "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
-        f = _to_float(read_text(freq_path).strip())
+        f = _to_float(read_text(self.sys / "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").strip())
         if f:
             freq = round(f / 1000.0, 0)
         else:
@@ -823,6 +891,10 @@ class CoreCollector:
                 if line.lower().startswith("cpu mhz"):
                     freq = round(_to_float(line.split(":", 1)[1].strip(), 0.0), 0)
                     break
+        if not freq and cores:
+            vals = [c["freq_mhz"] for c in cores if c.get("freq_mhz")]
+            if vals:
+                freq = round(sum(vals) / len(vals), 0)
         return {
             "pct": _round(pct, 1),
             "user": _round(user, 1),
@@ -948,12 +1020,17 @@ class CoreCollector:
             rest = data[rp + 2:].split()
             if len(rest) < 22:
                 continue
+            ppid = _to_int(rest[1], 0)
             utime = _to_int(rest[11], 0)
             stime = _to_int(rest[12], 0)
             threads = _to_int(rest[17], 0)
             starttime = _to_int(rest[19], 0)
             rss_pages = _to_int(rest[21], 0)
             state = rest[0]
+            try:
+                uid = os.stat(str(self.proc / name)).st_uid
+            except OSError:
+                uid = None
             ticks = utime + stime
             prev = self._prev_proc.get(pid)
             cpu = None
@@ -964,6 +1041,8 @@ class CoreCollector:
             new_prev[pid] = (ticks, starttime)
             entries.append({
                 "pid": pid,
+                "ppid": ppid,
+                "uid": uid,
                 "name": comm,
                 "cpu_pct": _round(cpu, 1),
                 "mem_bytes": max(0, rss_pages) * PAGE_SIZE,
@@ -991,6 +1070,115 @@ class CoreCollector:
         self._proc_mem_total = sum(e["mem_bytes"] for e in entries)
         return entries, self._proc_total
 
+    @staticmethod
+    def _group_hint(cgroup_text):
+        """从 /proc/<pid>/cgroup 推归组提示：容器 → systemd 服务 → None（由调用方退回程序名）。"""
+        unit = None
+        cid = None
+        for line in (cgroup_text or "").splitlines():
+            parts = line.split(":", 2)
+            path = parts[-1] if len(parts) >= 3 else line
+            if not path:
+                continue
+            if not cid:
+                m = _CONTAINER_CGROUP_RE.search(path)
+                if m:
+                    cid = m.group(1)[:64]
+                else:
+                    m2 = _LONG_ID_CGROUP_RE.search(path)
+                    if m2:
+                        cid = m2.group(1)
+            for um in _UNIT_CGROUP_RE.finditer(path):
+                name = um.group(1)
+                if name.startswith("user@") or name in _GENERIC_UNITS:
+                    continue
+                unit = name
+        if cid:
+            return ("container", "container:" + cid[:12], "容器 " + cid[:12], cid[:12])
+        if unit:
+            label = unit[:-8] if unit.endswith(".service") else unit
+            return ("service", "unit:" + unit, label, unit)
+        return None
+
+    def _proc_group_hints(self, entries):
+        ts = self._proc_cache_ts
+        cache = self._proc_group_cache
+        if cache.get("ts") != ts:
+            hints = {}
+            for e in entries:
+                pid = e.get("pid")
+                if pid == 2 or e.get("ppid") == 2:
+                    # Linux 内核线程：kthreadd（PID 2）及其 direct children，不读 cgroup
+                    hints[pid] = ("kernel", "kernel:kernel", "内核线程", "kernel")
+                    continue
+                txt = read_text(self.proc / str(pid) / "cgroup") if pid is not None else ""
+                hints[pid] = self._group_hint(txt)
+            cache = {"ts": ts, "hints": hints}
+            self._proc_group_cache = cache
+        return cache
+
+    def processes_list(self, sort="cpu"):
+        """全部进程（按需接口）：附带归组键与组汇总，不进入 1 秒采样快照。"""
+        entries = [dict(e) for e in (self._proc_cache or [])]
+        cache = self._proc_group_hints(entries)
+        hints = cache.get("hints") or {}
+        groups = {}
+        for e in entries:
+            pid = e.get("pid")
+            hint = hints.get(pid)
+            if hint:
+                kind, key, label, ref = hint
+            else:
+                name = e.get("name") or "未知"
+                kind, key, label, ref = "app", "proc:" + name, name, name
+            e["group_key"] = key
+            e["group_kind"] = kind
+            e["group_label"] = label
+            g = groups.get(key)
+            if not g:
+                g = {"key": key, "kind": kind, "label": label, "ref": ref,
+                     "cpu_pct": 0.0, "mem_bytes": 0, "threads": 0, "count": 0,
+                     "_cpu_none": True}
+                groups[key] = g
+            if e.get("cpu_pct") is not None:
+                g["cpu_pct"] += float(e["cpu_pct"])
+                g["_cpu_none"] = False
+            g["mem_bytes"] += int(e.get("mem_bytes") or 0)
+            g["threads"] += int(e.get("threads") or 0)
+            g["count"] += 1
+        glist = []
+        for g in groups.values():
+            if g.pop("_cpu_none", False):
+                g["cpu_pct"] = None
+            else:
+                g["cpu_pct"] = _round(g["cpu_pct"], 1)
+            glist.append(g)
+        sort = sort if sort in ("cpu", "mem", "pid", "name") else "cpu"
+        if sort == "cpu":
+            glist.sort(key=lambda g: (-(g.get("cpu_pct") or 0), -(g.get("mem_bytes") or 0),
+                                      g.get("label") or ""))
+            entries.sort(key=lambda e: (-(e.get("cpu_pct") or 0), -(e.get("mem_bytes") or 0),
+                                        e.get("pid") or 0))
+        elif sort == "mem":
+            glist.sort(key=lambda g: (-(g.get("mem_bytes") or 0), -(g.get("cpu_pct") or 0),
+                                      g.get("label") or ""))
+            entries.sort(key=lambda e: (-(e.get("mem_bytes") or 0), -(e.get("cpu_pct") or 0),
+                                        e.get("pid") or 0))
+        elif sort == "name":
+            glist.sort(key=lambda g: ((g.get("label") or "").lower(), g.get("key") or ""))
+            entries.sort(key=lambda e: ((e.get("name") or "").lower(), e.get("pid") or 0))
+        else:
+            glist.sort(key=lambda g: (min_pid_of(g, entries), g.get("label") or ""))
+            entries.sort(key=lambda e: e.get("pid") or 0)
+        return {
+            "ts": int(self._proc_cache_ts or time.time()),
+            "total": int(self._proc_total or len(entries)),
+            "shown": len(entries),
+            "sort": sort,
+            "items": entries,
+            "groups": glist,
+        }
+
     def process_detail(self, pid):
         """抽屉详情：按需读取单个进程的 cmdline / 状态 / 内存。"""
         p = self.proc / str(pid)
@@ -1010,6 +1198,25 @@ class CoreCollector:
         ppid = _to_int(status.get("PPid"), 0)
         uid = status.get("Uid", "").split()[0] if status.get("Uid") else None
         cached = next((e for e in self._proc_cache if e["pid"] == pid), None)
+        parent_name = ""
+        if ppid and ppid != pid:
+            parent_name = read_text(self.proc / str(ppid) / "comm").strip()
+            if not parent_name:
+                pe = next((e for e in self._proc_cache if e["pid"] == ppid), None)
+                parent_name = (pe.get("name") or "") if pe else ""
+        kids = [{"pid": e["pid"], "name": e.get("name") or "",
+                 "cpu_pct": e.get("cpu_pct"), "mem_bytes": e.get("mem_bytes")}
+                for e in self._proc_cache if e.get("ppid") == pid]
+        kids.sort(key=lambda k: (-(k.get("cpu_pct") or 0), -(k.get("mem_bytes") or 0),
+                                 k.get("pid") or 0))
+        if pid == 2 or ppid == 2:
+            hint = ("kernel", "kernel:kernel", "内核线程", "kernel")
+        else:
+            hint = self._group_hint(read_text(p / "cgroup"))
+        if hint:
+            gkind, gkey, glabel, _ref = hint
+        else:
+            gkind, gkey, glabel = "app", "proc:" + comm, comm
         result = {
             "pid": pid,
             "name": comm,
@@ -1017,16 +1224,25 @@ class CoreCollector:
             "threads": _to_int(status.get("Threads"), 0),
             "mem_bytes": rss_kb * 1024,
             "ppid": ppid,
+            "parent_name": parent_name,
+            "children": kids[:20],
+            "children_count": len(kids),
+            "group_kind": gkind,
+            "group_key": gkey,
+            "group_label": glabel,
             "uid": _to_int(uid),
             "state": status.get("State", ""),
-            "cpu_pct": cached["cpu_pct"] if cached else None,
-            "started_at": cached["started_at"] if cached else None,
+            "cpu_pct": cached.get("cpu_pct") if cached else None,
+            "started_at": cached.get("started_at") if cached else None,
         }
         return result
 
     # ---------- 传感器 ----------
 
-    def _scan_sensors(self):
+    def _scan_sensors(self, wake_hdd=False, now=None):
+        now = now if now is not None else time.time()
+        self._refresh_hdd_activity(now)
+        meta = self._load_disks_meta()
         items = []
         fans = []
         disk_temps = {}
@@ -1073,7 +1289,45 @@ class CoreCollector:
             except OSError:
                 files = []
             disk_best = {}
+            disk_skip = {}
+            disk_mode = "read"
+            if kind == "disk":
+                disk_key = disk or hw
+                hdd = bool(disk and (meta.get(disk) or {}).get("rotational"))
+                if hdd:
+                    st = self._hdd_current_state(disk, meta, now)
+                    if wake_hdd:
+                        cached = self._hdd_temp_cache.get(disk)
+                        if cached and cached[0] is not None and (now - cached[1]) < HDD_TEMP_WAKE_TTL:
+                            disk_mode = "cache"
+                        else:
+                            disk_mode = "read"
+                    elif st == "sleeping":
+                        disk_mode = "skip_sleep"
+                    elif st == "active":
+                        cached = self._hdd_temp_cache.get(disk)
+                        if cached and cached[0] is not None and (now - cached[1]) < HDD_TEMP_ACTIVE_TTL:
+                            disk_mode = "cache"
+                        else:
+                            disk_mode = "read"
+                    else:
+                        disk_mode = "skip_unknown"
+                if disk_mode == "cache" and files:
+                    cached = self._hdd_temp_cache.get(disk)
+                    if cached and cached[0] is not None:
+                        disk_best[disk_key] = (0, "0", cached[0], disk)
+                elif disk_mode in ("skip_sleep", "skip_unknown") and files:
+                    num = "0"
+                    mnum = re.match(r"^temp(\d+)_input$", files[0])
+                    if mnum:
+                        num = mnum.group(1)
+                    disk_skip[disk_key] = {
+                        "num": num, "disk": disk,
+                        "state": "sleeping" if disk_mode == "skip_sleep" else "unknown",
+                    }
             for idx, fname in enumerate(files):
+                if kind == "disk" and disk_mode in ("cache", "skip_sleep", "skip_unknown"):
+                    continue
                 val = _to_float(read_text(base / fname).strip())
                 if val is None:
                     continue
@@ -1142,6 +1396,22 @@ class CoreCollector:
                     if dname:
                         seen_disk_sensors.add((kind, dname))
                         disk_temps.setdefault(dname, temp_c)
+                        if kind == "disk":
+                            self._hdd_temp_cache[dname] = (temp_c, now)
+                for key in sorted(disk_skip):
+                    info = disk_skip[key]
+                    dname = info["disk"]
+                    if dname and (kind, dname) in seen_disk_sensors:
+                        continue
+                    label = "硬盘 · " + dname if dname else "硬盘"
+                    sid = "%s:t%s" % (hw, info["num"])
+                    asleep = info["state"] == "sleeping"
+                    items.append({"id": sid, "label": label, "display_label": label,
+                                  "kind": kind, "temp_c": None, "disk": dname,
+                                  "source": name, "power_state": info["state"],
+                                  "asleep": asleep, "temp_skipped": True})
+                    if dname:
+                        seen_disk_sensors.add((kind, dname))
             # 风扇输入
             try:
                 ffiles = sorted(f for f in os.listdir(base) if re.match(r"^fan\d+_input$", f))
@@ -1231,7 +1501,9 @@ class CoreCollector:
         elif core_items:
             cpu_package = max(it["temp_c"] for it in core_items)
         cpu_vals = [it["temp_c"] for it in items if it["kind"] in ("cpu", "core")]
-        disk_vals = list(disk_temps.values()) + [it["temp_c"] for it in items if it["kind"] in ("nvme", "disk") and not it["disk"]]
+        disk_vals = list(disk_temps.values()) + [it["temp_c"] for it in items
+                                                 if it["kind"] in ("nvme", "disk")
+                                                 and not it["disk"] and it.get("temp_c") is not None]
         return {
             "items": items,
             "fans": fans,
@@ -1465,6 +1737,70 @@ class CoreCollector:
             io_ticks = _to_int(parts[12], 0) if len(parts) > 12 else 0
             stats[name] = (sec_r * 512, sec_w * 512, io_ticks)
         return stats
+
+    def _refresh_hdd_activity(self, now):
+        """用 /proc/diskstats 的计数器变化标记近期活跃的机械盘（不读盘、不触发 I/O）。"""
+        meta = self._load_disks_meta()
+        cur = self._read_diskstats()
+        for name, info in meta.items():
+            if not info.get("rotational"):
+                continue
+            c = cur.get(name)
+            prev = self._hdd_stats_prev.get(name)
+            if c and prev and len(c) >= 3 and len(prev) >= 3:
+                if c[0] != prev[0] or c[1] != prev[1] or c[2] != prev[2]:
+                    self._hdd_active_at[name] = now
+                    if self._hdd_power.get(name) != "active":
+                        self._hdd_power[name] = "active"
+            self._hdd_stats_prev[name] = c
+
+    def _sysfs_disk_power(self, name):
+        """只读 sysfs 电源信号：仅把明确的 suspended / standby 判为休眠，不猜测。"""
+        base = self.sys / "block" / name
+        vals = []
+        for p in (base / "device" / "power" / "runtime_status",
+                  base / "device" / "state",
+                  base / "power" / "runtime_status"):
+            try:
+                if not p.exists():
+                    continue
+                v = read_text(p).strip().lower()
+            except OSError:
+                continue
+            if v:
+                vals.append(v)
+        awake = False
+        for v in vals:
+            if any(k in v for k in ("suspend", "standby", "sleep")):
+                return "sleeping"
+            if v in ("active", "running", "resuming"):
+                awake = True
+        return "awake" if awake else "unknown"
+
+    def _hdd_current_state(self, name, meta, now):
+        """返回机械盘电源状态：sleeping（明确休眠）/ active（近期 I/O）/ unknown。"""
+        info = meta.get(name) or {}
+        if not info.get("rotational"):
+            return "active"
+        prev = self._hdd_power.get(name)
+        if prev == "sleeping_sysfs":
+            sysp = self._sysfs_disk_power(name)
+            if sysp == "sleeping":
+                return "sleeping"
+            if sysp == "awake":
+                self._hdd_power.pop(name, None)
+            else:
+                return "sleeping"
+        elif str(prev or "").startswith("sleeping"):
+            return "sleeping"
+        else:
+            if self._sysfs_disk_power(name) == "sleeping":
+                self._hdd_power[name] = "sleeping_sysfs"
+                return "sleeping"
+        last = self._hdd_active_at.get(name)
+        if last is not None and (now - last) <= HDD_ACTIVE_WINDOW:
+            return "active"
+        return "unknown"
 
     def _parse_mounts(self):
         result = []
@@ -1749,17 +2085,25 @@ class CoreCollector:
                 return cand
         return None
 
-    def _probe_smart_sync(self, disk_names):
+    def _probe_smart_sync(self, disk_names, wake_hdd=False):
         exe = self._find_smartctl()
         if not exe:
             return {"available": False, "reason": "系统未提供硬盘健康读取能力", "disks": {}}
         disks = {}
         reasons = {}
         for name in disk_names:
+            if not wake_hdd and str(self._hdd_power.get(name) or "").startswith("sleeping"):
+                disks[name] = {"ok": False, "error": "休眠中（未唤醒）", "asleep": True,
+                               "power_state": "sleeping", "skipped": True}
+                reasons["休眠中（未唤醒）"] = reasons.get("休眠中（未唤醒）", 0) + 1
+                continue
             dev = "/dev/" + name
+            cmd = [exe, "-j", "-n", "standby", "-H", "-A", "-i", dev]
+            if wake_hdd:
+                cmd = [exe, "-j", "-H", "-A", "-i", dev]
             try:
                 proc = subprocess.run(
-                    [exe, "-j", "-n", "standby", "-H", "-A", "-i", dev],
+                    cmd,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     timeout=4.0, universal_newlines=True)
             except FileNotFoundError:
@@ -1783,11 +2127,22 @@ class CoreCollector:
         reason = max(reasons.items(), key=lambda kv: kv[1])[0] if reasons else "需要系统权限"
         return {"available": False, "reason": reason, "disks": disks}
 
-    def _smart_worker(self, disk_names):
+    def _smart_worker(self, disk_names, wake_hdd=False):
         try:
-            res = self._probe_smart_sync(disk_names)
+            res = self._probe_smart_sync(disk_names, wake_hdd=wake_hdd)
         except Exception:
             res = {"available": False, "reason": "探测失败", "disks": {}}
+        now_ts = time.time()
+        for name, info in (res.get("disks") or {}).items():
+            if not isinstance(info, dict):
+                continue
+            if info.get("ok"):
+                if wake_hdd:
+                    self._hdd_active_at[name] = now_ts
+                if str(self._hdd_power.get(name) or "").startswith("sleeping"):
+                    self._hdd_power[name] = "active"
+            elif info.get("asleep") or "休眠" in str(info.get("error") or ""):
+                self._hdd_power[name] = "sleeping_smart"
         with self._smart_lock:
             self._smart_state = {
                 "available": bool(res.get("available")),
@@ -1797,7 +2152,7 @@ class CoreCollector:
                 "pending": False,
             }
 
-    def _smart_snapshot(self, now, disk_names, enabled):
+    def _smart_snapshot(self, now, disk_names, enabled, wake_hdd=False, meta=None):
         if not enabled:
             return {"available": False, "reason": "当前配置未开启 SMART 读取", "disabled": True,
                     "disks": {}, "checked_at": None, "pending": False}
@@ -1805,28 +2160,68 @@ class CoreCollector:
         if not names:
             return {"available": False, "reason": "没有可探测的磁盘", "disks": {},
                     "checked_at": None, "pending": False}
+        meta = meta if meta is not None else self._load_disks_meta()
+        probe_names = []
+        skipped = {}
+        for name in names:
+            info = meta.get(name) or {}
+            if info.get("rotational"):
+                state = self._hdd_current_state(name, meta, now)
+                if not wake_hdd and state != "active":
+                    asleep = state == "sleeping"
+                    skipped[name] = {
+                        "ok": False,
+                        "error": "休眠中（未唤醒）" if asleep else "未读取（防止唤醒）",
+                        "skipped": True,
+                        "asleep": asleep,
+                        "power_state": state,
+                    }
+                    continue
+            probe_names.append(name)
         t = None
+        if probe_names:
+            with self._smart_lock:
+                alive = self._smart_thread is not None and self._smart_thread.is_alive()
+                if now - self._smart_last_start >= SMART_TTL and not alive:
+                    self._smart_last_start = now
+                    if self._smart_state.get("checked_at") is None:
+                        self._smart_state["reason"] = "正在探测"
+                    self._smart_state["pending"] = True
+                    t = threading.Thread(target=self._smart_worker,
+                                         args=(probe_names, wake_hdd),
+                                         name="maibo-smart", daemon=True)
+                    self._smart_thread = t
+            if t is not None:
+                t.start()
         with self._smart_lock:
-            alive = self._smart_thread is not None and self._smart_thread.is_alive()
-            if now - self._smart_last_start >= SMART_TTL and not alive:
-                self._smart_last_start = now
-                if self._smart_state.get("checked_at") is None:
-                    self._smart_state["reason"] = "正在探测"
-                self._smart_state["pending"] = True
-                t = threading.Thread(target=self._smart_worker, args=(names,),
-                                     name="maibo-smart", daemon=True)
-                self._smart_thread = t
-        if t is not None:
-            t.start()
-        with self._smart_lock:
-            return {
-                "available": bool(self._smart_state.get("available")),
-                "reason": self._smart_state.get("reason") or "",
-                "disabled": False,
-                "disks": dict(self._smart_state.get("disks") or {}),
-                "checked_at": self._smart_state.get("checked_at"),
-                "pending": bool(self._smart_state.get("pending")),
-            }
+            disks = dict(self._smart_state.get("disks") or {})
+            base_reason = self._smart_state.get("reason") or ""
+            pending = bool(self._smart_state.get("pending"))
+            checked_at = self._smart_state.get("checked_at")
+        for n, s in skipped.items():
+            disks[n] = s
+        ok_n = sum(1 for v in disks.values() if isinstance(v, dict) and v.get("ok"))
+        available = ok_n > 0
+        if not probe_names and skipped:
+            pending = False
+            if ok_n > 0:
+                reason = ""
+            elif any(s.get("asleep") for s in skipped.values()):
+                reason = "休眠中（未唤醒）"
+            else:
+                reason = "未读取（防止唤醒）"
+        else:
+            reason = base_reason if not available else ""
+            if available and reason == "正在探测":
+                reason = ""
+        return {
+            "available": available,
+            "reason": reason,
+            "disabled": False,
+            "disks": disks,
+            "checked_at": checked_at,
+            "pending": pending,
+        }
 
     def _volume_inodes(self, mount):
         vol_root = getattr(self.paths, "vol_root", Path("/"))
@@ -1876,7 +2271,7 @@ class CoreCollector:
         used = max(0, total - avail)
         return total, used, avail
 
-    def _sample_storage(self, now, sensors, with_smart=True):
+    def _sample_storage(self, now, sensors, with_smart=True, wake_hdd=False):
         disk_temps = sensors.get("_disk_temps") or {}
         meta = dict(self._load_disks_meta())
         cur_stats = self._read_diskstats()
@@ -1980,6 +2375,16 @@ class CoreCollector:
             d["write_mbps"] = _round(disk_write.get(name), 2)
             d["busy_pct"] = disk_busy.get(name)
             d["temp_c"] = disk_temps.get(name)
+            is_hdd = bool(d.get("rotational"))
+            if is_hdd:
+                pstate = self._hdd_current_state(name, meta, now)
+            else:
+                pstate = "active"
+            d["power_state"] = pstate
+            d["asleep"] = bool(is_hdd and pstate == "sleeping")
+            d["temp_skipped"] = bool(
+                is_hdd and not wake_hdd and pstate != "active"
+                and d["temp_c"] is None)
             d["system"] = name in root_disks
             info = member_idx.get(name)
             if info:
@@ -2011,12 +2416,14 @@ class CoreCollector:
         total = sum(v["total"] for v in volumes)
         used = sum(v["used"] for v in volumes)
         avail = sum(v["avail"] for v in volumes)
-        smart = self._smart_snapshot(now, disk_names, with_smart)
+        smart = self._smart_snapshot(now, disk_names, with_smart,
+                                     wake_hdd=wake_hdd, meta=meta)
         return {
             "volumes": volumes,
             "disks": disks,
             "arrays": arrays,
             "smart": smart,
+            "wake_hdd": bool(wake_hdd),
             "total": total,
             "used": used,
             "avail": avail,
@@ -2703,18 +3110,18 @@ class CoreCollector:
 
     # ---------- 汇总 ----------
 
-    def sample(self, now=None, with_sensors=True, with_smart=True):
+    def sample(self, now=None, with_sensors=True, with_smart=True, wake_hdd=False):
         now = now or time.time()
         host = self._refresh_host_dynamic()
         cpu = self._sample_cpu(host)
         memory = self._sample_memory()
         if with_sensors:
-            sensors = self._scan_sensors()
+            sensors = self._scan_sensors(wake_hdd=wake_hdd, now=now)
         else:
             sensors = {"items": [], "fans": [], "cpu_package": None, "cpu_max": None,
                        "disk_max": None, "fan_max": None, "count": 0, "_disk_temps": {}}
         sensors["disabled"] = not bool(with_sensors)
-        storage = self._sample_storage(now, sensors, with_smart=with_smart)
+        storage = self._sample_storage(now, sensors, with_smart=with_smart, wake_hdd=wake_hdd)
         network = self._sample_network(now)
         procs, proc_total = self._sample_processes(now)
         top_cpu = _select_top_cpu(procs)

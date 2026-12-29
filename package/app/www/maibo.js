@@ -36,7 +36,7 @@
     { key: 'disk', label: '磁盘', rules: ['disk_write', 'storage_cap', 'array_degraded', 'disk_health'] },
     { key: 'net', label: '网络', rules: ['net_io'] }
   ];
-  var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合' };
+  var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };
   var FALLBACK_RULES = [
     { id: 'temp_high', name: 'CPU 温度过高', desc: 'CPU 封装温度持续超过阈值；GPU / NPU 温度按同一上限标红提示', text: 'CPU 封装超过 90°C · 持续 3 分钟', enabled: true },
     { id: 'disk_temp', name: '硬盘温度', desc: '单块机械硬盘 / 固态硬盘温度达到留意或告警阈值', text: '机械硬盘 ≥45°C / ≥55°C · SATA 固态 ≥60°C / ≥70°C · NVMe ≥70°C / ≥80°C（留意 / 告警）· 持续 5 分钟', enabled: true },
@@ -86,12 +86,13 @@
     },
     {
       page: 'overview',
-      targets: ['#worth'],
-      title: '值得关注与通知',
-      text: '「值得关注」列出正在持续与近 24 小时内发生的事件（含已恢复）；点任意一行可看详情或跳到对应页面。',
+      targets: ['#ovStatBtn'],
+      title: '系统结论与体检',
+      text: '首页先看图表；标题旁的状态按钮是当前「系统结论」：有需要处理或留意的事会直接写明，点开可看结论、依据、需要你做什么、留意、最近变化与一键体检。',
       list: [
-        '右上角铃铛显示「需要处理 N」计数徽标，红色闪烁表示有紧急告警未处理。',
-        '告警页记录规则触发的事件；年度告警日历按自然年显示，每格一天，悬停可看日期与条数。'
+        '状态点绿 / 橙 / 红分别对应正常 / 留意 / 需要处理；一切正常时显示「一切正常」，有盲区时显示「暂无异常」。',
+        '右上角铃铛是通知中心（告警消息与未读状态）；结论按钮看当前状态、待办与体检，两者分工不同。',
+        '告警页列出正在持续与近 24 小时内发生的事件（含已恢复）；年度告警日历按自然年显示，每格一天，悬停可看日期与条数。'
       ]
     },
     {
@@ -428,6 +429,18 @@
     dataStatsAt: 0,
     dataStatsLoading: false,
     dataStatsError: '',
+    notify: null,
+    notifyAt: 0,
+    notifyLoading: false,
+    notifyError: '',
+    notifySaving: false,
+    notifyDirty: false,
+    notifyDraft: null,
+    notifyLog: null,
+    notifyLogAt: 0,
+    notifyLogLoading: false,
+    notifyLogLoadingMore: false,
+    notifyLogError: '',
     admin: null,
     offline: false,
     stale: false,
@@ -446,13 +459,64 @@
     popupShown: {},
     pendingCount: 0,
     recoveredSeen: {},
-    recoveredInit: false
+    recoveredInit: false,
+    ovLastView: 0,
+    answerOpen: false,
+    alertOnlyCall: false,
+    firstRunOpen: false,
+    moreOpen: false,
+    shareOpen: false,
+    shareTab: 'status',
+    shareHide: true,
+    shareBusy: false,
+    procPanels: {
+      cpu: { sort: 'cpu', data: null, at: 0, loading: false, error: '', expanded: {}, query: '', token: 0 },
+      memory: { sort: 'mem', data: null, at: 0, loading: false, error: '', expanded: {}, query: '', token: 0 }
+    },
+    feishuAuth: null,
+    feishuBusy: false,
+    catalog: null,
+    catalogAt: 0,
+    catalogLoading: false,
+    catalogError: '',
+    health: null,
+    healthAt: 0,
+    healthLoading: false,
+    healthError: '',
+    healthOpen: false,
+    conclOpen: false,
+    replay: null,
+    replayAt: 0,
+    replayLoading: false,
+    replayError: '',
+    replayPeriod: 'last_night',
+    replayShowAll: false,
+    profile: null,
+    profileAt: 0,
+    profileLoading: false,
+    profileError: '',
+    baselineTab: 'replay',
+    baselineMetric: 'cpu',
+    containerLogs: null,
+    containerLogsId: '',
+    containerLogsLoading: false
   };
 
   var historyToken = 0;
   var alertsToken = 0;
   var notifToken = 0;
+  var catalogToken = 0;
+  var healthToken = 0;
+  var replayToken = 0;
+  var profileToken = 0;
   var drawerToken = 0;
+  var feishuPollTimer = 0;
+  var feishuPollToken = 0;
+  var notifySaveBusy = false;
+  var notifySaveQueued = false;
+  var notifySaveRollback = false;
+  var notifySaveWaiters = [];
+  var notifySaveRev = 0;
   var heatToken = 0;
   var snapshotTimer = null;
   var flashTimer = null;
@@ -462,6 +526,8 @@
   var PORT_CHIPS_LIMIT = 48;
   var boxLens = null;
   var navLens = null;
+  var procSortLens = null;
+  var memProcSortLens = null;
   var rangeLens = null;
   var trendTabsLens = null;
   var trendRangeLens = null;
@@ -469,6 +535,10 @@
   var alertCatLens = null;
   var allLenses = [];
   var storageModeLenses = {};
+  var PROC_PANEL_IDS = {
+    cpu: { list: 'procList', meta: 'procAllMeta', search: 'procSearch', seg: 'procSortSeg', expand: 'procExpandAll', error: 'procError' },
+    memory: { list: 'memProcList', meta: 'memProcAllMeta', search: 'memProcSearch', seg: 'memProcSortSeg', expand: 'memProcExpandAll', error: 'memProcError' }
+  };
   var lastDrawerData = null;
   var drawerKey = null;
   var drawerLastSig = '';
@@ -502,6 +572,23 @@
   var modalReturnFocus = {};
   var confirmAction = null;
   var rulesSaving = false;
+  var rulesSaveTimer = 0;
+  var rulesSaveQueued = false;
+  var VIEW_KEY = 'maibo-ov-viewed';
+  var firstRunEl = null;
+  var moreEl = null;
+  var shareEl = null;
+  var shareLens = null;
+  var profileLens = null;
+  var healthEl = null;
+  var conclEl = null;
+  var baselineLens = null;
+  var shareToken = 0;
+  var shareFiles = { status: null, page: null };
+  var shareMetaText = '';
+  var pageShotCss = '';
+  var undoTimer = 0;
+  var undoAction = null;
 
   // ---------- 基础工具 ----------
 
@@ -574,6 +661,10 @@
     else s = x.toFixed(2);
     return { num: sign + trimZeros(s), unit: units[i] };
   }
+  // 可计量指标（用量 / 速率 / 累计 / 容量 / 个数）的显示口径：读不到也按 0 显示。
+  // 「没有这项用量」和「这项是 0」在用户眼里是同一件事，横杠只留给设备依赖类
+  // （温度、风扇、SMART、型号、链速、启动时间），见 docs/ui-spec.md 的数值口径表。
+  function num0(v) { return (v == null || v === '' || isNaN(v)) ? 0 : Number(v); }
   function fmtGB(bytes) {
     if (bytes == null || isNaN(bytes)) return '—';
     return trimZeros((Number(bytes) / GB).toFixed(2));
@@ -705,6 +796,10 @@
   function tickNum(el) {
     if (!el.animate) return;
     if (reduceMotion && reduceMotion.matches) return;
+    // 数字微闪节制：同一个读数 3 秒内最多闪一次，避免 2 秒一轮的持续闪烁抢注意力
+    var now = Date.now();
+    if (el._tickAt && now - el._tickAt < 3000) return;
+    el._tickAt = now;
     try {
       if (el._tickAnim) el._tickAnim.cancel();
       el._tickAnim = el.animate(
@@ -726,7 +821,7 @@
     'data-rule-id', 'data-jump-pool', 'data-empty-act', 'data-sens-cat', 'data-sens-toggle',
     'data-sens-chip-cat', 'data-poolseg',
     'data-notif-id', 'data-notif-read', 'data-alert-page', 'data-open-tab', 'data-port-toggle',
-    'data-drv-label', 'data-date'];
+    'data-proc-toggle', 'data-drv-label', 'data-date', 'data-alias-edit', 'data-watch-toggle', 'data-container-logs'];
   function focusSigOf(el) {
     if (!el || !el.tagName) return '';
     var parts = [el.tagName];
@@ -807,6 +902,147 @@
     return '查看 ' + n + ' 条规则';
   }
   function ent(kind, id) { return kind + ':' + id; }
+
+  // ---------- 关注对象与别名（0.4.0） ----------
+
+  function entityKeyOf(kind, id) { return String(kind || '') + ':' + String(id == null ? '' : id); }
+  function parseEntityKey(key) {
+    var s = String(key || '');
+    var i = s.indexOf(':');
+    if (i <= 0 || i === s.length - 1) return null;
+    return { kind: s.slice(0, i), id: s.slice(i + 1) };
+  }
+  function entityAliasOf(kind, id) {
+    var s = currentSettings();
+    var map = (s && s.aliases) || {};
+    var v = map[entityKeyOf(kind, id)];
+    return (typeof v === 'string' && v) ? v : '';
+  }
+  function entityLabelOf(kind, id, fallback) {
+    return entityAliasOf(kind, id) || (fallback == null ? '' : String(fallback));
+  }
+  function entityWatchedOf(kind, id) {
+    var s = currentSettings();
+    var list = (s && s.watchlist) || [];
+    return list.indexOf(entityKeyOf(kind, id)) !== -1;
+  }
+  function watchTagHtml(kind, id) {
+    return entityWatchedOf(kind, id) ? '<span class="tag is-watch" title="已关注的监控对象">关注</span>' : '';
+  }
+  function entityDisplayHtml(kind, id, name) {
+    var alias = entityAliasOf(kind, id);
+    if (!alias) return '<span>' + esc(name || '') + '</span>';
+    return '<span title="原名 ' + esc(name || '') + '">' + esc(alias) + '</span>';
+  }
+  function entityCurrentName(kind, id) {
+    var sid = String(id == null ? '' : id);
+    var name = '';
+    if (drawerOpen && lastDrawerData && String(lastDrawerData.id == null ? '' : lastDrawerData.id) === sid) {
+      var d = lastDrawerData;
+      if (kind === 'container' && d.item) name = d.item.name || '';
+      else if (kind === 'process' && d.process) name = d.process.name || '';
+      else if (kind === 'service' && d.service) name = d.service.name || d.service.unit || '';
+      else if (kind === 'disk' && d.disk) name = d.disk.name || '';
+    }
+    if (!name && state.snapshot) {
+      var snap = state.snapshot;
+      var items = [];
+      if (kind === 'container') items = (snap.containers && snap.containers.items) || [];
+      else if (kind === 'process') items = (snap.processes && snap.processes.items) || [];
+      else if (kind === 'service') {
+        items = ((snap.services && snap.services.items) || []).concat(
+          (snap.services && snap.services.failed_items) || []);
+      }
+      else if (kind === 'disk') items = (snap.storage && snap.storage.disks) || [];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i] || {};
+        var iid = kind === 'process' ? it.pid : (kind === 'disk' ? (it.name || it.id) : (it.id || it.name));
+        if (String(iid) === sid || (kind === 'service' && (it.name === id || it.unit === id))) {
+          name = it.name || it.unit || it.id || '';
+          if (name) break;
+        }
+      }
+    }
+    return name || entityLabelOf(kind, id, id);
+  }
+  function entityManageButtons(kind, id) {
+    if (kind !== 'container' && kind !== 'service' && kind !== 'disk' && kind !== 'process') return '';
+    var locked = state.admin === false;
+    var key = entityKeyOf(kind, id);
+    var watched = entityWatchedOf(kind, id);
+    var alias = entityAliasOf(kind, id);
+    var lockAttr = locked ? ' disabled title="仅管理员可以修改关注与别名"' : '';
+    return '<button type="button" class="dbtn" data-alias-edit="' + esc(key) + '"' + lockAttr + '>' +
+      (alias ? '修改别名' : '设置别名') + '</button>' +
+      '<button type="button" class="dbtn" data-watch-toggle="' + esc(key) + '"' + lockAttr + '>' +
+      (watched ? '取消关注' : '关注') + '</button>';
+  }
+  function afterEntityPrefsChanged() {
+    if (state.snapshot && !state.snapshot.loading) {
+      var ctx = snapCtx(state.snapshot);
+      if (PAGES.indexOf(state.currentPage) !== -1) renderPage(ctx, state.currentPage);
+    }
+    if (state.currentPage === 'containers') loadCatalog(true);
+    if (drawerOpen && lastDrawerData) renderDrawer(lastDrawerData);
+  }
+  function saveEntityAlias(kind, id, value) {
+    if (state.admin === false) { showFlash('仅管理员可以修改关注与别名'); return; }
+    var s = currentSettings();
+    var old = (s && s.aliases) || {};
+    var next = {};
+    Object.keys(old).forEach(function (k) { if (old[k]) next[k] = old[k]; });
+    var key = entityKeyOf(kind, id);
+    if (value) next[key] = value; else delete next[key];
+    putSettings({ aliases: next }).then(function () {
+      showFlash(value ? '别名已保存' : '别名已清除');
+      afterEntityPrefsChanged();
+    }).catch(function (err) {
+      showFlash((err && err.message) || '保存失败');
+    });
+  }
+  function openAliasDialog(kind, id, currentName) {
+    if (state.admin === false) { showFlash('仅管理员可以修改关注与别名'); return; }
+    var cur = entityAliasOf(kind, id);
+    openDialog({
+      title: '设置别名',
+      html: '<p>给「' + esc(currentName || id) + '」起一个更好认的名字（最多 32 个字符）；留空保存即取消别名。</p>' +
+        '<input type="text" class="alias-input" id="aliasInput" maxlength="32" autocomplete="off" placeholder="例如：公司数据盘" value="' + esc(cur) + '">' +
+        '<p class="dl-note">别名只用于本机展示，不影响实际对象名称与系统配置。</p>',
+      confirmLabel: '保存别名',
+      cancelLabel: '取消',
+      onConfirm: function () {
+        var inp = byId('aliasInput');
+        var val = inp ? String(inp.value || '').trim().slice(0, 32) : '';
+        saveEntityAlias(kind, id, val);
+      }
+    });
+    setTimeout(function () {
+      var inp = byId('aliasInput');
+      if (inp && inp.focus) { try { inp.focus(); } catch (e) {} }
+    }, 60);
+  }
+  function toggleEntityWatch(kind, id) {
+    if (state.admin === false) { showFlash('仅管理员可以修改关注与别名'); return; }
+    var s = currentSettings();
+    var list = ((s && s.watchlist) || []).slice();
+    var key = entityKeyOf(kind, id);
+    var idx = list.indexOf(key);
+    var added = false;
+    if (idx === -1) {
+      if (list.length >= 100) { showFlash('关注对象最多 100 个'); return; }
+      list.push(key);
+      added = true;
+    } else {
+      list.splice(idx, 1);
+    }
+    putSettings({ watchlist: list }).then(function () {
+      showFlash(added ? '已加入关注' : '已取消关注');
+      afterEntityPrefsChanged();
+    }).catch(function (err) {
+      showFlash((err && err.message) || '保存失败');
+    });
+  }
+
   function scrollToId(id) {
     var el = byId(id);
     if (!el || !el.scrollIntoView) return;
@@ -814,14 +1050,16 @@
   }
   function procStateLabel(st) {
     if (!st) return '—';
-    var s = String(st);
+    var s = String(st).trim();
     if (PROC_STATES[s]) return PROC_STATES[s];
+    if (s.length > 1 && s.charAt(1) === ' ' && PROC_STATES[s.charAt(0)]) return PROC_STATES[s.charAt(0)];
     var low = s.toLowerCase();
     if (low.indexOf('running') !== -1) return '运行中';
     if (low.indexOf('sleeping') !== -1) return '睡眠';
     if (low.indexOf('zombie') !== -1) return '僵尸';
-    if (low.indexOf('stopped') !== -1) return '已停止';
     if (low.indexOf('disk sleep') !== -1) return '磁盘等待';
+    if (low.indexOf('tracing stop') !== -1) return '跟踪';
+    if (low.indexOf('stopped') !== -1) return '已停止';
     if (low.indexOf('idle') !== -1) return '空闲';
     return '其他';
   }
@@ -887,6 +1125,11 @@
     if (state.dialogOpen && dialogEl) return dialogEl;
     if (state.alertModalOpen && alertModalEl) return alertModalEl;
     if (state.tourOpen && tourEl) return tourEl;
+    if (state.firstRunOpen && firstRunEl) return firstRunEl;
+    if (state.healthOpen && healthEl) return healthEl;
+    if (state.conclOpen && conclEl) return conclEl;
+    if (state.shareOpen && shareEl) return shareEl;
+    if (state.moreOpen && moreEl) return moreEl;
     if (settingsOpen && settingsEl) return settingsEl;
     if (paletteOpen) return byId('palette');
     if (drawerOpen && drawerEl) return (window.innerWidth < 900) ? drawerEl : null;
@@ -1020,6 +1263,745 @@
     el.classList.add('show');
     if (flashTimer) clearTimeout(flashTimer);
     flashTimer = setTimeout(function () { el.classList.remove('show'); }, 2300);
+  }
+
+  // ---------- 复制 / 下载 / 就地对勾 / 撤销条 ----------
+
+  function legacyCopyText(text) {
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      var ok = false;
+      try { ta.select(); ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) resolve(); else reject(new Error('复制失败，请手动选择文本复制'));
+    });
+  }
+  // 复制文本：优先 navigator.clipboard，宿主 iframe 拒绝时回退到 execCommand
+  function copyText(text) {
+    var s = String(text == null ? '' : text);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(s).catch(function () { return legacyCopyText(s); });
+    }
+    return Promise.resolve().then(function () { return legacyCopyText(s); });
+  }
+
+  function downloadBlob(blob, filename) {
+    if (!blob) return;
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'maibo';
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    try { a.click(); } catch (e) { /* 宿主 iframe 拦截下载时由调用方提示 */ }
+    setTimeout(function () {
+      if (a.parentNode) a.parentNode.removeChild(a);
+      try { URL.revokeObjectURL(url); } catch (e) {}
+    }, 1500);
+  }
+
+  // CSV 下载：统一处理错误文案、X-Maibo-Rows / X-Maibo-Truncated 与文件名
+  function fetchCsv(url) {
+    return fetch(apiUrl(url), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Accept': 'text/csv' }
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (text) {
+          var data = null;
+          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+          var err = new Error((data && data.error) ? data.error : ('导出失败（' + res.status + '）'));
+          err.status = res.status;
+          throw err;
+        });
+      }
+      var rows = Number(res.headers.get('X-Maibo-Rows') || 0);
+      var truncated = res.headers.get('X-Maibo-Truncated') === '1';
+      var cd = res.headers.get('Content-Disposition') || '';
+      var m = /filename="?([^";]+)"?/i.exec(cd);
+      var filename = 'maibo-export.csv';
+      if (m && m[1]) {
+        try { filename = decodeURIComponent(m[1]); } catch (e2) { filename = m[1]; }
+      }
+      return res.blob().then(function (blob) {
+        return { blob: blob, rows: rows, truncated: truncated, filename: filename };
+      });
+    });
+  }
+
+  // 就地换对勾 2 秒：复制 / 保存 / 导出 / 测试发送成功后的统一反馈（不弹整屏提示）
+  function doneMark(btn, text, ms) {
+    if (!btn) return;
+    if (!btn._doneOrig) btn._doneOrig = btn.innerHTML;
+    if (btn._doneTimer) clearTimeout(btn._doneTimer);
+    btn.classList.add('is-done');
+    btn.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>' + esc(text || '已完成');
+    btn._doneTimer = setTimeout(function () {
+      btn.classList.remove('is-done');
+      if (btn._doneOrig) btn.innerHTML = btn._doneOrig;
+      btn._doneOrig = '';
+      btn._doneTimer = 0;
+    }, ms || 2000);
+  }
+
+  function showUndo(msg, fn, ms) {
+    var bar = byId('undoBar');
+    var txt = byId('undoText');
+    if (!bar) { if (fn) fn(); return; }
+    if (txt) txt.textContent = msg || '已完成';
+    undoAction = fn || null;
+    bar.hidden = false;
+    if (undoTimer) clearTimeout(undoTimer);
+    requestAnimationFrame(function () { bar.classList.add('on'); });
+    undoTimer = setTimeout(hideUndo, ms || 5000);
+  }
+  function hideUndo() {
+    if (undoTimer) { clearTimeout(undoTimer); undoTimer = 0; }
+    undoAction = null;
+    var bar = byId('undoBar');
+    if (!bar) return;
+    bar.classList.remove('on');
+    setTimeout(function () { if (!undoAction && bar) bar.hidden = true; }, 280);
+  }
+  function runUndo() {
+    var fn = undoAction;
+    hideUndo();
+    if (fn) fn();
+  }
+
+  function readLastView() {
+    try {
+      var v = Number(localStorage.getItem(VIEW_KEY));
+      return isFinite(v) && v > 0 ? v : 0;
+    } catch (e) { return 0; }
+  }
+  function markAnswerViewed(ms) {
+    try { localStorage.setItem(VIEW_KEY, String(ms || Date.now())); } catch (e) {}
+  }
+  function noteOverviewViewed() {
+    state.ovLastView = readLastView();
+    markAnswerViewed(Date.now());
+  }
+
+  // 当前本机摘要（供复制 / 分享 / Issue 附带）：不含主机名、IP 与序列号
+  function buildSummaryText() {
+    var snap = state.snapshot;
+    if (!snap) return '脉搏 Maibo 本机摘要\n（正在读取本机数据…）';
+    var host = snap.host || {};
+    var cpu = snap.cpu || {};
+    var mem = snap.memory || {};
+    var st = snap.storage || {};
+    var net = snap.network || {};
+    var boxes = snap.containers || {};
+    var svc = snap.services || {};
+    var j = snap.judgment || null;
+    var now = snap.ts || Math.floor(Date.now() / 1000);
+    var lines = [];
+    lines.push('脉搏 Maibo 本机摘要');
+    lines.push('版本：' + (snap.version || '—'));
+    lines.push('系统：' + osDisplayName(host) + (host.kernel ? ' · 内核 ' + String(host.kernel).slice(0, 60) : ''));
+    lines.push('数据时间：' + fmtDateTime(now));
+    if (j) {
+      lines.push('总体结论：' + (j.label || '') + (j.statement ? ' · ' + j.statement : ''));
+      lines.push('需要处理：' + (j.pending_count || 0) + ' 项 · 留意：' + (j.watch_count || 0) + ' 项');
+    }
+    lines.push('CPU：' + fmtPct1(cpu.pct) + '（' + (host.cores || '—') + ' 核）');
+    if (mem.total) {
+      lines.push('内存：已用 ' + fmtBytes(mem.used) + ' / ' + fmtBytes(mem.total) + '（' + fmtPct0(mem.pct) + '），可用 ' + fmtBytes(mem.available));
+    }
+    var vols = (st.volumes || []).filter(function (v) { return v.kind !== 'system'; });
+    var arrs = st.arrays || [];
+    var deg = arrs.filter(function (a) { return a.degraded; }).length;
+    lines.push('存储：' + vols.length + ' 个存储空间' +
+      (st.pct != null ? ' · 已用 ' + fmtPct1(st.pct) : '') +
+      ' · 阵列降级 ' + deg + ' 个' +
+      (vols.some(function (v) { return v.readonly; }) ? ' · 有只读挂载' : ''));
+    lines.push('网络：' + (net.online_count || 0) + ' 个接口在线 · 下载 ' + fmtRate(net.rx_mbps) + ' · 上传 ' + fmtRate(net.tx_mbps));
+    if (boxes.available) {
+      lines.push('容器：运行 ' + (boxes.running || 0) + ' / 共 ' + (boxes.total || (boxes.items || []).length) + ' 个');
+    } else if (boxes.disabled) {
+      lines.push('容器：已在设置中关闭读取');
+    }
+    if (svc.available) {
+      lines.push('系统服务：' + (svc.count || 0) + ' 个' +
+        (svc.failed_count ? ' · 失败 ' + svc.failed_count + ' 个' : ''));
+    }
+    if (j && (j.blind_spots || []).length) {
+      lines.push('暂时看不到：' + j.blind_spots.map(function (b) { return b.label || b.key; }).join('、'));
+    }
+    lines.push('（摘要不含主机名、IP 与序列号）');
+    return lines.join('\n');
+  }
+
+  function copySummaryWith(btn) {
+    copyText(buildSummaryText()).then(function () {
+      if (btn) doneMark(btn, '已复制摘要');
+      else showFlash('已复制本机摘要（不含主机名、IP 与序列号）');
+    }).catch(function (err) {
+      showFlash((err && err.message) || '复制失败');
+    });
+  }
+
+  // ---------- 截图与分享（状态图 Canvas 自绘 + 页面截图 DOM→foreignObject→canvas） ----------
+
+  var SHARE_FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif';
+
+  function statusPalette() {
+    var dark = root.dataset.theme === 'dark';
+    if (dark) {
+      return {
+        bg: '#16171B', ink: '#F2F3F5', ink2: 'rgba(235,235,245,.82)', ink3: 'rgba(235,235,245,.62)',
+        hair: 'rgba(235,235,245,.14)', track: 'rgba(235,235,245,.10)',
+        ok: '#30D158', warn: '#FFD60A', red: '#FF453A',
+        okInk: '#30D158', warnInk: '#FFD60A', redInk: '#FF453A',
+        cpu: '#0A84FF', mem: '#BF5AF2', disk: '#FF9F0A', net: '#30D158', temp: '#40C8E0'
+      };
+    }
+    return {
+      bg: '#FFFFFF', ink: '#1C1C1E', ink2: 'rgba(60,60,67,.82)', ink3: 'rgba(60,60,67,.62)',
+      hair: 'rgba(60,60,67,.12)', track: 'rgba(60,60,67,.08)',
+      ok: '#34C759', warn: '#FF9500', red: '#FF3B30',
+      okInk: '#197A32', warnInk: '#A04D00', redInk: '#D70015',
+      cpu: '#007AFF', mem: '#AF52DE', disk: '#FF9500', net: '#34C759', temp: '#30B0C7'
+    };
+  }
+
+  function wrapCanvasText(c, text, maxWidth, maxLines) {
+    var s = String(text == null ? '' : text);
+    var lines = [], cur = '';
+    var truncated = false;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (ch === '\n') {
+        lines.push(cur); cur = '';
+        if (maxLines && lines.length >= maxLines) { truncated = true; break; }
+        continue;
+      }
+      var test = cur + ch;
+      if (cur && c.measureText(test).width > maxWidth) {
+        lines.push(cur);
+        cur = ch;
+        if (maxLines && lines.length >= maxLines) { truncated = true; break; }
+      } else {
+        cur = test;
+      }
+    }
+    if (!truncated && cur) lines.push(cur);
+    if (!lines.length) lines.push('');
+    if (truncated && lines.length) {
+      var last = lines[lines.length - 1];
+      while (last.length > 1 && c.measureText(last + '…').width > maxWidth) last = last.slice(0, -1);
+      lines[lines.length - 1] = last + '…';
+    }
+    return lines;
+  }
+
+  function statusCardMetrics(ctx) {
+    var cpu = ctx.cpu, mem = ctx.mem, st = ctx.storage, net = ctx.net, se = ctx.sensors;
+    var boxes = ctx.boxes, svc = ctx.services;
+    var ovPool = storagePoolUsage(st);
+    var cpuTemp = se.cpu_package != null ? se.cpu_package : se.cpu_max;
+    var diskMax = se.disk_max;
+    (st.disks || []).forEach(function (d) {
+      if (d.temp_c != null && !isNaN(d.temp_c) && (diskMax == null || Number(d.temp_c) > Number(diskMax))) {
+        diskMax = d.temp_c;
+      }
+    });
+    var mon = ctx.totals && ctx.totals.observed_runtime_seconds;
+    return [
+      { k: 'CPU', v: fmtPct0(cpu.pct), s: (ctx.host.cores || '—') + ' 核' },
+      { k: '内存', v: fmtPct0(mem.pct), s: mem.total ? '可用 ' + fmtBytes(mem.available) : '—' },
+      { k: '存储', v: fmtPct1(ovPool.has ? ovPool.pct : st.pct),
+        s: ovPool.has ? (fmtBytes(ovPool.used) + ' / ' + fmtBytes(ovPool.total)) : '—' },
+      { k: '网络', v: '↓ ' + fmtRateNum(net.rx_mbps), s: '↑ ' + fmtRate(net.tx_mbps) },
+      { k: 'CPU 温度', v: fmtTemp(cpuTemp), s: '硬盘最高 ' + fmtTemp(diskMax) },
+      { k: '容器', v: boxes.available ? ((boxes.running || 0) + ' / ' + (boxes.total || 0)) : '—',
+        s: boxes.available ? '运行 / 全部' : (boxes.disabled ? '采集已关闭' : '不可用') },
+      { k: '系统服务', v: svc.available ? String(svc.count || 0) : '—',
+        s: svc.available ? (svc.failed_count ? svc.failed_count + ' 个失败' : '无失败单元') : '不可用' },
+      { k: '本次开机', v: fmtUptimeShort(ctx.host.uptime),
+        s: mon != null ? ('已监测 ' + fmtUptimeShort(mon)) : '—' }
+    ];
+  }
+
+  function drawCardSpark(c, x, y, w, h, series, maxV, p) {
+    c.strokeStyle = p.hair;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(x, y + h + 0.5);
+    c.lineTo(x + w, y + h + 0.5);
+    c.stroke();
+    if (!maxV || !series || !series.length) return false;
+    var any = false;
+    series.forEach(function (sr) {
+      var vals = sr.vals || [];
+      var n = vals.length;
+      if (!n) return;
+      c.strokeStyle = sr.color;
+      c.lineWidth = 1.7;
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      c.beginPath();
+      var started = false;
+      for (var i = 0; i < n; i++) {
+        var v = vals[i];
+        if (v == null || isNaN(v)) { started = false; continue; }
+        var px = x + (n === 1 ? 0 : (i / (n - 1)) * w);
+        var py = y + h - clamp(Number(v) / maxV, 0, 1) * h;
+        if (!started) { c.moveTo(px, py); started = true; }
+        else c.lineTo(px, py);
+        any = true;
+      }
+      c.stroke();
+    });
+    return any;
+  }
+
+  function drawStatusCard(canvas) {
+    if (!canvas || !state.snapshot) return;
+    var ctx = snapCtx(state.snapshot);
+    var j = ctx.judgment || { level: 'ok', label: '已采集', statement: '' };
+    var p = statusPalette();
+    var W = 720, H = 420, pad = 30;
+    var c = canvas.getContext('2d');
+    canvas.width = W;
+    canvas.height = H;
+    c.clearRect(0, 0, W, H);
+    c.fillStyle = p.bg;
+    c.fillRect(0, 0, W, H);
+    c.textBaseline = 'alphabetic';
+    // 头部
+    c.textAlign = 'left';
+    c.fillStyle = p.ink3;
+    c.font = '600 11.5px ' + SHARE_FONT;
+    c.fillText('脉搏 Maibo · 系统状态', pad, 38);
+    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
+    var dd = new Date(now * 1000);
+    var stamp = dd.getFullYear() + '年' + (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' +
+      pad2(dd.getHours()) + ':' + pad2(dd.getMinutes());
+    c.textAlign = 'right';
+    c.fillText(stamp, W - pad, 38);
+    c.textAlign = 'left';
+    // 可选敏感信息行（默认隐藏）
+    var hostLine = '';
+    if (!state.shareHide) {
+      var host = ctx.host || {};
+      var bits = [];
+      if (host.hostname) bits.push(host.hostname);
+      if (host.cpu_model) bits.push(host.cpu_model);
+      if (host.fnos_version) bits.push('fnOS ' + host.fnos_version);
+      var pif = primaryIface((ctx.net || {}).interfaces);
+      if (pif && (pif.ipv4 || pif.ipv6)) bits.push(pif.ipv4 || pif.ipv6);
+      var sd = (ctx.storage.disks || []).filter(function (d) { return d.serial; })[0];
+      if (sd) bits.push('序列号 ' + sd.serial);
+      hostLine = bits.join(' · ');
+    }
+    if (hostLine) {
+      c.fillStyle = p.ink2;
+      c.font = '500 11.5px ' + SHARE_FONT;
+      var hostLines = wrapCanvasText(c, hostLine, W - pad * 2, 1);
+      c.fillText(hostLines[0] || '', pad, 58);
+    }
+    var mainY = hostLine ? 84 : 72;
+    var level = j.level || 'ok';
+    var lvColor = level === 'action' ? p.red : (level === 'notice' ? p.warn : p.ok);
+    var lvInk = level === 'action' ? p.redInk : (level === 'notice' ? p.warnInk : p.okInk);
+    c.fillStyle = lvColor;
+    c.beginPath();
+    c.arc(pad + 6, mainY - 8, 5.5, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = lvInk;
+    c.font = '600 26px ' + SHARE_FONT;
+    c.fillText(String(j.label || '—'), pad + 20, mainY);
+    c.fillStyle = p.ink2;
+    c.font = '400 13.5px ' + SHARE_FONT;
+    var stmtLines = wrapCanvasText(c, j.statement || '', W - pad * 2, 2);
+    stmtLines.forEach(function (ln, i) { c.fillText(ln, pad, mainY + 26 + i * 20); });
+    // 分隔线
+    var divY = mainY + 76;
+    c.strokeStyle = p.hair;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(pad, divY + 0.5);
+    c.lineTo(W - pad, divY + 0.5);
+    c.stroke();
+    // 指标 4 × 2
+    var metrics = statusCardMetrics(ctx);
+    var colW = (W - pad * 2) / 4;
+    var metricsY = divY + 22;
+    metrics.forEach(function (m, idx) {
+      var col = idx % 4, row = Math.floor(idx / 4);
+      var mx = pad + col * colW;
+      var my = metricsY + row * 60;
+      c.fillStyle = p.ink3;
+      c.font = '500 10.5px ' + SHARE_FONT;
+      c.fillText(m.k, mx, my);
+      c.fillStyle = p.ink;
+      c.font = '600 18px ' + SHARE_FONT;
+      c.fillText(String(m.v || '—').slice(0, 16), mx, my + 23);
+      c.fillStyle = p.ink3;
+      c.font = '400 10.5px ' + SHARE_FONT;
+      c.fillText(String(m.s || '').slice(0, 22), mx, my + 39);
+    });
+    // 迷你趋势
+    var sparkY = metricsY + 132;
+    var gap = 18;
+    var pw = (W - pad * 2 - gap) / 2;
+    var cpuVals = histValues('cpu');
+    var cpuMax = niceMax(Math.max(10, maxVals([cpuVals]) * 1.1));
+    c.fillStyle = p.ink3;
+    c.font = '600 10.5px ' + SHARE_FONT;
+    c.fillText('CPU 使用率', pad, sparkY);
+    if (!drawCardSpark(c, pad, sparkY + 8, pw, 56, [{ color: p.cpu, vals: cpuVals }], cpuMax, p)) {
+      c.fillStyle = p.ink3;
+      c.font = '400 11px ' + SHARE_FONT;
+      c.fillText('历史数据积累中', pad, sparkY + 40);
+    }
+    var rxVals = histValues('netRx');
+    var txVals = histValues('netTx');
+    var netMax = niceMax(Math.max(0.5, maxVals([rxVals, txVals]) * 1.1));
+    var rx2 = pad + pw + gap;
+    c.fillStyle = p.ink3;
+    c.font = '600 10.5px ' + SHARE_FONT;
+    c.fillText('网络  ↓ 下载  ↑ 上传', rx2, sparkY);
+    // 图例
+    c.fillStyle = p.net;
+    c.fillRect(rx2 + pw - 78, sparkY - 7, 8, 3);
+    c.fillStyle = p.ink3;
+    c.font = '400 10px ' + SHARE_FONT;
+    c.fillText('↓', rx2 + pw - 68, sparkY);
+    c.fillStyle = p.cpu;
+    c.fillRect(rx2 + pw - 44, sparkY - 7, 8, 3);
+    c.fillStyle = p.ink3;
+    c.fillText('↑', rx2 + pw - 34, sparkY);
+    if (!drawCardSpark(c, rx2, sparkY + 8, pw, 56,
+      [{ color: p.net, vals: rxVals }, { color: p.cpu, vals: txVals }], netMax, p)) {
+      c.fillStyle = p.ink3;
+      c.font = '400 11px ' + SHARE_FONT;
+      c.fillText('历史数据积累中', rx2, sparkY + 40);
+    }
+    // 页脚
+    c.fillStyle = p.ink3;
+    c.font = '400 10.5px ' + SHARE_FONT;
+    c.textAlign = 'left';
+    c.fillText('由 脉搏 Maibo 在本机生成 · 数据截至 ' + clockLabel(now), pad, H - 16);
+    c.textAlign = 'right';
+    c.fillText('maibo · 系统监控', W - pad, H - 16);
+    c.textAlign = 'left';
+  }
+
+  function shareFileStamp() {
+    var d = new Date();
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' +
+      pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+  }
+
+  function shareFileName(kind) {
+    return 'maibo-' + (kind === 'page' ? 'page' : 'status') + '-' + shareFileStamp() + '.png';
+  }
+
+  function clearShareCanvas() {
+    var cv = byId('shareCanvas');
+    if (!cv) return;
+    cv.width = 720;
+    cv.height = 420;
+    var c = cv.getContext('2d');
+    if (!c) return;
+    c.clearRect(0, 0, 720, 420);
+    c.fillStyle = statusPalette().bg;
+    c.fillRect(0, 0, 720, 420);
+  }
+
+  function waitPageReady(timeoutMs) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function tick() {
+        var sec = byId('page-' + (state.currentPage || 'overview'));
+        var meta = byId('pageMeta');
+        var ok = !!(sec && !sec.hidden && meta && !/正在读取/.test(meta.textContent || '')) &&
+          !state.offline && state.snapshot && !state.snapshot.loading;
+        if (ok || Date.now() - t0 >= (timeoutMs || 6000)) { resolve(ok); return; }
+        setTimeout(tick, 200);
+      })();
+    });
+  }
+
+  function fetchPageShotCss() {
+    if (pageShotCss) return Promise.resolve(pageShotCss);
+    return fetch(apiUrl('maibo.css'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('读取界面样式失败');
+      return r.text();
+    }).then(function (txt) { pageShotCss = txt; return txt; });
+  }
+
+  function fetchImgDataUrl(url) {
+    return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('读取图片失败');
+      return r.blob();
+    }).then(function (b) {
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(fr.result); };
+        fr.onerror = function () { reject(new Error('读取图片失败')); };
+        fr.readAsDataURL(b);
+      });
+    });
+  }
+
+  function utf8Base64(str) {
+    var bin = '';
+    if (typeof TextEncoder !== 'undefined') {
+      var bytes = new TextEncoder().encode(str);
+      var chunk = 0x8000;
+      for (var i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+    } else {
+      bin = unescape(encodeURIComponent(str));
+    }
+    return btoa(bin);
+  }
+
+  // 页面截图：克隆文档 → 内联样式（关 backdrop-filter / 处理滚动）→ SVG foreignObject → canvas
+  function capturePagePng() {
+    return fetchPageShotCss().then(function (css) {
+      var scrollEl = byId('appScroll');
+      var vw = Math.max(320, Math.min(2000, Math.round((scrollEl && scrollEl.clientWidth) || window.innerWidth || 1280)));
+      var vh = Math.max(240, Math.min(2000, Math.round((scrollEl && scrollEl.clientHeight) || window.innerHeight || 720)));
+      var scrollTop = scrollEl ? Math.max(0, Math.round(scrollEl.scrollTop || 0)) : 0;
+      var dark = root.dataset.theme === 'dark';
+      var bg = dark ? '#07080B' : '#EFEFF4';
+      var clone = document.documentElement.cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+      $$('script', clone).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+      $$('base', clone).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+      $$('link[rel="stylesheet"]', clone).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+      var head = $('head', clone) || clone;
+      var st = document.createElement('style');
+      st.textContent = css +
+        '\nhtml,body{overflow:hidden!important;background:' + bg + '!important}' +
+        '\n*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;' +
+        'animation:none!important;transition:none!important}' +
+        '\n::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}' +
+        '\n#shareModal,#firstRun,#moreSheet,#undoBar,#flash,#tour,#dialog,#alertModal,#conclModal,#notifPanel,' +
+        '#palette,#settings,#drawer,.infopop,.pick-pop{display:none!important}' +
+        (scrollTop > 0
+          ? '\n.app-scroll{overflow:hidden!important}' +
+            '\n.app > *:not(.topbar){transform:translateY(-' + scrollTop + 'px)!important}' +
+            '\n.topbar{background:var(--glass-bg-strong)!important}'
+          : '') +
+        '\nhtml{width:' + vw + 'px!important;height:' + vh + 'px!important}' +
+        '\nbody{width:' + vw + 'px!important;height:' + vh + 'px!important}' +
+        '\n.app-scroll{width:' + vw + 'px!important;height:' + vh + 'px!important}';
+      head.appendChild(st);
+      // 内联图片资源（SVG image 不加载外部资源）
+      var imgs = $$('img[src]', clone);
+      var tasks = imgs.map(function (im) {
+        var src = im.getAttribute('src') || '';
+        if (!src || src.indexOf('data:') === 0) return Promise.resolve();
+        var abs = src.charAt(0) === '/' ? src : apiUrl(src);
+        return fetchImgDataUrl(abs).then(function (data) {
+          im.setAttribute('src', data);
+        }).catch(function () {});
+      });
+      return Promise.all(tasks).then(function () {
+        var html = new XMLSerializer().serializeToString(clone);
+        var inner = '<foreignObject x="0" y="0" width="' + vw + '" height="' + vh + '">' + html + '</foreignObject>';
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + vw + '" height="' + vh +
+          '" viewBox="0 0 ' + vw + ' ' + vh + '">' + inner + '</svg>';
+        var dataUrl = 'data:image/svg+xml;base64,' + utf8Base64(svg);
+        return new Promise(function (resolve, reject) {
+          var img = new Image();
+          img.onload = function () {
+            try {
+              var c = document.createElement('canvas');
+              c.width = vw;
+              c.height = vh;
+              var g = c.getContext('2d');
+              g.fillStyle = bg;
+              g.fillRect(0, 0, vw, vh);
+              g.drawImage(img, 0, 0, vw, vh);
+              c.toBlob(function (blob) {
+                if (blob) resolve({ blob: blob, width: vw, height: vh });
+                else reject(new Error('生成页面截图失败'));
+              }, 'image/png');
+            } catch (e) { reject(new Error('生成页面截图失败')); }
+          };
+          img.onerror = function () { reject(new Error('页面截图栅格化失败，请重试或改用状态图')); };
+          img.src = dataUrl;
+        });
+      });
+    });
+  }
+
+  function showShareBlob(tab) {
+    var cv = byId('shareCanvas');
+    var meta = byId('shareMeta');
+    var loading = byId('shareLoading');
+    if (loading) loading.hidden = true;
+    if (!cv) return;
+    var file = shareFiles[tab];
+    if (!file || !file.blob) return;
+    // 用 data URL 预览：CSP 的 img-src 只有 'self' data:，不放宽到 blob:
+    var fr = new FileReader();
+    fr.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        cv.width = 720;
+        cv.height = 420;
+        var c = cv.getContext('2d');
+        if (!c) return;
+        var p = statusPalette();
+        c.fillStyle = p.bg;
+        c.fillRect(0, 0, 720, 420);
+        var sc = Math.min(720 / img.width, 420 / img.height);
+        var dw = img.width * sc, dh = img.height * sc;
+        c.drawImage(img, (720 - dw) / 2, (420 - dh) / 2, dw, dh);
+      };
+      img.onerror = function () { clearShareCanvas(); };
+      img.src = String(fr.result || '');
+    };
+    fr.onerror = function () { clearShareCanvas(); };
+    fr.readAsDataURL(file.blob);
+    if (meta) {
+      meta.textContent = '页面截图 · ' + file.width + ' × ' + file.height + ' · ' +
+        Math.max(1, Math.round(file.blob.size / 1024)) + ' KB · 当前可见区域 · 原样截取，可能包含主机名 / IP / 序列号';
+    }
+  }
+
+  function syncShareHideOpt() {
+    var opt = byId('shareHideOpt');
+    var btn = byId('shareHide');
+    if (opt) opt.hidden = state.shareTab === 'page';
+    if (btn) {
+      var on = !!state.shareHide;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+  }
+
+  function renderShareView(force) {
+    if (!state.shareOpen) return;
+    var loading = byId('shareLoading');
+    var meta = byId('shareMeta');
+    syncShareHideOpt();
+    if (state.shareTab === 'page') {
+      if (shareFiles.page && !force) { showShareBlob('page'); return; }
+      shareFiles.page = null;
+      var token = ++shareToken;
+      state.shareBusy = true;
+      if (loading) { loading.hidden = false; loading.textContent = '正在生成页面截图…'; }
+      if (meta) meta.textContent = '正在生成页面截图…';
+      waitPageReady(6000).then(function (ok) {
+        if (token !== shareToken) return null;
+        if (!ok) throw new Error('当前页还在读取数据，请稍候重试');
+        return capturePagePng();
+      }).then(function (res) {
+        if (!res || token !== shareToken) return;
+        shareFiles.page = res;
+        state.shareBusy = false;
+        showShareBlob('page');
+      }).catch(function (err) {
+        if (token !== shareToken) return;
+        state.shareBusy = false;
+        if (loading) loading.hidden = true;
+        if (meta) meta.textContent = (err && err.message) || '页面截图失败，请重试或改用状态图';
+        clearShareCanvas();
+      });
+      return;
+    }
+    // 状态图：Canvas 自绘
+    state.shareBusy = false;
+    shareToken++;
+    if (loading) loading.hidden = true;
+    drawStatusCard(byId('shareCanvas'));
+    if (meta) {
+      meta.textContent = '状态图 · 720 × 420 PNG' +
+        (state.shareHide ? ' · 已隐藏主机名 / IP / 序列号' : ' · 含主机名 / IP / 序列号');
+    }
+  }
+
+  function getShareBlob(cb) {
+    if (state.shareTab === 'page') {
+      if (shareFiles.page && shareFiles.page.blob) cb(shareFiles.page.blob, shareFileName('page'));
+      else showFlash('页面截图还没生成完成');
+      return;
+    }
+    var cv = byId('shareCanvas');
+    if (!cv || !state.snapshot) { showFlash('暂无可用数据'); return; }
+    drawStatusCard(cv);
+    if (cv.toBlob) {
+      cv.toBlob(function (blob) { cb(blob, shareFileName('status')); }, 'image/png');
+    } else {
+      showFlash('当前浏览器不支持导出图片');
+    }
+  }
+
+  function openShare() {
+    shareEl = shareEl || byId('shareModal');
+    if (!shareEl) return;
+    if (state.dialogOpen) closeDialog();
+    if (state.alertModalOpen) closeAlertModal();
+    if (state.healthOpen) closeHealthCheck();
+    if (state.conclOpen) closeConclModal();
+    if (settingsOpen) closeSettings(true);
+    if (paletteOpen) closePalette();
+    if (state.notifOpen) closeNotifPanel();
+    if (state.firstRunOpen) closeFirstRun();
+    if (drawerOpen) closeDrawer();
+    state.shareOpen = true;
+    state.shareTab = 'status';
+    shareToken++;
+    shareFiles = { status: null, page: null };
+    var hideBtn = byId('shareHide');
+    if (hideBtn) {
+      hideBtn.classList.toggle('on', state.shareHide);
+      hideBtn.setAttribute('aria-checked', state.shareHide ? 'true' : 'false');
+    }
+    if (shareLens) {
+      var statusBtn = $('.seg[data-share="status"]', shareEl);
+      if (statusBtn) shareLens.set(statusBtn, false);
+    }
+    rememberFocus('share');
+    shareEl.hidden = false;
+    requestAnimationFrame(function () {
+      if (state.shareOpen && shareEl) shareEl.classList.add('on');
+      if (shareLens) shareLens.refresh();
+      renderShareView(false);
+    });
+    var closeBtn = byId('shareClose');
+    if (closeBtn) { try { closeBtn.focus({ preventScroll: true }); } catch (e) { try { closeBtn.focus(); } catch (e2) {} } }
+  }
+
+  function closeShare() {
+    if (!state.shareOpen || !shareEl) return;
+    state.shareOpen = false;
+    state.shareBusy = false;
+    shareToken++;
+    shareEl.classList.remove('on');
+    setTimeout(function () { if (!state.shareOpen && shareEl) shareEl.hidden = true; }, 280);
+    restoreFocus('share');
+  }
+
+  function setShareTab(tab) {
+    if (tab !== 'page') tab = 'status';
+    state.shareTab = tab;
+    renderShareView(false);
+  }
+
+  function toggleShareHide() {
+    if (state.shareTab !== 'status') return;
+    state.shareHide = !state.shareHide;
+    syncShareHideOpt();
+    renderShareView(false);
   }
 
   function initLens(container, onPick) {
@@ -1209,10 +2191,16 @@
       var id = t.dataset.coreId || t.dataset.core;
       var pct = t.dataset.pct;
       var val = (pct == null || pct === '') ? '—' : fmtPct1(Number(pct));
+      var freq = t.dataset.freq ? fmtNum(Number(t.dataset.freq), 0) + ' MHz' : '—';
+      var gov = t.dataset.gov || '—';
       return {
         kind: 'tip',
         title: '核 ' + id,
-        html: '<div class="ip-core"><b>' + esc(val) + '</b><span>当前使用率</span></div>'
+        html: '<div class="ip-core"><b>' + esc(val) + '</b><span>当前使用率</span></div>' +
+          '<div class="ip-kv">' +
+          '<div><em>频率</em><b>' + esc(freq) + '</b></div>' +
+          '<div><em>调频策略</em><b>' + esc(gov) + '</b></div>' +
+          '</div>'
       };
     }
     if (t.dataset && t.dataset.memcat) return memContentFor(t);
@@ -1351,17 +2339,23 @@
           return {
             avg: ss.stats.avg == null ? null : ss.stats.avg,
             max: ss.stats.max == null ? null : ss.stats.max,
+            max_ts: ss.stats.max_ts == null ? null : ss.stats.max_ts,
             min: ss.stats.min == null ? null : ss.stats.min
           };
         }
-        return { avg: null, max: null, min: null };
+        return { avg: null, max: null, max_ts: null, min: null };
       }
       if (h.series && h.series[key] && h.series[key].stats) {
         var st = h.series[key].stats;
-        return { avg: st.avg == null ? null : st.avg, max: st.max == null ? null : st.max, min: st.min == null ? null : st.min };
+        return {
+          avg: st.avg == null ? null : st.avg,
+          max: st.max == null ? null : st.max,
+          max_ts: st.max_ts == null ? null : st.max_ts,
+          min: st.min == null ? null : st.min
+        };
       }
     }
-    return { avg: null, max: null, min: null };
+    return { avg: null, max: null, max_ts: null, min: null };
   }
   function histTimes() {
     var h = state.history;
@@ -1431,6 +2425,24 @@
         bars.push(bar);
       }
       el._bars = bars;
+      // 网络微图：同一时间格内叠加「上传」细柱，与下载读取同一纵轴
+      if (key === 'net') {
+        var barsTx = [];
+        for (var j = 0; j < n; j++) {
+          var x2 = (j * stride + 0.3 + bw * 0.55).toFixed(2);
+          var barUp = document.createElementNS(NS, 'rect');
+          barUp.setAttribute('x', x2);
+          barUp.setAttribute('y', '4');
+          barUp.setAttribute('width', (bw * 0.45).toFixed(2));
+          barUp.setAttribute('height', '28');
+          barUp.setAttribute('rx', '1');
+          barUp.setAttribute('class', 'bar bar-up');
+          barUp.style.transform = 'scaleY(0.03)';
+          svg.appendChild(barUp);
+          barsTx.push(barUp);
+        }
+        el._barsTx = barsTx;
+      }
       el._hot = -1;
       charts[key] = el;
       bindScrub(el, key);
@@ -1441,9 +2453,10 @@
     Object.keys(charts).forEach(function (key) {
       var el = charts[key];
       var vals = histValues(chartHistKey[key]);
+      var valsTx = key === 'net' ? histValues('netTx') : null;
       var scale = 100;
       if (key === 'net') {
-        var mx = maxVals([vals]);
+        var mx = maxVals([vals, valsTx]);
         scale = niceMax(Math.max(0.5, mx * 1.1));
       }
       el._bars.forEach(function (bar, i) {
@@ -1452,6 +2465,14 @@
         bar.style.transitionDelay = animate ? (i * 5) + 'ms' : '0ms';
         bar.style.transform = 'scaleY(' + Math.max(0.04, frac).toFixed(3) + ')';
       });
+      if (el._barsTx) {
+        el._barsTx.forEach(function (bar, i) {
+          var tv = valsTx ? valsTx[i] : null;
+          var tfrac = (tv == null || isNaN(tv)) ? 0 : clamp(Number(tv) / scale, 0, 1);
+          bar.style.transitionDelay = animate ? (i * 5) + 'ms' : '0ms';
+          bar.style.transform = 'scaleY(' + Math.max(0.04, tfrac).toFixed(3) + ')';
+        });
+      }
       hideChartTip(el);
     });
   }
@@ -1473,7 +2494,11 @@
         var times = histTimes();
         var ts = times && times[i] != null ? times[i] : null;
         var v = vals[i];
-        var valTxt = key === 'net' ? fmtRate(v) : fmtPct0(v);
+        var valTxt = fmtPct0(v);
+        if (key === 'net') {
+          var valsTx = histValues('netTx');
+          valTxt = '↓ ' + fmtRate(v) + ' · ↑ ' + fmtRate(valsTx ? valsTx[i] : null);
+        }
         if (tip) {
           tip.innerHTML = '<b>' + esc(valTxt) + '</b> · ' + esc(ts != null ? timeLabel(state.historyRange, ts) : '—');
           tip.style.left = Math.min(86, Math.max(14, pct)) + '%';
@@ -1600,8 +2625,8 @@
         axis: [fmtRateAxis(upd), fmtRateAxis(upd / 2), '0 MB/s'], fill: true,
         fmt: function (v) { return fmtRate(v); },
         series: [
-          { hist: 'diskR', name: '读取', color: 'var(--cpu)' },
-          { hist: 'diskW', name: '写入', color: 'var(--disk)' }
+          { hist: 'diskR', name: '读取', color: 'var(--rx)' },
+          { hist: 'diskW', name: '写入', color: 'var(--tx)' }
         ]
       };
     }
@@ -1611,11 +2636,11 @@
       return {
         label: '网络吞吐走势',
         min: 0, max: upn,
-        axis: [fmtRateAxis(upn), fmtRateAxis(upn / 2), '0 MB/s'], fill: true,
+        axis: [fmtRateAxis(upn), fmtRateAxis(upn / 2), '0 MB/s'], fill: false,
         fmt: function (v) { return fmtRate(v); },
         series: [
-          { hist: 'netRx', name: '下载', color: 'var(--net)' },
-          { hist: 'netTx', name: '上传', color: 'var(--cpu)' }
+          { hist: 'netRx', name: '下载', color: 'var(--rx)' },
+          { hist: 'netTx', name: '上传', color: 'var(--tx)' }
         ]
       };
     }
@@ -2073,6 +3098,7 @@
     else if (f.year) url += '&year=' + encodeURIComponent(f.year);
     var fRules = alertFilterRules(f.cat);
     if (fRules.length) url += '&rule=' + encodeURIComponent(fRules.join(','));
+    if (state.alertOnlyCall) url += '&call=1';
     api(url).then(function (data) {
       if (token !== alertsToken) return;
       if (state.alertRange !== days) return;
@@ -2265,6 +3291,7 @@
       if (res && res.settings && !state.settingsPending && Date.now() > state.settingsGuardUntil) {
         state.settings = res.settings;
       }
+      if (res && res.alert_profiles) state.alertProfiles = res.alert_profiles;
       if (res && res.admin !== undefined) state.admin = !!res.admin;
       renderSettingsState();
     }).catch(function () {});
@@ -2375,7 +3402,8 @@
       daily: alerts.daily || [],
       caps: snap.capabilities || [],
       settings: snap.settings || {},
-      totals: snap.totals || {}
+      totals: snap.totals || {},
+      judgment: snap.judgment || null
     };
   }
 
@@ -2489,10 +3517,8 @@
   function updateNav(ctx) {
     var hidden = containersHidden(ctx.snap);
     var cbtn = byId('navContainers');
-    var mbtn = byId('mobContainers');
     var changed = false;
     if (cbtn && cbtn.hidden !== hidden) { cbtn.hidden = hidden; changed = true; }
-    if (mbtn && mbtn.hidden !== hidden) { mbtn.hidden = hidden; changed = true; }
     if (hidden && state.currentPage === 'containers') {
       showPage('overview');
       return;
@@ -2652,14 +3678,14 @@
     if (!items.length) return;
     var pre = isGpu ? 'ovGpu' : 'ovNpu';
     var busy = acc.busy;
-    setText(pre + 'Num', busy != null ? String(Math.round(Number(busy))) : '—');
+    setText(pre + 'Num', String(Math.round(num0(busy))));
     var noteBits = [];
     if (items.length > 1) noteBits.push(items.length + ' 个设备');
     if (items[0] && items[0].model) noteBits.push(items[0].model);
     setText(pre + 'Note', noteBits.join(' · '));
     var ram = acc.ram || {};
     var memTxt = ram.used != null ? fmtBytes(ram.used)
-      : (ram.total != null ? fmtBytes(ram.total) : '—');
+      : (ram.total != null ? fmtBytes(ram.total) : fmtBytes(0));
     setText(pre + 'Mem', memTxt);
     var memEl = byId(pre + 'Mem');
     if (memEl) {
@@ -2678,27 +3704,298 @@
     setText(pre + 'Dev', items.length + ' 个');
   }
 
+  // ---------- 首屏答案层（服务端 judgment 单一真源，前端只渲染） ----------
+
+  function answerDescBits(it) {
+    var bits = [];
+    if (it.detail) bits.push(it.detail);
+    if (it.peak != null && it.threshold != null) {
+      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit) + ' / 阈值 ' + fmtRuleVal(it.threshold, it.unit));
+    } else if (it.peak != null) {
+      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit));
+    }
+    if (it.duration_seconds) bits.push('持续 ' + fmtDurationShort(it.duration_seconds));
+    if (it.disposition === 'watching') bits.push('长期关注');
+    if (it.snoozed || it.disposition === 'snoozed') bits.push('稍后提醒中');
+    return bits;
+  }
+  function answerItemTitle(it) {
+    var name = it.rule_name || it.title || '告警';
+    var t = it.source === 'service' ? name : (name + (it.subject ? ' · ' + it.subject : ''));
+    return t;
+  }
+  function answerItemHtml(it, isWatch) {
+    var soul = '';
+    if (it.source === 'service' && it.id) soul = ' data-answer-svc="' + esc(it.id) + '"';
+    else if (it.id != null) soul = ' data-entity="' + esc(ent('alert', it.id)) + '"';
+    var bits = answerDescBits(it);
+    var act = '';
+    if (!isWatch) {
+      var page = it.page || 'alerts';
+      var tab = it.source === 'service' ? ' data-answer-tab="services"' : '';
+      act = '<button type="button" class="ans-item-act" data-answer-go="' + esc(page) + '"' + tab +
+        ' aria-label="' + esc((it.action_label || '查看') + '：' + answerItemTitle(it)) + '">' +
+        esc(it.action_label || '查看') + ' →</button>';
+    }
+    return '<div class="ans-item' + (isWatch ? ' is-watch' : '') + '" role="button" tabindex="0"' + soul + '>' +
+      sevDot(it.severity) +
+      '<span class="ans-item-main"><span class="ans-item-title">' + esc(answerItemTitle(it)) + '</span>' +
+      (bits.length ? '<span class="ans-item-desc">' + esc(bits.join(' · ')) + '</span>' : '') +
+      '</span>' + act + '</div>';
+  }
+  function answerReasonRow(it) {
+    var fact = [];
+    if (it.detail) fact.push(esc(it.detail));
+    if (it.peak != null && it.threshold != null) {
+      fact.push('峰值 ' + esc(fmtRuleVal(it.peak, it.unit)) + ' / 阈值 ' + esc(fmtRuleVal(it.threshold, it.unit)));
+    }
+    if (it.duration_seconds) fact.push('持续 ' + esc(fmtDurationShort(it.duration_seconds)));
+    if (it.disposition === 'snoozed') fact.push('稍后提醒中');
+    if (it.record_only) fact.push('只记录');
+    return '<div class="ans-reason">' + sevDot(it.severity) +
+      '<b>' + esc(it.rule_name || '告警') + '</b>' +
+      (it.subject ? '<span class="ar-sep">·</span><span>' + esc(it.subject) + '</span>' : '') +
+      (fact.length ? '<span class="ar-fact">' + fact.join(' · ') + '</span>' : '') + '</div>';
+  }
+  function answerRecentRow(ev, now) {
+    var type = ev.type || '';
+    var title = ev.title || ev.type_label || '变化';
+    var time = ev.created_at ? timeAgo(ev.created_at, now) : '';
+    var cls = 'ans-recent-row';
+    var inner = '<span class="ar-type">' + esc(ev.type_label || '变化') + '</span>' +
+      '<span class="ar-title">' + esc(title) + '</span>' +
+      '<span class="ar-time">' + esc(time) + '</span>';
+    if (type.indexOf('alert_') === 0 && ev.source_id != null && ev.source_id !== '') {
+      return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('alert', ev.source_id)) + '">' + inner + '</button>';
+    }
+    if (type.indexOf('array_') === 0) {
+      return '<button type="button" class="' + cls + '" data-answer-go="storage" data-answer-anchor="storagePools">' + inner + '</button>';
+    }
+    return '<div class="' + cls + '">' + inner + '</div>';
+  }
+
+  function updateStatusButton(j) {
+    var btn = byId('ovStatBtn');
+    if (!btn) return;
+    btn.dataset.level = (j && j.level) || '';
+    var label = (j && j.label) || '';
+    var txt = byId('ovStatTxt');
+    if (txt) txt.textContent = label || '系统结论';
+    var tip = label ? ('系统结论：' + label) : '系统结论';
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip + '（打开查看依据与一键体检）');
+  }
+
+  function renderAnswer(ctx) {
+    var panel = byId('answerPanel');
+    if (!panel) return;
+    var j = ctx.judgment;
+    var labelEl = byId('answerLabel');
+    var stmtEl = byId('answerStmt');
+    var metaEl = byId('answerMeta');
+    var reasonsEl = byId('answerReasons');
+    var blindEl = byId('answerBlind');
+    var todoWrap = byId('answerTodoWrap');
+    var todoEl = byId('answerTodo');
+    var watchWrap = byId('answerWatchWrap');
+    var watchEl = byId('answerWatch');
+    var recentWrap = byId('answerRecentWrap');
+    var recentEl = byId('answerRecent');
+    var footEl = byId('answerFoot');
+    var reasonsBtn = byId('answerReasonsBtn');
+    if (!j) {
+      panel.dataset.level = '';
+      if (labelEl) labelEl.textContent = '正在读取本机数据…';
+      if (stmtEl) stmtEl.textContent = '—';
+      if (metaEl) metaEl.textContent = '';
+      if (reasonsBtn) reasonsBtn.hidden = true;
+      if (blindEl) blindEl.hidden = true;
+      if (todoWrap) todoWrap.hidden = true;
+      if (watchWrap) watchWrap.hidden = true;
+      if (recentWrap) recentWrap.hidden = true;
+      if (footEl) footEl.hidden = true;
+      updateStatusButton(null);
+      return;
+    }
+    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
+    var level = j.level || 'ok';
+    var prevLevel = panel.dataset.level || '';
+    panel.dataset.level = level;
+    // 仅级别变化时让读屏播报：同一级别内的计数刷新不打断用户
+    if (labelEl) {
+      if (prevLevel && prevLevel !== level) {
+        labelEl.setAttribute('aria-live', 'polite');
+        setTimeout(function () {
+          if (labelEl && panel.dataset.level === level) labelEl.setAttribute('aria-live', 'off');
+        }, 1200);
+      } else if (prevLevel === level) {
+        labelEl.setAttribute('aria-live', 'off');
+      }
+      if (labelEl.textContent !== String(j.label || '—')) labelEl.textContent = String(j.label || '—');
+    }
+    if (stmtEl) {
+      var stmt = j.statement || '—';
+      if (stmtEl.textContent !== stmt) stmtEl.textContent = stmt;
+    }
+    // 时间锚点：上次查看 + 已监测 + 本次开机 + 首启 24h 历史积累
+    if (metaEl) {
+      var metaBits = [];
+      metaBits.push(state.ovLastView
+        ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
+        : '首次查看');
+      var mon = Number(j.monitored_seconds) || 0;
+      if (j.first_sample_ts) {
+        metaBits.push('已监测 ' + fmtUptimeLong(mon));
+        if (mon < 86400) {
+          metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
+        }
+      }
+      if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
+      metaEl.innerHTML = metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+    }
+    // 依据
+    var reasons = j.reasons || [];
+    if (reasonsBtn) {
+      reasonsBtn.hidden = !reasons.length;
+      reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
+    }
+    if (reasonsEl) {
+      if (reasons.length && state.answerOpen) {
+        var reasonHtml = reasons.map(answerReasonRow).join('') +
+          '<div class="ans-reason-meta">来自 ' + esc(currentRules().length) + ' 条内置规则的实时判断；' +
+          '“需要处理”与铃铛计数同源。状态级别只在正常 / 留意 / 需要处理之间变化时播报。</div>';
+        if (reasonsEl._ansHtml !== reasonHtml) {
+          reasonsEl.innerHTML = reasonHtml;
+          reasonsEl._ansHtml = reasonHtml;
+        }
+        reasonsEl.hidden = false;
+      } else {
+        reasonsEl.hidden = true;
+      }
+    }
+    // 盲区（只列相关项）
+    var spots = j.blind_spots || [];
+    if (blindEl) {
+      if (spots.length) {
+        blindEl.innerHTML = '<b>暂时看不到</b>' + spots.map(function (b) {
+          return '<span class="ab-item" title="' + esc(b.reason || '') + '">' + esc(b.label || b.key) + '</span>';
+        }).join('');
+        blindEl.hidden = false;
+      } else {
+        blindEl.hidden = true;
+      }
+    }
+    // 需要你做什么（≤3）
+    var todo = j.todo || [];
+    if (todoWrap && todoEl) {
+      if (todo.length) {
+        var todoHtml = todo.slice(0, 3).map(function (it) { return answerItemHtml(it, false); }).join('');
+        if (todoEl._ansHtml !== todoHtml) {
+          todoEl.innerHTML = todoHtml;
+          todoEl._ansHtml = todoHtml;
+        }
+        todoWrap.hidden = false;
+      } else {
+        todoWrap.hidden = true;
+      }
+    }
+    // 留意（去掉已在待办里的）
+    var seenKey = {};
+    todo.forEach(function (it) { if (it && it.key) seenKey[it.key] = true; });
+    var watch = (j.watch || []).filter(function (it) {
+      return it && !seenKey[it.key];
+    }).slice(0, 5);
+    if (watchWrap && watchEl) {
+      if (watch.length) {
+        var watchHtml = watch.map(function (it) { return answerItemHtml(it, true); }).join('');
+        if (watchEl._ansHtml !== watchHtml) {
+          watchEl.innerHTML = watchHtml;
+          watchEl._ansHtml = watchHtml;
+        }
+        watchWrap.hidden = false;
+      } else {
+        watchWrap.hidden = true;
+      }
+    }
+    // 最近变化（≤5）
+    var recent = j.recent_changes || [];
+    if (recentWrap && recentEl) {
+      var recentHtml = recent.length
+        ? recent.slice(0, 5).map(function (ev) { return answerRecentRow(ev, now); }).join('')
+        : '<div class="ans-empty">近期没有记录到变化（告警触发 / 恢复、系统重启与阵列状态变化会出现在这里）。</div>';
+      if (recentEl._ansHtml !== recentHtml) {
+        recentEl.innerHTML = recentHtml;
+        recentEl._ansHtml = recentHtml;
+      }
+      recentWrap.hidden = false;
+    }
+    // 底部「查看全部告警」入口（原「值得关注」面板的查看全部入口并入答案层）
+    if (footEl) {
+      var allTotal = Number((ctx.summary && ctx.summary.total) || 0);
+      setText('answerAllTxt', '查看全部告警' + (allTotal > 0 ? '（' + allTotal + ' 条）' : ''));
+      footEl.hidden = false;
+    }
+    updateStatusButton(j);
+  }
+
+  // 概览「值得关注」：持续中与近 24 小时的告警事件（最多 4 条，含已恢复；只记录不进）
+  function renderWorth(ctx) {
+    var s = ctx.summary || {};
+    var worth = ctx.worth || [];
+    var allBtn = byId('worthAll');
+    if (allBtn) {
+      allBtn.innerHTML = '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
+        ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>';
+    }
+    var rows = byId('worthRows');
+    if (!rows) return;
+    if (!worth.length) {
+      setHTMLCached('worthRows', '<div class="row" style="cursor:default">' +
+        '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-rings"/></svg></span>' +
+        '<span class="rt"><span class="rtitle">暂无值得关注的事件</span>' +
+        '<span class="rdesc">系统平稳。' + currentRules().length + ' 条内置规则达到阈值后会出现在这里。</span></span></div>');
+      return;
+    }
+    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
+    var worthHtml = worth.slice(0, 4).map(function (ev) {
+      var v = ruleVisual(ev.rule);
+      var ongoing = ev.status === 'ongoing';
+      var badge = ongoing ? '持续中' : fmtDurationShort(ev.duration_seconds);
+      return '<div class="row" role="button" tabindex="0" data-entity="' + esc(ent('alert', ev.id)) + '">' +
+        '<span class="chip ' + v.cls + '"><svg class="ic" aria-hidden="true"><use href="#' + v.icon + '"/></svg></span>' +
+        '<span class="rt"><span class="rtitle">' + esc(ev.title || ruleNameById(ev.rule)) +
+        ' <span class="count">' + esc(badge) + '</span>' + ackBadgeHtml(ev) + '</span>' +
+        '<span class="rdesc">' + esc(ev.detail || '') + '</span></span>' +
+        '<span class="rside"><span class="nowv">峰值 ' + esc(fmtRuleVal(ev.peak, ev.unit)) + '</span>' +
+        '<span class="tag">' + esc(alertKindLabel(ev)) + '</span>' +
+        '<span class="time">' + esc(timeAgo(ev.started_at, now)) + '</span></span></div>';
+    }).join('');
+    setHTMLCached('worthRows', worthHtml);
+  }
+
   function renderOverview(ctx) {
+    renderWorth(ctx);
+    renderAnswer(ctx);
     var cpu = ctx.cpu, mem = ctx.mem, st = ctx.storage, net = ctx.net, se = ctx.sensors;
     // CPU
-    setText('ovCpuNum', cpu.pct != null ? String(Math.round(cpu.pct)) : '—');
+    setText('ovCpuNum', String(Math.round(num0(cpu.pct))));
     setText('ovCpuNote', cpu.freq_mhz ? fmtNum(cpu.freq_mhz / 1000, 1) + ' GHz' : '');
-    setText('ovCpuUser', fmtPct1(cpu.user));
-    setText('ovCpuSys', fmtPct1(cpu.system));
-    setText('ovCpuAvg', fmtPct1(st.today_cpu_avg));
+    setText('ovCpuUser', fmtPct1(num0(cpu.user)));
+    setText('ovCpuSys', fmtPct1(num0(cpu.system)));
+    setText('ovCpuAvg', fmtPct1(num0(st.today_cpu_avg)));
     setText('ovCpuUptime', fmtUptimeShort(ctx.host.uptime));
     setText('ovBootAt', ctx.host.boot_time ? fmtDateTime(ctx.host.boot_time) : '—');
     setText('ovCpuObserved', fmtUptimeShort(ctx.totals.observed_runtime_seconds));
 
     // 内存
-    setText('ovMemNum', fmtGB(mem.used));
-    setText('ovMemUnit', mem.used != null ? 'GB' : '');
+    setText('ovMemNum', fmtGB(num0(mem.used)));
+    setText('ovMemUnit', 'GB');
     setText('ovMemNote', mem.total ? '共 ' + fmtBytes(mem.total) + ' · ' + fmtPct0(mem.pct) : '');
     var parts = mem.parts || {};
-    setText('ovMemApp', fmtBytes(parts.app));
-    setText('ovMemCache', fmtBytes(parts.cache));
-    setText('ovMemShared', fmtBytes(parts.shared));
-    setText('ovMemAvail', fmtBytes(mem.available));
+    setText('ovMemApp', fmtBytes(num0(parts.app)));
+    setText('ovMemCache', fmtBytes(num0(parts.cache)));
+    setText('ovMemShared', fmtBytes(num0(parts.shared)));
+    setText('ovMemAvail', fmtBytes(num0(mem.available)));
 
     // 存储（容量口径与存储页一致：数据存储空间合计，不含系统盘）
     var ovPool = storagePoolUsage(st);
@@ -2707,13 +4004,13 @@
     var ovAvail = ovPool.has ? ovPool.avail : st.avail;
     var ovPct = ovPool.has ? ovPool.pct : st.pct;
     var usedSplit = splitBytes(ovUsed);
-    setText('ovDiskNum', ovUsed != null ? usedSplit.num : '—');
-    setText('ovDiskUnit', ovUsed != null ? usedSplit.unit : '');
+    setText('ovDiskNum', usedSplit.num);
+    setText('ovDiskUnit', usedSplit.unit);
     setText('ovDiskNote', ovTot ? '共 ' + fmtBytes(ovTot) + ' · ' + fmtPct0(ovPct) : '');
-    setText('ovDiskRead', fmtRate(st.read_mbps));
-    setText('ovDiskWrite', fmtRate(st.write_mbps));
-    setText('ovDiskTodayWrite', fmtBytes(st.today_write_bytes));
-    setText('ovDiskAvail', fmtBytes(ovAvail));
+    setText('ovDiskRead', fmtRate(num0(st.read_mbps)));
+    setText('ovDiskWrite', fmtRate(num0(st.write_mbps)));
+    setText('ovDiskTodayWrite', fmtBytes(num0(st.today_write_bytes)));
+    setText('ovDiskAvail', fmtBytes(num0(ovAvail)));
     var stackbar = byId('stackbar');
     if (stackbar) {
       var segs = $$('.segbar', stackbar);
@@ -2734,21 +4031,22 @@
         if (lgFree) lgFree.innerHTML = '<i></i>可用 ' + esc(fmtBytes(ovAvail));
         stackbar.setAttribute('aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
       } else {
-        if (segUsed) segUsed.style.flex = '1 1 0';
+        // 已用为 0 时不画橙色段，避免容量条显示「用了一半」和图例「已用 0 B」打架
+        if (segUsed) segUsed.style.flex = '0 1 0';
         if (segFree) segFree.style.flex = '1 1 0';
-        if (lgUsed) lgUsed.innerHTML = '<i></i>已用 —';
-        if (lgFree) lgFree.innerHTML = '<i></i>可用 —';
+        if (lgUsed) lgUsed.innerHTML = '<i></i>已用 ' + esc(fmtBytes(num0(ovUsed)));
+        if (lgFree) lgFree.innerHTML = '<i></i>可用 ' + esc(fmtBytes(num0(ovAvail)));
       }
     }
 
     // 网络
-    setText('ovNetNum', fmtRateNum(net.rx_mbps));
-    setText('ovNetNote', net.tx_mbps != null ? '上传 ' + fmtRate(net.tx_mbps) : '');
-    setText('ovNetToday', (net.today_rx_bytes == null && net.today_tx_bytes == null) ? '—'
-      : fmtBytes((Number(net.today_rx_bytes) || 0) + (Number(net.today_tx_bytes) || 0)));
+    setText('ovNetNum', fmtRateNum(num0(net.rx_mbps)));
+    setText('ovNetUpNum', fmtRateNum(num0(net.tx_mbps)));
+    setText('ovNetNote', (num0(net.online_count)) + ' 个接口在线');
+    setText('ovNetToday', fmtBytes(num0(net.today_rx_bytes) + num0(net.today_tx_bytes)));
     var week = net.week, month = net.month;
-    setText('ovNetWeek', week ? fmtBytes((week.rx_bytes || 0) + (week.tx_bytes || 0)) : '—');
-    setText('ovNetMonth', month ? fmtBytes((month.rx_bytes || 0) + (month.tx_bytes || 0)) : '—');
+    setText('ovNetWeek', fmtBytes(num0(week && week.rx_bytes) + num0(week && week.tx_bytes)));
+    setText('ovNetMonth', fmtBytes(num0(month && month.rx_bytes) + num0(month && month.tx_bytes)));
     var pif = primaryIface(net.interfaces);
     setText('ovNetLink', pif ? fmtLinkSpeed(pif) : '—');
 
@@ -2850,6 +4148,7 @@
   }
   // 严重程度：故障 / 严重 / 警告
   var SEV_LABELS = { critical: '故障', severe: '严重', warning: '警告' };
+  var MODE_LABELS = { call: '叫我', record: '只记录', off: '关闭' };
   function sevLabel(sev) {
     return SEV_LABELS[sev] || '警告';
   }
@@ -2864,7 +4163,7 @@
   // 枚举型字段的中文标签（严重程度有语义标签，其余回落到原值）
   function enumLabel(v) {
     // 未知枚举不回显原值（可能是内部串），统一落到「其他」
-    return SEV_LABELS[v] || '其他';
+    return SEV_LABELS[v] || MODE_LABELS[v] || '其他';
   }
   // 最高两级（故障 / 严重）才触发紧急提醒：与 0.1.3 的「critical」集合保持一致
   function isTopSeverity(sev) {
@@ -2898,40 +4197,6 @@
     if (rule === 'disk_write' || rule === 'disk_temp' || rule === 'storage_cap' ||
       rule === 'array_degraded' || rule === 'disk_health') return 'storage';
     return 'overview';
-  }
-
-  function renderWorth(ctx) {
-    var s = ctx.summary || {};
-    var worth = ctx.worth || [];
-    var allBtn = byId('worthAll');
-    if (allBtn) {
-      allBtn.innerHTML = '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
-        ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>';
-    }
-    var rows = byId('worthRows');
-    if (!rows) return;
-    if (!worth.length) {
-      setHTMLCached('worthRows', '<div class="row" style="cursor:default">' +
-        '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-rings"/></svg></span>' +
-        '<span class="rt"><span class="rtitle">暂无值得关注的事件</span>' +
-        '<span class="rdesc">系统平稳。' + currentRules().length + ' 条内置规则达到阈值后会出现在这里。</span></span></div>');
-      return;
-    }
-    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
-    var worthHtml = worth.slice(0, 4).map(function (ev) {
-      var v = ruleVisual(ev.rule);
-      var ongoing = ev.status === 'ongoing';
-      var badge = ongoing ? '持续中' : fmtDurationShort(ev.duration_seconds);
-      return '<div class="row" role="button" tabindex="0" data-entity="' + esc(ent('alert', ev.id)) + '">' +
-        '<span class="chip ' + v.cls + '"><svg class="ic" aria-hidden="true"><use href="#' + v.icon + '"/></svg></span>' +
-        '<span class="rt"><span class="rtitle">' + esc(ev.title || ruleNameById(ev.rule)) +
-        ' <span class="count">' + esc(badge) + '</span>' + ackBadgeHtml(ev) + '</span>' +
-        '<span class="rdesc">' + esc(ev.detail || '') + '</span></span>' +
-        '<span class="rside"><span class="nowv">峰值 ' + esc(fmtRuleVal(ev.peak, ev.unit)) + '</span>' +
-        '<span class="tag">' + esc(alertKindLabel(ev)) + '</span>' +
-        '<span class="time">' + esc(timeAgo(ev.started_at, now)) + '</span></span></div>';
-    }).join('');
-    setHTMLCached('worthRows', worthHtml);
   }
 
   function groupProcs(list, key) {
@@ -3048,10 +4313,10 @@
     if (useBox) {
       runningBoxes.forEach(function (c) {
         if (c.cpu_pct != null && Number(c.cpu_pct) > 0) {
-          cpuItems.push({ name: c.name, v: Number(c.cpu_pct), entity: ent('container', c.id) });
+          cpuItems.push({ name: entityLabelOf('container', c.id, c.name), v: Number(c.cpu_pct), entity: ent('container', c.id) });
         }
         if (c.mem_bytes != null && Number(c.mem_bytes) > 0) {
-          memItems.push({ name: c.name, v: Number(c.mem_bytes), entity: ent('container', c.id) });
+          memItems.push({ name: entityLabelOf('container', c.id, c.name), v: Number(c.mem_bytes), entity: ent('container', c.id) });
         }
       });
     } else {
@@ -3204,38 +4469,14 @@
 
   // ---------- 概览 · 随时间变化 ----------
 
-  function ovPeak(key) {
-    var vals = histValues(key);
-    var times = histTimes();
-    var best = null, ts = null;
-    if (vals) vals.forEach(function (v, i) {
-      if (v == null || isNaN(v)) return;
-      var x = Number(v);
-      if (best == null || x > best) {
-        best = x;
-        ts = times && times[i] != null ? times[i] : null;
-      }
-    });
-    return { v: best, ts: ts };
-  }
-
-  function ovCombinedPeak(keys) {
-    var cols = (keys || []).map(function (k) { return histValues(k); });
-    var times = histTimes();
-    if (!cols.length || !cols[0]) return { v: null, ts: null };
-    var best = null, ts = null;
-    for (var i = 0; i < cols[0].length; i++) {
-      var sum = 0, has = false;
-      cols.forEach(function (arr) {
-        if (arr && arr[i] != null && !isNaN(arr[i])) { sum += Number(arr[i]); has = true; }
-      });
-      if (!has) continue;
-      if (best == null || sum > best) {
-        best = sum;
-        ts = times && times[i] != null ? times[i] : null;
-      }
-    }
-    return { v: best, ts: ts };
+  // 区间峰值统一取瞬时峰值（后端 stats.max）与出现时刻（stats.max_ts），
+  // 不再用 40 段桶均值去取峰值（那样会抹平尖峰、与结论口径对不上）
+  function histPeak(key) {
+    var st = histStats(key);
+    return {
+      v: st.max == null ? null : st.max,
+      ts: st.max_ts == null ? null : st.max_ts
+    };
   }
 
   function ovFmt(metric, v) {
@@ -3335,6 +4576,19 @@
     return { title: '', meta: '', color: 'var(--ink-3)', rows: [], empty: '暂无数据' };
   }
 
+  // 数据不足时给出「还需约 X」：enough 判定要求覆盖过半且至少 3 个样本
+  function histRemainText(h) {
+    if (!h || h.enough !== false) return '';
+    var cover = Number(h.coverage_seconds || 0);
+    var span = Number(h.range_seconds || 0);
+    if (!(span > 0)) return '';
+    var need = Math.max(0, span * 0.5 - cover);
+    if (need <= 0) return '';
+    if (need < 3600) return ' · 还需约 ' + Math.max(1, Math.ceil(need / 60)) + ' 分钟';
+    if (need < 86400) return ' · 还需约 ' + Math.max(1, Math.ceil(need / 3600)) + ' 小时';
+    return ' · 还需约 ' + Math.max(1, Math.ceil(need / 86400)) + ' 天';
+  }
+
   function renderOvTrend(ctx) {
     var tabs = byId('trendTabs');
     var metric = OV_TREND[state.ovTrend] ? state.ovTrend : 'cpu';
@@ -3368,7 +4622,7 @@
     var h = (state.history && state.history.range === state.historyRange) ? state.history : null;
     var range = state.historyRange;
     var sub = h
-      ? ((OV_RANGE_TXT[range] || '') + ' · 40 段平均' + (h.enough === false ? ' · 数据积累中' : ''))
+      ? ((OV_RANGE_TXT[range] || '') + ' · 40 段平均' + (h.enough === false ? ' · 数据积累中' + histRemainText(h) : ''))
       : (state.historyError ? '历史数据读取失败 · 可在页面顶部重试' : '正在读取历史数据…');
     setText('trendSub', sub);
     if (!m || !conf) return;
@@ -3391,8 +4645,10 @@
       var stB = histStats(conf.series[1].hist);
       var avgSum = (stA.avg != null || stB.avg != null) ? (Number(stA.avg || 0) + Number(stB.avg || 0)) : null;
       kpiVal = fmtRate(avgSum);
-      var pk = ovCombinedPeak(conf.series.map(function (s) { return s.hist; }));
-      kpiNote = pk.v == null ? '—' : '峰值 ' + fmtRate(pk.v) + (pk.ts != null ? ' · ' + timeLabel(range, pk.ts) : '');
+      // 网络 / 磁盘分方向显示各自峰值：把两个方向的桶均值峰值相加不是有意义的读数
+      kpiNote = (stA.max == null && stB.max == null)
+        ? '—'
+        : (pre[0] + '峰值 ' + fmtRate(stA.max) + ' · ' + pre[1] + '峰值 ' + fmtRate(stB.max));
       statsDef = [
         [pre[0] + '平均', fmtRate(stA.avg)],
         [pre[0] + '峰值', fmtRate(stA.max)],
@@ -3401,7 +4657,7 @@
       ];
     } else {
       kpiVal = ovFmt(metric, st0.avg);
-      var pk1 = ovPeak(firstKey);
+      var pk1 = histPeak(firstKey);
       kpiNote = pk1.v == null ? '—' : '峰值 ' + ovFmt(metric, pk1.v) + (pk1.ts != null ? ' · ' + timeLabel(range, pk1.ts) : '');
       statsDef = [
         ['平均', ovFmt(metric, st0.avg)],
@@ -3456,20 +4712,21 @@
       setHTMLCached('trendSide', sideHtml);
     }
 
-    // 区间峰值（CPU / 内存 / 温度 / 网络）
-    var pCpu = ovPeak('cpu');
-    var pMem = ovPeak('mem');
-    var pTemp = ovPeak('tempCpu');
-    if (pTemp.v == null) pTemp = ovPeak('tempDisk');
-    var pNet = ovCombinedPeak(['netRx', 'netTx']);
+    // 区间峰值（CPU / 内存 / 温度 / 网络）：统一取瞬时峰值与出现时刻
+    var pCpu = histPeak('cpu');
+    var pMem = histPeak('mem');
+    var pTemp = histPeak('tempCpu');
+    if (pTemp.v == null) pTemp = histPeak('tempDisk');
+    var pNetRx = histPeak('netRx');
+    var pNetTx = histPeak('netTx');
     setText('tpCpuVal', pCpu.v == null ? '—' : fmtPct0(pCpu.v));
     setText('tpCpuTime', pCpu.ts == null ? '—' : timeLabel(range, pCpu.ts));
     setText('tpMemVal', pMem.v == null ? '—' : fmtPct0(pMem.v));
     setText('tpMemTime', pMem.ts == null ? '—' : timeLabel(range, pMem.ts));
     setText('tpTempVal', pTemp.v == null ? '—' : fmtTemp(pTemp.v));
     setText('tpTempTime', pTemp.ts == null ? '—' : timeLabel(range, pTemp.ts));
-    setText('tpNetVal', pNet.v == null ? '—' : fmtRate(pNet.v));
-    setText('tpNetTime', pNet.ts == null ? '—' : timeLabel(range, pNet.ts));
+    setText('tpNetVal', pNetRx.v == null ? '—' : '↓ ' + fmtRate(pNetRx.v));
+    setText('tpNetTime', pNetTx.v == null ? '—' : '↑ ' + fmtRate(pNetTx.v));
   }
 
   function applyOvTrend(id, animate) {
@@ -3535,8 +4792,13 @@
     if (host.dataset.sig !== sig) {
       if (popTrigger && popTrigger.classList && popTrigger.classList.contains('corecell')) closePop(true);
       replaceHTML(host, cores.map(function (c, idx) {
+        var bits = ['核 ' + c.id];
+        if (c.freq_mhz) bits.push(fmtNum(c.freq_mhz, 0) + ' MHz');
+        if (c.governor) bits.push(c.governor);
         return '<button type="button" class="corecell" data-core="' + esc(c.id) +
-          '" data-core-id="' + esc(c.id) + '" style="--i:' + Math.min(idx, 15) + '" aria-label="核 ' + esc(c.id) + '">' +
+          '" data-core-id="' + esc(c.id) + '" data-freq="' + esc(c.freq_mhz != null ? c.freq_mhz : '') +
+          '" data-gov="' + esc(c.governor || '') +
+          '" style="--i:' + Math.min(idx, 15) + '" aria-label="' + esc(bits.join(' · ')) + '">' +
           '<span class="coreval">—</span>' +
           '<span class="coreplot" aria-hidden="true"><i></i></span>' +
           '<span class="coreid">' + (n > 8 ? esc(c.id) : '核 ' + esc(c.id)) + '</span>' +
@@ -3556,11 +4818,16 @@
       var pTxt = p == null ? '—' : Math.round(p) + '%';
       cell.style.setProperty('--h', (p == null ? 0 : (p > 0 ? Math.max(p, 1.5) : 0)).toFixed(1) + '%');
       cell.dataset.pct = p == null ? '' : p.toFixed(1);
+      cell.dataset.freq = c.freq_mhz != null ? String(c.freq_mhz) : '';
+      cell.dataset.gov = c.governor || '';
       cell.classList.toggle('is-max', p != null && maxP != null && p === maxP);
       cell.classList.toggle('is-na', p == null);
       var v = $('.coreval', cell);
       if (v) v.textContent = pTxt;
-      cell.setAttribute('aria-label', '核 ' + c.id + ' · ' + (p == null ? '—' : fmtPct1(p)));
+      var al = '核 ' + c.id + ' · ' + (p == null ? '—' : fmtPct1(p));
+      if (c.freq_mhz) al += ' · ' + fmtNum(c.freq_mhz, 0) + ' MHz';
+      if (c.governor) al += ' · ' + c.governor;
+      cell.setAttribute('aria-label', al);
     });
     if (popEl && popTrigger && popTrigger.classList && popTrigger.classList.contains('corecell') &&
         cells.indexOf(popTrigger) !== -1 && popEl.classList.contains('on')) {
@@ -3572,6 +4839,37 @@
         positionPop(popTrigger);
       }
     }
+  }
+
+  function renderCoreDetail(cores) {
+    var box = byId('cpuCoreDetailBox');
+    var host = byId('cpuCoreDetail');
+    if (!box || !host) return;
+    if (!cores || !cores.length) {
+      box.hidden = true;
+      host.innerHTML = '';
+      host._html = '';
+      return;
+    }
+    box.hidden = false;
+    var withFreq = 0;
+    cores.forEach(function (c) { if (c.freq_mhz) withFreq++; });
+    var metaBits = [cores.length + ' 核'];
+    if (withFreq) metaBits.push('频率可读');
+    else metaBits.push('频率不可读');
+    setText('cpuCoreDetailMeta', metaBits.join(' · '));
+    var html = cores.map(function (c) {
+      var p = c.pct != null ? clamp(c.pct, 0, 100) : null;
+      var freq = c.freq_mhz ? fmtNum(c.freq_mhz, 0) + ' MHz' : '—';
+      return '<div class="corerow">' +
+        '<span class="corerow-id">核 ' + esc(c.id) + '</span>' +
+        '<span class="corerow-bar" aria-hidden="true"><i style="width:' + (p == null ? 0 : p).toFixed(1) + '%"></i></span>' +
+        '<b class="corerow-pct">' + (p == null ? '—' : Math.round(p) + '%') + '</b>' +
+        '<span class="corerow-freq">' + esc(freq) + '</span>' +
+        '<span class="corerow-gov" title="调频策略">' + esc(c.governor || '—') + '</span>' +
+        '</div>';
+    }).join('');
+    if (host._html !== html) { host._html = html; host.innerHTML = html; }
   }
 
   function renderCpu(ctx) {
@@ -3588,6 +4886,7 @@
     var n = cores.length;
     setText('cpuCoreCount', n ? n + ' 个逻辑核' : '—');
     renderCoreBars(cores);
+    renderCoreDetail(cores);
     setText('cpuUptime', fmtUptimeShort(h.uptime));
     setText('cpuObserved', fmtUptimeShort(ctx.totals.observed_runtime_seconds));
     setText('cpuBootAt', h.boot_time ? fmtDateTime(h.boot_time) : '—');
@@ -3644,35 +4943,433 @@
       }
     }
 
-    // 进程与容器
-    var rows = [];
-    if (boxes.available) {
-      (boxes.items || []).forEach(function (c) {
-        if (c.state !== 'running' || c.cpu_pct == null) return;
-        rows.push({ type: 'container', id: c.id, name: c.name, cpu: c.cpu_pct, mem: c.mem_bytes, threads: c.threads });
-      });
+    loadProcesses(false);
+  }
+
+  // ---------- 全部进程（按应用 / 程序分组，可展开子进程；CPU 页与内存页共用） ----------
+
+  function procPanelKey() {
+    return state.currentPage === 'memory' ? 'memory' : 'cpu';
+  }
+
+  function procPanelState(key) {
+    var panels = state.procPanels || (state.procPanels = {});
+    var k = key === 'memory' ? 'memory' : 'cpu';
+    if (!panels[k]) {
+      panels[k] = {
+        sort: k === 'memory' ? 'mem' : 'cpu',
+        data: null, at: 0, loading: false, error: '', expanded: {}, query: '', token: 0
+      };
     }
-    (procs.top_cpu || []).forEach(function (p) {
-      rows.push({ type: 'process', id: p.pid, name: p.name, cpu: p.cpu_pct, mem: p.mem_bytes, threads: p.threads });
+    return panels[k];
+  }
+
+  function procCompare(a, b, sort) {
+    sort = sort || procPanelState(procPanelKey()).sort || 'cpu';
+    if (sort === 'mem') {
+      return (b.mem_bytes || 0) - (a.mem_bytes || 0) ||
+        (b.cpu_pct || 0) - (a.cpu_pct || 0) || (a.pid || 0) - (b.pid || 0);
+    }
+    if (sort === 'name') {
+      var na = String(a.name || '').toLowerCase(), nb = String(b.name || '').toLowerCase();
+      if (na < nb) return -1;
+      if (na > nb) return 1;
+      return (a.pid || 0) - (b.pid || 0);
+    }
+    return (b.cpu_pct || 0) - (a.cpu_pct || 0) ||
+      (b.mem_bytes || 0) - (a.mem_bytes || 0) || (a.pid || 0) - (b.pid || 0);
+  }
+
+  function procGroupTree(items, sort) {
+    var byPid = {}, children = {}, roots = [], seen = {}, out = [];
+    (items || []).forEach(function (it) {
+      if (it && it.pid != null) byPid[it.pid] = it;
     });
-    rows.sort(function (a, b) { return (b.cpu || 0) - (a.cpu || 0); });
-    rows = rows.slice(0, 20);
-    var html = '<div class="trow t-th" aria-hidden="true"><span>名称</span><span class="tnum">CPU</span><span class="tnum">内存</span><span class="tnum">线程</span></div>';
-    if (!rows.length) {
-      html += emptyRow(procs.total ? '未读到进程占用数据（系统未提供或读不到进程列表）' : '正在采集进程与容器数据…');
-    } else {
-      html += rows.map(function (r) {
-        var isC = r.type === 'container';
-        var w = r.cpu != null ? cpuBarPct(r.cpu, h.threads || h.cores) : 0;
-        var tag = isC ? '容器' : ('PID ' + r.id);
-        return '<div class="trow" data-entity="' + esc(isC ? ent('container', r.id) : ent('process', r.id)) + '" role="button" tabindex="0">' +
-          '<span class="tname">' + procAvatarHtml(r.name, isC) + '<span>' + esc(r.name) + '</span><span class="tag' + (isC ? ' tag-box' : '') + '">' + esc(tag) + '</span></span>' +
-          '<span class="tnum tbar c-cpu"><i><u style="width:' + w.toFixed(1) + '%"></u></i><b title="' + esc(fmtPct1(r.cpu)) + '">' + esc(fmtPct1(r.cpu)) + '</b></span>' +
-          '<span class="tnum">' + esc(fmtBytes(r.mem)) + '</span>' +
-          '<span class="tnum">' + esc(r.threads != null ? String(r.threads) : '—') + '</span></div>';
-      }).join('');
+    (items || []).forEach(function (it) {
+      if (!it || it.pid == null) return;
+      var pp = it.ppid;
+      if (pp && pp !== it.pid && byPid[pp]) {
+        (children[pp] = children[pp] || []).push(it);
+      } else {
+        roots.push(it);
+      }
+    });
+    var cmp = function (a, b) { return procCompare(a, b, sort); };
+    roots.sort(cmp);
+    Object.keys(children).forEach(function (k) { children[k].sort(cmp); });
+    function walk(it, depth) {
+      if (!it || seen[it.pid] || depth > 12) return;
+      seen[it.pid] = true;
+      var copy = {};
+      for (var k in it) if (Object.prototype.hasOwnProperty.call(it, k)) copy[k] = it[k];
+      copy._depth = depth;
+      out.push(copy);
+      (children[it.pid] || []).forEach(function (c) { walk(c, depth + 1); });
     }
-    setHTMLCached('cpuRows', html);
+    roots.forEach(function (r) { walk(r, 0); });
+    (items || []).forEach(function (it) { if (it && !seen[it.pid]) walk(it, 0); });
+    return out;
+  }
+
+  function procMultiGroups(data) {
+    var groups = (data && data.groups) || [];
+    var counts = {};
+    ((data && data.items) || []).forEach(function (it) {
+      var k = (it && it.group_key) || '';
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    return groups.filter(function (g) {
+      var n = Object.prototype.hasOwnProperty.call(counts, g.key) ? counts[g.key] : Number(g.count || 0);
+      return n > 1;
+    });
+  }
+
+  function procGroupIconHtml(g) {
+    var kind = (g && g.kind) || 'app';
+    var label = (g && g.label) || '';
+    var ref = (g && g.ref) || label;
+    if (kind === 'container') {
+      var c = containerByRef(ref);
+      return procAvatarHtml(label, 'container', c ? (c.image || '') : '');
+    }
+    if (kind === 'service') return procAvatarHtml(ref, 'service');
+    if (kind === 'kernel') return procAvatarHtml(label, 'kernel');
+    return procAvatarHtml(ref || label, 'app');
+  }
+
+  function procGroupRootPid(items, sort) {
+    var tree = procGroupTree(items || [], sort || 'cpu');
+    for (var i = 0; i < tree.length; i++) {
+      if ((tree[i]._depth || 0) === 0 && tree[i].pid != null) return tree[i].pid;
+    }
+    return (items && items.length) ? items[0].pid : null;
+  }
+
+  function procGroupEntity(g, items, sort) {
+    if (!g) return '';
+    var kind = g.kind || 'app';
+    var label = String(g.label || '');
+    var ref = String(g.ref || '');
+    if (kind === 'container') {
+      var c = containerByRef(ref) || containerByRef(label);
+      return ent('container', (c && (c.id || c.short_id)) || ref || label);
+    }
+    if (kind === 'service') {
+      var svc = (state.snapshot && state.snapshot.services) || {};
+      var list = (svc.items || []).concat(svc.failed_items || []);
+      for (var i = 0; i < list.length; i++) {
+        var s = list[i] || {};
+        var nm = String(s.name || '');
+        var un = String(s.unit || '');
+        if ((ref && (un === ref || nm === ref)) ||
+            (label && (un === label || nm === label)) ||
+            (ref && un && un === ref + '.service') ||
+            (label && un && un === label + '.service')) {
+          return ent('service', nm || un || ref || label);
+        }
+      }
+    }
+    var pid = procGroupRootPid(items, sort);
+    return pid != null ? ent('process', pid) : '';
+  }
+
+  function procGroupLabelText(p) {
+    var kind = (p && p.group_kind) || '';
+    var raw = String((p && p.group_label) || '').trim();
+    if (kind === 'kernel') return '内核线程';
+    if (!raw) return '—';
+    if (kind === 'container') {
+      var m = raw.match(/^容器\s*(?:·\s*)?(.*)$/);
+      var idOrName = (m && m[1]) ? m[1].trim() : '';
+      if (!idOrName) return '容器';
+      var c = containerByRef(idOrName) || containerByRef(raw);
+      return '容器 · ' + ((c && c.name) ? c.name : idOrName);
+    }
+    if (kind === 'service') return '服务 · ' + raw.replace(/^服务\s*·\s*/, '');
+    if (kind === 'app') return '应用 · ' + raw.replace(/^应用\s*·\s*/, '');
+    return raw;
+  }
+
+  function procGroupsAllExpanded(ps, data) {
+    var multi = procMultiGroups(data);
+    var expanded = (ps && ps.expanded) || {};
+    if (!multi.length) return false;
+    for (var i = 0; i < multi.length; i++) {
+      if (!expanded[multi[i].key]) return false;
+    }
+    return true;
+  }
+
+  function loadProcesses(force) {
+    var key = procPanelKey();
+    var ps = procPanelState(key);
+    if (!force && ps.data && (Date.now() - ps.at) < 5000) {
+      renderProcPanel(key);
+      return;
+    }
+    if (ps.loading && !force) return;
+    ps.loading = true;
+    var token = ++ps.token;
+    var sort = ps.sort || (key === 'memory' ? 'mem' : 'cpu');
+    api('api/processes?sort=' + encodeURIComponent(sort)).then(function (res) {
+      if (token !== ps.token) return;
+      ps.loading = false;
+      ps.data = res && typeof res === 'object' ? res : null;
+      ps.at = Date.now();
+      ps.error = '';
+      renderProcPanel(key);
+    }).catch(function (err) {
+      if (token !== ps.token) return;
+      ps.loading = false;
+      ps.error = (err && err.message) || '读取进程列表失败';
+      renderProcPanel(key);
+    });
+  }
+
+  function setProcError(text, key) {
+    var els = PROC_PANEL_IDS[key === 'memory' ? 'memory' : 'cpu'];
+    var el = byId(els.error);
+    if (!el) return;
+    if (!text) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    var html = '<span>' + esc(text) + '</span><button type="button" class="sbtn" data-proc-retry="1">重试</button>';
+    if (el._html !== html) { el._html = html; el.innerHTML = html; }
+    el.hidden = false;
+  }
+
+  function renderProcList() {
+    renderProcPanel(procPanelKey());
+  }
+
+  function renderProcPanel(key) {
+    var pkey = key === 'memory' ? 'memory' : 'cpu';
+    var ps = procPanelState(pkey);
+    var els = PROC_PANEL_IDS[pkey];
+    var host = byId(els.list);
+    if (!host) return;
+    setProcError(ps.error || '', pkey);
+    var data = ps.data;
+    if (!data) {
+      var waitTxt = ps.error ? '读取进程列表失败，请重试' : '正在读取进程列表…';
+      setHTMLCached(els.list, '<div class="gh-empty">' + esc(waitTxt) + '</div>');
+      return;
+    }
+    var metaEl = byId(els.meta);
+    var allItems = data.items || [];
+    var groups = data.groups || [];
+    var q = String(ps.query || '').trim().toLowerCase();
+    var byGroup = {};
+    allItems.forEach(function (it) {
+      var k = it.group_key || '';
+      (byGroup[k] = byGroup[k] || []).push(it);
+    });
+    var shownGroups = [];
+    var shownCount = 0;
+    groups.forEach(function (g) {
+      var items = byGroup[g.key] || [];
+      var labelHit = !q || String(g.label || '').toLowerCase().indexOf(q) !== -1;
+      var visItems = items;
+      if (q && !labelHit) {
+        visItems = items.filter(function (it) {
+          var nm = String(it.name || '').toLowerCase();
+          if (nm.indexOf(q) !== -1) return true;
+          var al = String(entityAliasOf('process', it.pid) || '').toLowerCase();
+          if (al && al.indexOf(q) !== -1) return true;
+          var pidTxt = String(it.pid);
+          if (pidTxt === q || (q.length >= 2 && pidTxt.indexOf(q) === 0)) return true;
+          return false;
+        });
+      }
+      if (q && !labelHit && !visItems.length) return;
+      shownGroups.push({ g: g, items: visItems });
+      shownCount += visItems.length;
+    });
+    if (metaEl) {
+      var totalTxt = data.total != null ? data.total : allItems.length;
+      var sortTxt = ps.sort === 'mem' ? '按内存排序' : (ps.sort === 'name' ? '按名称排序' : '按 CPU 排序');
+      metaEl.textContent = '按应用 / 程序分组 · 共 ' + totalTxt + ' 个进程' +
+        (q ? ' · 匹配 ' + shownCount + ' 个' : '') + ' · ' + sortTxt + ' · 点箭头展开子进程';
+    }
+    var expandBtn = byId(els.expand);
+    if (expandBtn) {
+      var multiGroups = procMultiGroups(data);
+      var allOpen = procGroupsAllExpanded(ps, data);
+      var btnTxt = allOpen ? '全部收起' : '全部展开';
+      if (expandBtn.textContent !== btnTxt) expandBtn.textContent = btnTxt;
+      expandBtn.disabled = !multiGroups.length;
+      expandBtn.setAttribute('aria-pressed', allOpen ? 'true' : 'false');
+    }
+    if (!shownGroups.length) {
+      var empty = q ? '没有匹配的进程或应用' : (allItems.length ? '没有可显示的进程' : '未读到进程列表');
+      setHTMLCached(els.list, '<div class="gh-empty">' + esc(empty) + '</div>');
+      return;
+    }
+    var cores = (state.snapshot && state.snapshot.host) ? (state.snapshot.host.threads || state.snapshot.host.cores) : null;
+    var primaryMem = ps.sort === 'mem' || (ps.sort === 'name' && pkey === 'memory');
+    var maxGroupMem = 0, maxItemMem = 0;
+    if (primaryMem) {
+      groups.forEach(function (g) { maxGroupMem = Math.max(maxGroupMem, Number(g.mem_bytes) || 0); });
+      allItems.forEach(function (it) { maxItemMem = Math.max(maxItemMem, Number(it.mem_bytes) || 0); });
+    }
+    var firstHead = primaryMem ? '内存' : 'CPU';
+    var secondHead = primaryMem ? 'CPU' : '内存';
+    var html = '<div class="pl-head" aria-hidden="true"><span>应用 / 进程</span><span class="pl-num">' + firstHead + '</span><span class="pl-num">' + secondHead + '</span><span class="pl-num">线程</span></div>';
+    shownGroups.forEach(function (pair) {
+      var g = pair.g, items = pair.items;
+      var rawItems = byGroup[g.key] || [];
+      var rawCount = rawItems.length || Number(g.count || 0);
+      var groupIcon = procGroupIconHtml(g);
+      var groupThreads = g.threads != null ? Number(g.threads) : 0;
+      if (g.threads == null) {
+        rawItems.forEach(function (it) { groupThreads += Number(it.threads) || 0; });
+      }
+      var gCpuW = g.cpu_pct != null ? cpuBarPct(g.cpu_pct, cores) : 0;
+      var gMemW = maxGroupMem > 0 ? clamp((Number(g.mem_bytes) || 0) / maxGroupMem * 100, 0, 100) : 0;
+      var gCells;
+      if (primaryMem) {
+        gCells = '<span class="pg-num tbar c-mem"><i><u style="width:' + gMemW.toFixed(1) + '%"></u></i><b>' + esc(fmtBytes(g.mem_bytes)) + '</b></span>' +
+          '<span class="pg-num c-cpu">' + esc(g.cpu_pct != null ? fmtPct1(g.cpu_pct) : '—') + '</span>';
+      } else {
+        gCells = '<span class="pg-num tbar c-cpu"><i><u style="width:' + gCpuW.toFixed(1) + '%"></u></i><b>' + esc(g.cpu_pct != null ? fmtPct1(g.cpu_pct) : '—') + '</b></span>' +
+          '<span class="pg-num">' + esc(fmtBytes(g.mem_bytes)) + '</span>';
+      }
+      gCells += '<span class="pg-num pg-n" title="组内线程合计">' + esc(String(groupThreads)) + '</span>';
+      if (rawItems.length === 1) {
+        var p0 = rawItems[0];
+        var flatLabel = entityLabelOf('process', p0.pid, g.label || p0.name || '');
+        html += '<div class="pg-row is-flat" data-entity="' + esc(ent('process', p0.pid)) + '" role="button" tabindex="0" aria-label="' +
+          esc(flatLabel + ' PID ' + p0.pid + '，查看详情') + '">' +
+          '<span class="pg-caret is-blank" aria-hidden="true"></span>' +
+          groupIcon +
+          '<span class="pg-name"><b>' + esc(flatLabel) + '</b>' +
+          '<span class="pg-pid">PID ' + esc(p0.pid) + '</span>' +
+          watchTagHtml('process', p0.pid) +
+          '</span>' +
+          gCells +
+          '</div>';
+        return;
+      }
+      var open = !!ps.expanded[g.key];
+      var groupCount = rawCount || items.length;
+      if (rawCount <= 1) {
+        html += '<div class="pgroup-item" data-pgroup="' + esc(g.key) + '">' +
+          '<div class="pg-row is-static">' +
+          '<span class="pg-caret is-blank" aria-hidden="true"></span>' +
+          groupIcon +
+          '<span class="pg-name"><b>' + esc(g.label || g.key) + '</b>' +
+          '<span class="pg-count">' + groupCount + ' 个进程</span></span>' +
+          gCells +
+          '</div></div>';
+        return;
+      }
+      var groupLabel = g.label || g.key;
+      var groupEntity = procGroupEntity(g, rawItems, ps.sort || 'cpu');
+      var rowAttrs = groupEntity
+        ? ' data-entity="' + esc(groupEntity) + '" role="button" tabindex="0" aria-label="' + esc('查看 ' + groupLabel + ' 详情') + '"'
+        : '';
+      html += '<div class="pgroup-item' + (open ? ' is-open' : '') + '" data-pgroup="' + esc(g.key) + '">';
+      html += '<div class="pg-row"' + rowAttrs + '>' +
+        '<button type="button" class="pg-caret" data-proc-toggle="' + esc(g.key) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' +
+        esc((open ? '收起 ' : '展开 ') + groupLabel + ' 的 ' + groupCount + ' 个进程') + '" title="' + esc(open ? '收起子进程' : '展开子进程') + '">' +
+        '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>' +
+        groupIcon +
+        '<span class="pg-name"><b>' + esc(groupLabel) + '</b>' +
+        '<span class="pg-count">' + groupCount + ' 个进程</span></span>' +
+        gCells +
+        '</div>';
+      if (open) {
+        var tree = procGroupTree(items, ps.sort || 'cpu');
+        var gl = String(g.label || '').trim().toLowerCase();
+        var mainPid = null;
+        for (var ti = 0; ti < tree.length; ti++) {
+          var tp = tree[ti];
+          if ((tp._depth || 0) !== 0 || tp.pid == null) continue;
+          if (!gl || String(tp.name || '').trim().toLowerCase() !== gl) continue;
+          if (mainPid == null || Number(tp.pid) < Number(mainPid)) mainPid = tp.pid;
+        }
+        html += '<div class="pl-sub">' + tree.map(function (p) {
+          var depth = p._depth || 0;
+          var w = p.cpu_pct != null ? cpuBarPct(p.cpu_pct, cores) : 0;
+          var mw = maxItemMem > 0 ? clamp((Number(p.mem_bytes) || 0) / maxItemMem * 100, 0, 100) : 0;
+          var pCells;
+          if (primaryMem) {
+            pCells = '<span class="pl-num tbar c-mem"><i><u style="width:' + mw.toFixed(1) + '%"></u></i><b>' + esc(fmtBytes(p.mem_bytes)) + '</b></span>' +
+              '<span class="pl-num">' + esc(p.cpu_pct != null ? fmtPct1(p.cpu_pct) : '—') + '</span>';
+          } else {
+            pCells = '<span class="pl-num tbar c-cpu"><i><u style="width:' + w.toFixed(1) + '%"></u></i><b>' + esc(p.cpu_pct != null ? fmtPct1(p.cpu_pct) : '—') + '</b></span>' +
+              '<span class="pl-num">' + esc(fmtBytes(p.mem_bytes)) + '</span>';
+          }
+          pCells += '<span class="pl-num">' + esc(p.threads != null ? String(p.threads) : '—') + '</span>';
+          var sameName = mainPid != null && !!gl && String(p.name || '').trim().toLowerCase() === gl;
+          var pName = sameName
+            ? (p.pid === mainPid ? '主进程' : '子进程')
+            : entityLabelOf('process', p.pid, p.name || '');
+          return '<div class="pl-row" data-entity="' + esc(ent('process', p.pid)) + '" role="button" tabindex="0" style="--depth:' + depth + '" aria-label="' +
+            esc(pName + ' PID ' + p.pid + '，查看详情') + '">' +
+            '<span class="pl-name">' +
+            (depth ? '<span class="pl-branch" aria-hidden="true">↳</span>' : '') +
+            procAvatarHtml(p.name, false) +
+            '<span class="pl-pname">' + esc(pName) + '</span>' +
+            '<span class="tag">PID ' + esc(p.pid) + '</span>' +
+            watchTagHtml('process', p.pid) +
+            (!sameName && depth ? '<span class="pl-childtag">子进程</span>' : '') +
+            '</span>' +
+            pCells +
+            '</div>';
+        }).join('') + '</div>';
+      }
+      html += '</div>';
+    });
+    html += '<p class="proc-note">点击分组行查看服务 / 容器 / 主进程详情；点击左侧箭头展开 / 收起子进程；单进程应用与子进程直接点击查看详情。</p>';
+    setHTMLCached(els.list, html);
+  }
+
+  function toggleProcGroup(key) {
+    if (!key) return;
+    var ps = procPanelState(procPanelKey());
+    ps.expanded[key] = !ps.expanded[key];
+    renderProcList();
+  }
+
+  function toggleProcExpandAll() {
+    var ps = procPanelState(procPanelKey());
+    var data = ps.data;
+    if (!data) return;
+    var multi = procMultiGroups(data);
+    if (!multi.length) return;
+    if (procGroupsAllExpanded(ps, data)) {
+      ps.expanded = {};
+    } else {
+      var map = {};
+      multi.forEach(function (g) { map[g.key] = true; });
+      ps.expanded = map;
+    }
+    renderProcList();
+  }
+
+  function setProcSort(sort) {
+    var key = procPanelKey();
+    var ps = procPanelState(key);
+    if (ps.sort === sort) return;
+    ps.sort = sort;
+    var seg = byId(PROC_PANEL_IDS[key].seg);
+    if (seg) {
+      $$('.seg', seg).forEach(function (b) {
+        var on = b.dataset.procSort === sort;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      var lens = key === 'memory' ? memProcSortLens : procSortLens;
+      if (lens) {
+        var act = $('.seg.on', seg);
+        if (act) lens.set(act, false);
+      }
+    }
+    ps.expanded = {};
+    loadProcesses(true);
   }
 
   // ---------- 内存页 ----------
@@ -3787,36 +5484,7 @@
       }
     }
 
-    // 进程与容器（按内存）
-    var rows = [];
-    if (ctx.boxes.available) {
-      (ctx.boxes.items || []).forEach(function (c) {
-        if (c.state !== 'running' || c.mem_bytes == null) return;
-        rows.push({ type: 'container', id: c.id, name: c.name, mem: c.mem_bytes, cpu: c.cpu_pct, threads: c.threads });
-      });
-    }
-    (ctx.procs.top_mem || []).forEach(function (p) {
-      rows.push({ type: 'process', id: p.pid, name: p.name, mem: p.mem_bytes, cpu: p.cpu_pct, threads: p.threads });
-    });
-    rows.sort(function (a, b) { return (b.mem || 0) - (a.mem || 0); });
-    rows = rows.slice(0, 20);
-    var maxMem = rows.length ? (rows[0].mem || 0) : 0;
-    var html = '<div class="trow t-th" aria-hidden="true"><span>名称</span><span class="tnum">内存</span><span class="tnum">CPU</span><span class="tnum">线程</span></div>';
-    if (!rows.length) {
-      html += emptyRow(ctx.procs.total ? '未读到进程内存占用（系统未提供或读不到进程列表）' : '正在采集进程与容器数据…');
-    } else {
-      html += rows.map(function (r) {
-        var isC = r.type === 'container';
-        var w = maxMem > 0 ? clamp((r.mem || 0) / maxMem * 100, 0, 100) : 0;
-        var tag = isC ? '容器' : ('PID ' + r.id);
-        return '<div class="trow" data-entity="' + esc(isC ? ent('container', r.id) : ent('process', r.id)) + '" role="button" tabindex="0">' +
-          '<span class="tname">' + procAvatarHtml(r.name, isC) + '<span>' + esc(r.name) + '</span><span class="tag' + (isC ? ' tag-box' : '') + '">' + esc(tag) + '</span></span>' +
-          '<span class="tnum tbar c-mem"><i><u style="width:' + w.toFixed(1) + '%"></u></i><b title="' + esc(fmtBytes(r.mem)) + '">' + esc(fmtBytes(r.mem)) + '</b></span>' +
-          '<span class="tnum">' + esc(fmtPct1(r.cpu)) + '</span>' +
-          '<span class="tnum">' + esc(r.threads != null ? String(r.threads) : '—') + '</span></div>';
-      }).join('');
-    }
-    setHTMLCached('memRows', html);
+    loadProcesses(false);
   }
 
   // ---------- 存储页 ----------
@@ -3875,8 +5543,17 @@
     return st;
   }
 
+  function diskAsleep(d) {
+    return !!(d && (d.asleep || d.power_state === 'sleeping'));
+  }
+
+  function diskTempSkipped(d) {
+    return !!(d && d.temp_skipped && d.temp_c == null && !diskAsleep(d));
+  }
+
   function diskState(d) {
     if (d.faulty) return { label: '故障', cls: 'bad' };
+    if (diskAsleep(d)) return { label: '已休眠', cls: 'no' };
     if (d.spare) return { label: '备用', cls: 'info' };
     if (d.member_state) {
       var st = String(d.member_state);
@@ -4194,17 +5871,17 @@
     var list = byId('diskCapList');
     if (list) {
       var rows = poolVols.map(function (v) {
-        return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + ' 详情">' +
+        return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + (v.readonly ? '（只读挂载）' : '') + ' 详情">' +
           '<span class="dcap-dot"></span><b>' + esc(v.label || v.mount || '存储空间') + '</b>' +
-          '<span class="dcap-mnt">' + esc(v.mount || '') + '</span>' +
+          '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
           '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
           '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
           '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
       });
       sysVols.forEach(function (v) {
-        rows.push('<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看系统盘详情">' +
+        rows.push('<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看系统盘详情' + (v.readonly ? '（只读挂载）' : '') + '">' +
           '<span class="dcap-dot"></span><b>系统盘</b>' +
-          '<span class="dcap-mnt">' + esc(v.mount || '') + '</span>' +
+          '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
           '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
           '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
           '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>');
@@ -4293,9 +5970,11 @@
     if (!host) return;
     var smartMap = (st && st.smart && st.smart.disks) || {};
     var volLabel = {};
+    var volRo = {};
     var sysFstype = '';
     (vols || []).forEach(function (v) {
       volLabel[v.mount] = v.kind === 'system' ? '系统盘' : (v.label || v.mount);
+      if (v.readonly) volRo[v.mount] = true;
       if (v.kind === 'system' && v.fstype) sysFstype = v.fstype;
     });
     var arrMap = {};
@@ -4319,13 +5998,15 @@
     }
     var noteEl = byId('diskSmartNote');
     if (noteEl) {
+      var skipN = (disks || []).filter(function (d) { return diskAsleep(d) || diskTempSkipped(d); }).length;
       if (!(disks || []).length) {
         noteEl.innerHTML = '';
       } else if (!smartAny) {
         noteEl.innerHTML = '<span><b>健康、寿命、通电时长与坏道计数</b> 需要系统权限，当前未能读取，因此不显示这些列；</span>' +
           '<button type="button" class="link" data-perm-info="1">为什么读不到 · 如何获取</button>';
       } else if (smartOkCount < disks.length) {
-        noteEl.innerHTML = '<span>已读取 <b>' + smartOkCount + ' / ' + disks.length + '</b> 块磁盘的 SMART；其余不可用项显示「—」。</span>';
+        noteEl.innerHTML = '<span>已读取 <b>' + smartOkCount + ' / ' + disks.length + '</b> 块磁盘的 SMART；其余不可用项显示「—」' +
+          (skipN ? '（' + skipN + ' 块已休眠或未读取）' : '') + '。</span>';
       } else {
         noteEl.innerHTML = '<span><b>SMART 已读取</b> · 健康、寿命与通电时长来自系统健康信息。</span>';
       }
@@ -4357,9 +6038,11 @@
       var stt = diskState(d);
       var hot = diskTempHot(d);
       var ownVols = [];
+      var ownRo = false;
       (d.volumes || []).forEach(function (m) {
         var lb = volLabel[m] || m;
         if (ownVols.indexOf(lb) === -1) ownVols.push(lb);
+        if (volRo[m]) ownRo = true;
       });
       var arrNames = d.arrays && d.arrays.length ? d.arrays : (d.array ? [d.array] : []);
       var arr = arrNames.length ? arrMap[arrNames[0]] : null;
@@ -4370,6 +6053,7 @@
         // 单盘卷不显示 RAID 字样与内核阵列名，只说明「单盘 · 无冗余」
         if (arr && arr.single_disk) ownSubBits.push('单盘 · 无冗余');
         else if (lvl) ownSubBits.push(lvl);
+        if (ownRo) ownSubBits.push('只读挂载');
         if (d.system && sysFstype) ownSubBits.push(sysFstype);
       } else if (arr) {
         ownTop = lvl || '阵列';
@@ -4382,20 +6066,29 @@
       var slotHtml = d.slot != null ? '<span class="tslot pro-only">阵列槽位 ' + esc(String(d.slot)) + '</span>' : '';
       var busy = d.busy_pct != null && !isNaN(d.busy_pct) ? clamp(d.busy_pct, 0, 100) : 0;
       var sm = smartMap[d.name] || null;
+      var smAsleep = diskAsleep(d) || !!(sm && sm.skipped && sm.asleep);
+      var smSkipped = !smAsleep && (diskTempSkipped(d) || !!(sm && sm.skipped));
+      var smTxt = smAsleep ? '已休眠' : (smSkipped ? '未读取' : smartHealthShort(sm).text);
       var smartCells = '';
       if (smartAny) {
         var smInfo = smartHealthShort(sm);
         var smOk = !!(sm && sm.ok);
-        smartCells = '<span class="tcell-pill pro-only"><span class="tcell-main ' + smInfo.cls + '">' + esc(smInfo.text) + '</span></span>' +
+        smartCells = '<span class="tcell-pill pro-only"><span class="tcell-main ' + (smAsleep || smSkipped ? 'is-muted' : smInfo.cls) + '"' +
+          (sm && sm.error ? ' title="' + esc(sm.error) + '"' : '') + '>' + esc(smTxt) + '</span></span>' +
           '<span class="tnum tcell-main pro-only"' + (smOk && sm.power_on_hours != null ? ' title="' + esc('通电 ' + fmtPowerHours(sm.power_on_hours)) + '"' : '') + '>' +
           esc(smOk && sm.power_on_hours != null ? fmtPowerShort(sm.power_on_hours) : '—') + '</span>';
       }
+      var dAsleep = diskAsleep(d);
+      var dSkipped = diskTempSkipped(d);
+      var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
+      var tempCls = d.temp_c != null ? (hot ? ' is-hot' : '') : ((dAsleep || dSkipped) ? ' is-muted' : '');
+      var tempTitle = d.temp_c != null ? (hot ? diskTempNote(d) : '') : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '磁盘当前未读取温度（防止唤醒）；可在 设置 → 采集 中允许唤醒' : ''));
       return '<div class="trow" data-entity="' + esc(ent('disk', d.name)) + '" role="button" tabindex="0" title="查看 ' + esc(d.name) + ' 详情">' +
-        '<span class="tdisk"><span class="tavatar ' + (d.system ? 'c-sys' : 'c-disk') + '"><svg class="ic" aria-hidden="true"><use href="#i-disk"/></svg></span>' +
-        '<span class="tdisk-col"><b>' + esc(d.name) + slotHtml + '</b><em>' + esc(d.model || '—') + '</em></span></span>' +
+        '<span class="tdisk">' + procAvatarHtml(d.name || '', 'disk') +
+        '<span class="tdisk-col"><b>' + esc(entityLabelOf('disk', d.name, d.name)) + slotHtml + watchTagHtml('disk', d.name) + '</b><em>' + esc(d.model || '—') + '</em></span></span>' +
         '<span class="tnum">' + esc(fmtBytes(d.size_bytes)) + '</span>' +
-        '<span class="tnum tcell-main' + (hot ? ' is-hot' : '') + '"' +
-          (hot ? ' title="' + esc(diskTempNote(d)) + '"' : '') + '>' + esc(fmtTemp(d.temp_c)) + '</span>' +
+        '<span class="tnum tcell-main' + tempCls + '"' +
+          (tempTitle ? ' title="' + esc(tempTitle) + '"' : '') + '>' + esc(tempTxt) + '</span>' +
         '<span class="tcell-pill"><span class="pill ' + stt.cls + '"><i></i>' + esc(stt.label) + '</span></span>' +
         '<span class="t-own"><b>' + esc(ownTop) + '</b><span>' + esc(ownSubBits.join(' · ')) + '</span></span>' +
         '<span class="tnum">' + esc(fmtRate(d.read_mbps)) + '</span>' +
@@ -4411,6 +6104,8 @@
     var host = byId('storageApps');
     if (!host) return;
     var srcEl = byId('storageAppsSrc');
+    var topEl = byId('storageTopWriter');
+    if (topEl) topEl.hidden = true;
     var boxes = ctx.boxes || {};
     var items = (boxes.items || []).filter(function (c) { return c && c.state === 'running'; });
     var hasData = items.some(function (c) {
@@ -4428,6 +6123,22 @@
       host.innerHTML = '<div class="t-apps-empty"><b>当前容器环境没有提供磁盘读写统计</b>' +
         '容器引擎运行正常，但没有返回块设备读写数据（部分内核或存储驱动不支持）。宿主机进程级读写需要系统权限，当前版本不读取。</div>';
       return;
+    }
+    // 写入最多的容器应用：按当前写入速率，速率缺失时退回累计写入量
+    var topW = null;
+    items.forEach(function (c) {
+      if (c.disk_write_mbps == null && c.disk_write_bytes == null) return;
+      if (!topW) { topW = c; return; }
+      var aw = c.disk_write_mbps != null ? Number(c.disk_write_mbps) : -1;
+      var bw = topW.disk_write_mbps != null ? Number(topW.disk_write_mbps) : -1;
+      if (aw !== bw) { if (aw > bw) topW = c; return; }
+      if ((Number(c.disk_write_bytes) || 0) > (Number(topW.disk_write_bytes) || 0)) topW = c;
+    });
+    if (topEl && topW) {
+      topEl.innerHTML = '写入最多的容器应用：<b>' + esc(topW.name || '—') + '</b> · ' +
+        esc(topW.disk_write_mbps != null ? fmtRate(topW.disk_write_mbps) : '速率 —') +
+        '<em>累计写入 ' + esc(topW.disk_write_bytes != null ? fmtBytes(topW.disk_write_bytes) : '—') + '</em>';
+      topEl.hidden = false;
     }
     // 「系统与其它进程」估算由后端统一口径计算（磁盘总量 − 容器合计，单位已对齐）
     var st = ctx.storage || {};
@@ -4470,10 +6181,10 @@
       var cum = c.disk_write_bytes != null ? fmtBytes(c.disk_write_bytes) : '—';
       var img = c.image ? String(c.image).split(':')[0].split('/').pop() : '';
       return '<div class="trow" data-entity="' + esc(ent('container', c.id)) + '" role="button" tabindex="0" title="查看 ' + esc(c.name || '') + ' 详情">' +
-        '<span class="tapp">' + procAvatarHtml(c.name, true) + '<span class="tname"><span>' + esc(c.name || '—') + '</span>' +
+        '<span class="tapp">' + procAvatarHtml(c.name, 'container', c.image) + '<span class="tname"><span>' + esc(c.name || '—') + '</span>' +
         (img ? '<em>' + esc(img) + '</em>' : '') + '</span></span>' +
-        '<span class="tnum tbar c-disk"><i><u style="width:' + wp.toFixed(1) + '%"></u></i><b title="' + esc(wv) + '">' + esc(wv) + '</b></span>' +
-        '<span class="tnum tbar c-cpu"><i><u style="width:' + rp.toFixed(1) + '%"></u></i><b title="' + esc(rv) + '">' + esc(rv) + '</b></span>' +
+        '<span class="tnum tbar c-tx"><i><u style="width:' + wp.toFixed(1) + '%"></u></i><b title="' + esc(wv) + '">' + esc(wv) + '</b></span>' +
+        '<span class="tnum tbar c-rx"><i><u style="width:' + rp.toFixed(1) + '%"></u></i><b title="' + esc(rv) + '">' + esc(rv) + '</b></span>' +
         '<span class="tsub">' + esc(cum) + '</span></div>';
     }).join('');
     var sysRow = '';
@@ -4488,8 +6199,8 @@
       var srp = (maxRate > 0 && sysR != null) ? clamp(sysR / maxRate * 100, 0, 100) : 0;
       sysRow = '<div class="trow is-sys" title="' + esc(sysTitle) + '">' +
         '<span class="tapp"><span class="tname"><span>系统与其它进程（估算）</span><em>不含容器</em></span></span>' +
-        '<span class="tnum tbar c-disk"><i><u style="width:' + swp.toFixed(1) + '%"></u></i><b title="' + esc(swv) + '">' + esc(swv) + '</b></span>' +
-        '<span class="tnum tbar c-cpu"><i><u style="width:' + srp.toFixed(1) + '%"></u></i><b title="' + esc(srv) + '">' + esc(srv) + '</b></span>' +
+        '<span class="tnum tbar c-tx"><i><u style="width:' + swp.toFixed(1) + '%"></u></i><b title="' + esc(swv) + '">' + esc(swv) + '</b></span>' +
+        '<span class="tnum tbar c-rx"><i><u style="width:' + srp.toFixed(1) + '%"></u></i><b title="' + esc(srv) + '">' + esc(srv) + '</b></span>' +
         '<span class="tsub">—</span></div>';
     }
     var head = '<div class="trow t-th" aria-hidden="true"><span>应用</span><span class="tnum">写入速度</span><span class="tnum">读取速度</span><span class="tnum">累计写入</span></div>';
@@ -4515,18 +6226,25 @@
         pillCls = 'warn';
       }
       cls += ' is-spare';
-    } else if (disk.member_state && (String(disk.member_state).indexOf('in_sync') !== -1 || disk.member_state === 'active')) {
+    } else if (disk.member_state && (String(disk.member_state).indexOf('in_sync') !== -1 || disk.member_state === 'active')
+        && !diskAsleep(disk)) {
       label = (arr && arr.single_disk) ? '正常' : '成员 · 正常';
     }
     if (pro && disk.member_errors != null && disk.member_errors > 0) label += ' · 错误 ' + disk.member_errors;
     var metaBits = [fmtBytes(disk.size_bytes), disk.type || '磁盘'];
     // 槽位只是阵列内编号（不是硬盘背板物理槽位），仅多成员阵列才显示
     if (pro && disk.slot != null) metaBits.push('阵列槽位 ' + disk.slot);
-    var memberTitle = (disk.model || disk.name) + (hot ? ' · ' + diskTempNote(disk) : '') + ' · 点击查看磁盘详情';
+    var mAsleep = diskAsleep(disk);
+    var mSkipped = diskTempSkipped(disk);
+    var mTempTxt = disk.temp_c != null ? fmtTemp(disk.temp_c) : (mAsleep ? '已休眠' : (mSkipped ? '未读取' : '—'));
+    var memberTitle = (disk.model || disk.name) +
+      (hot ? ' · ' + diskTempNote(disk)
+        : (mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 未读取（防止唤醒）' : ''))) +
+      ' · 点击查看磁盘详情';
     return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('disk', disk.name)) +
       '" title="' + esc(memberTitle) + '">' +
       '<span class="mb-top"><b>' + esc(disk.name) + '</b>' +
-      '<span class="mb-temp' + (hot ? ' is-hot' : '') + '">' + esc(fmtTemp(disk.temp_c)) + '</span></span>' +
+      '<span class="mb-temp' + (hot ? ' is-hot' : (mAsleep || mSkipped ? ' is-muted' : '')) + '">' + esc(mTempTxt) + '</span></span>' +
       '<span class="mb-meta">' + esc(metaBits.join(' · ')) + '</span>' +
       '<span class="mb-state pill ' + pillCls + '"><i></i>' + esc(label) + '</span>' +
       '</button>';
@@ -4560,6 +6278,12 @@
         badges += '<span class="pill bad"><i></i>' + (arr.fault_tolerance > 0 ? '剩余容错 0' : '无冗余') + '</span>';
       }
       badges += '<span class="pill ' + status.cls + '"><i></i>' + esc(status.label) + '</span>';
+      var memErrN = (arr.members || []).filter(function (m) { return m && m.errors != null && Number(m.errors) > 0; }).length;
+      if (memErrN > 0) badges += '<span class="pill warn"><i></i>' + memErrN + ' 块成员有读取错误</span>';
+      if (arr.mismatch_cnt != null && Number(arr.mismatch_cnt) > 0) {
+        badges += '<span class="pill warn"><i></i>一致性差异 ' + esc(String(arr.mismatch_cnt)) + '</span>';
+      }
+      if (v && v.readonly) badges += '<span class="pill warn"><i></i>只读挂载</span>';
     } else {
       badges += isSys
         ? '<span class="pill info"><i></i>系统盘 · 不入阵列</span>'
@@ -4569,6 +6293,7 @@
 
     var capHtml = '';
     var inodeHtml = '';
+    if (v && !arr && v.readonly) badges += '<span class="pill warn"><i></i>只读挂载</span>';
     if (v) {
       var pct = v.pct;
       var capCls = capacityClass(pct);
@@ -4697,6 +6422,92 @@
     replaceHTML(host, html);
   }
 
+  function renderStorageTopology(ctx) {
+    var host = byId('storageTopo');
+    if (!host) return;
+    var st = ctx.storage || {};
+    var vols = st.volumes || [];
+    var arrays = st.arrays || [];
+    var diskMap = {};
+    (st.disks || []).forEach(function (d) { diskMap[d.name] = d; });
+    var arrByName = {};
+    arrays.forEach(function (a) { arrByName[a.name] = a; });
+    var usedArr = {};
+    function diskChip(name) {
+      if (diskMap[name]) {
+        return '<button type="button" class="topo-disk" data-entity="' + esc(ent('disk', name)) +
+          '" title="查看 ' + esc(name) + ' 详情">' + esc(name) + '</button>';
+      }
+      return '<span class="topo-disk is-missing" title="未在磁盘列表中找到该成员">' + esc(name) + '（未检测到）</span>';
+    }
+    function arrTags(arr) {
+      var bits = '';
+      if (arr.state === 'offline') bits += '<span class="tag c-diag">离线</span>';
+      else if (arr.degraded) bits += '<span class="tag c-diag">降级</span>';
+      else if (arr.state === 'readonly') bits += '<span class="tag c-diag-warn">写保护</span>';
+      if (arr.sync && arr.sync.action) {
+        var p = arr.sync.pct;
+        bits += '<span class="tag c-diag-warn">' + esc(syncLabel(arr.sync.action) +
+          (p != null && !isNaN(p) ? ' ' + fmtPct1(p) : '')) + '</span>';
+      }
+      if (arr.mismatch_cnt != null && Number(arr.mismatch_cnt) > 0) {
+        bits += '<span class="tag c-diag-warn">一致性差异 ' + esc(String(arr.mismatch_cnt)) + '</span>';
+      }
+      var errMem = (arr.members || []).filter(function (m) {
+        return m && m.errors != null && Number(m.errors) > 0;
+      });
+      if (errMem.length) bits += '<span class="tag c-diag-warn">' + errMem.length + ' 块成员有读取错误</span>';
+      return bits;
+    }
+    function arrNameHtml(arr) {
+      return esc(arr.single_disk ? '单盘' : (arr.name + ' · ' + raidLabel(arr)));
+    }
+    var rows = [];
+    vols.forEach(function (v) {
+      var an = v.array || (v.arrays && v.arrays[0]);
+      var arr = an ? arrByName[an] : null;
+      if (arr) usedArr[arr.name] = true;
+      var volTxt = (v.kind === 'system' ? '系统盘' : (v.label || v.mount || '存储空间')) +
+        (v.kind !== 'system' && v.mount ? ' ' + v.mount : '');
+      var tags = '<span class="tag">' + esc(v.fstype || '已挂载') + '</span>';
+      if (v.readonly) tags += '<span class="tag c-diag">只读挂载</span>';
+      var arrHtml = arr
+        ? ('<span class="topo-arr">' + arrNameHtml(arr) + '</span>' +
+           (arrTags(arr) ? '<span class="topo-tags">' + arrTags(arr) + '</span>' : ''))
+        : '<span class="topo-arr">未检测到阵列</span>';
+      var diskNames = (v.disks || []).slice();
+      if (!diskNames.length && arr) {
+        diskNames = (arr.members || []).map(function (m) { return m.disk; }).filter(Boolean);
+      }
+      var disksHtml = diskNames.length
+        ? diskNames.map(diskChip).join('')
+        : '<span class="topo-disk is-missing">未检测到成员盘</span>';
+      rows.push('<div class="topo-item">' +
+        '<span class="topo-vol">' + esc(volTxt) + '</span>' +
+        '<span class="topo-tags">' + tags + '</span>' +
+        '<span class="topo-arrow" aria-hidden="true">←</span>' +
+        arrHtml +
+        '<span class="topo-disks">' + disksHtml + '</span>' +
+        '</div>');
+    });
+    arrays.forEach(function (arr) {
+      if (usedArr[arr.name]) return;
+      var diskNames = (arr.members || []).map(function (m) { return m.disk; }).filter(Boolean);
+      rows.push('<div class="topo-item">' +
+        '<span class="topo-vol">未挂载到已解析存储空间</span>' +
+        '<span class="topo-arrow" aria-hidden="true">←</span>' +
+        '<span class="topo-arr">' + arrNameHtml(arr) + '</span>' +
+        (arrTags(arr) ? '<span class="topo-tags">' + arrTags(arr) + '</span>' : '') +
+        '<span class="topo-disks">' + (diskNames.length ? diskNames.map(diskChip).join('') : '') + '</span>' +
+        '</div>');
+    });
+    var html = rows.length ? rows.join('') : '<div class="pool-empty">未检测到存储空间或阵列信息。</div>';
+    if (host._html !== html) {
+      replaceHTML(host, html);
+      host._html = html;
+    }
+  }
+
   function renderStorage(ctx) {
     var st = ctx.storage || {};
     var vols = st.volumes || [];
@@ -4707,6 +6518,7 @@
     renderStorageCapacity(st, vols);
     renderDiskTable(st, vols, arrays, disks);
     renderStoragePools(st, vols, arrays);
+    renderStorageTopology(ctx);
     renderStorageApps(ctx);
     setHTML('diskReadVal', fmtRateHtml(st.read_mbps));
     setHTML('diskWriteVal', fmtRateHtml(st.write_mbps));
@@ -4744,20 +6556,247 @@
     return bits.join(' · ');
   }
 
+  var netBoxExpanded = {};
+  var netProcCache = { at: 0, data: null, loading: false, error: '', token: 0 };
+
+  function netBoxShortId(c) {
+    return (c && (c.short_id || (c.id ? String(c.id).slice(0, 12) : ''))) || '';
+  }
+
+  function netProcGroupItems(shortId) {
+    var data = netProcCache.data;
+    if (!data) return null;
+    var key = 'container:' + shortId;
+    var out = [];
+    (data.items || []).forEach(function (it) {
+      if (it && it.group_key === key) out.push(it);
+    });
+    out.sort(function (a, b) {
+      return (Number(b.cpu_pct) || 0) - (Number(a.cpu_pct) || 0) ||
+        (Number(b.mem_bytes) || 0) - (Number(a.mem_bytes) || 0) ||
+        (Number(a.pid) || 0) - (Number(b.pid) || 0);
+    });
+    return out;
+  }
+
+  function netBoxProcsMissing(shortId) {
+    if (!netProcCache.data) return false;
+    var items = netProcGroupItems(shortId);
+    return !!(items && !items.length);
+  }
+
+  function netBoxSetBusiestEmpty(titleEl, subEl, btn) {
+    var chip = byId('netBoxBusiestChip');
+    if (chip) {
+      chip.className = 'chip scchip is-entity';
+      chip.style.removeProperty('--brand-l');
+      chip.style.removeProperty('--brand-d');
+      chip.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-box"/></svg>';
+    }
+    if (titleEl) { titleEl.textContent = '最忙的容器应用'; titleEl.title = '最忙的容器应用'; }
+    if (btn) { btn.disabled = true; btn.dataset.entity = ''; }
+    setText('netBoxBusiestVal', '—');
+    if (subEl) { subEl.textContent = '暂无数据'; subEl.title = ''; }
+  }
+
+  function rerenderNetBoxes() {
+    if (state.snapshot && !state.snapshot.loading) renderNetBoxes(snapCtx(state.snapshot));
+  }
+
+  function loadNetProcs() {
+    var cache = netProcCache;
+    if (cache.loading) return;
+    cache.loading = true;
+    cache.error = '';
+    var token = ++cache.token;
+    rerenderNetBoxes();
+    api('api/processes?sort=cpu').then(function (res) {
+      if (token !== cache.token) return;
+      cache.loading = false;
+      cache.at = Date.now();
+      cache.data = res && typeof res === 'object' ? res : null;
+      cache.error = '';
+      rerenderNetBoxes();
+    }).catch(function (err) {
+      if (token !== cache.token) return;
+      cache.loading = false;
+      cache.error = (err && err.message) || '读取进程列表失败';
+      rerenderNetBoxes();
+    });
+  }
+
+  function toggleNetBoxGroup(shortId) {
+    if (!shortId) return;
+    if (netBoxExpanded[shortId]) {
+      delete netBoxExpanded[shortId];
+      rerenderNetBoxes();
+      return;
+    }
+    netBoxExpanded[shortId] = true;
+    if (!netProcCache.data || (Date.now() - netProcCache.at) > 5000) {
+      if (netProcCache.loading) rerenderNetBoxes();
+      else loadNetProcs();
+    } else {
+      rerenderNetBoxes();
+    }
+  }
+
+  function renderNetBoxes(ctx) {
+    var host = byId('netBoxRows');
+    if (!host) return;
+    var boxes = ctx.boxes || {};
+    var metaEl = byId('netBoxMeta');
+    var btn = byId('netBoxBusiestBtn');
+    var titleEl = byId('netBoxBusiestTitle');
+    var subEl = byId('netBoxBusiestSub');
+    if (boxes.disabled) {
+      if (metaEl) metaEl.textContent = '已在设置中关闭容器采集';
+      netBoxSetBusiestEmpty(titleEl, subEl, btn);
+      if (subEl) subEl.textContent = '容器采集已关闭';
+      host.innerHTML = emptyRow('已在设置中关闭容器与服务采集。');
+      return;
+    }
+    if (!boxes.available) {
+      if (metaEl) metaEl.textContent = '容器引擎不可用';
+      netBoxSetBusiestEmpty(titleEl, subEl, btn);
+      if (subEl) subEl.textContent = '容器引擎不可用';
+      host.innerHTML = emptyRow('未检测到可用的容器引擎，无法统计容器应用网络流量。');
+      return;
+    }
+    var items = (boxes.items || []).filter(function (c) { return c && c.state === 'running'; });
+    items.sort(function (a, b) {
+      var ha = a.net_rx_mbps != null || a.net_tx_mbps != null;
+      var hb = b.net_rx_mbps != null || b.net_tx_mbps != null;
+      if (ha !== hb) return ha ? -1 : 1;
+      var da = (Number(a.net_rx_mbps) || 0) + (Number(a.net_tx_mbps) || 0);
+      var db = (Number(b.net_rx_mbps) || 0) + (Number(b.net_tx_mbps) || 0);
+      if (db !== da) return db - da;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+    var withNet = items.filter(function (c) { return c.net_rx_mbps != null || c.net_tx_mbps != null; });
+    var top = withNet[0] || null;
+    if (top) {
+      var topTotal = (Number(top.net_rx_mbps) || 0) + (Number(top.net_tx_mbps) || 0);
+      if (btn) {
+        btn.dataset.entity = top.id ? ent('container', top.id) : '';
+        btn.disabled = !top.id;
+        btn.title = '查看 ' + (top.name || '容器') + ' 详情';
+      }
+      if (titleEl) { titleEl.textContent = '最忙的容器应用'; titleEl.title = '最忙的容器应用'; }
+      setHTML('netBoxBusiestVal', fmtRateHtml(topTotal));
+      var chip = byId('netBoxBusiestChip');
+      var ic = procIconInfo(top.name || '', 'container', top.image || '');
+      if (chip) {
+        chip.className = 'chip scchip is-entity' + (ic.brand ? ' is-brand' : '');
+        if (ic.brand) {
+          chip.style.setProperty('--brand-l', ic.color);
+          chip.style.setProperty('--brand-d', ic.dark || ic.color);
+        } else {
+          chip.style.removeProperty('--brand-l');
+          chip.style.removeProperty('--brand-d');
+        }
+        chip.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#' + esc(ic.icon) + '"/></svg>';
+      }
+      if (subEl) {
+        var tbits = [top.name || '容器'];
+        tbits.push('↓ ' + fmtRate(top.net_rx_mbps));
+        tbits.push('↑ ' + fmtRate(top.net_tx_mbps));
+        if (top.threads != null) tbits.push(String(top.threads) + ' 个进程');
+        subEl.textContent = tbits.join(' · ');
+        subEl.title = tbits.join(' · ');
+      }
+    } else {
+      netBoxSetBusiestEmpty(titleEl, subEl, btn);
+      if (subEl) subEl.textContent = items.length ? '暂无网络统计' : '暂无数据';
+    }
+    if (!items.length) {
+      if (metaEl) metaEl.textContent = '暂无可统计的容器';
+      host.innerHTML = emptyRow('当前没有运行中的容器，或未读取到容器列表。');
+      return;
+    }
+    var missing = items.length - withNet.length;
+    if (metaEl) {
+      if (!withNet.length) {
+        metaEl.textContent = '容器引擎未返回网络统计 · 全部运行中的容器 · 不提供主机进程级流量';
+      } else if (missing > 0) {
+        metaEl.textContent = '按当前速率排序 · ' + missing + ' 个容器暂无网络统计（刚启动或容器引擎未返回）· 不提供主机进程级流量';
+      } else {
+        metaEl.textContent = '按当前速率排序 · 全部运行中的容器 · 多进程可展开 · 不提供主机进程级流量';
+      }
+    }
+    var maxRx = 0;
+    items.forEach(function (c) {
+      var v = c.net_rx_mbps != null ? Number(c.net_rx_mbps) : 0;
+      if (v > maxRx) maxRx = v;
+    });
+    var head = '<div class="trow t-th" aria-hidden="true"><span>容器应用</span><span class="tnum">↓ 下载</span><span class="tnum">↑ 上传</span><span class="tnum">CPU</span><span class="tnum">内存</span><span class="tnum">进程</span></div>';
+    var rows = items.map(function (c) {
+      var sid = netBoxShortId(c);
+      var rx = c.net_rx_mbps != null ? Number(c.net_rx_mbps) : null;
+      var tx = c.net_tx_mbps != null ? Number(c.net_tx_mbps) : null;
+      var pct = (rx != null && maxRx > 0) ? clamp(rx / maxRx * 100, 0, 100) : 0;
+      var open = !!(sid && netBoxExpanded[sid]);
+      var canExpand = !!(sid && Number(c.threads) > 1 && !netBoxProcsMissing(sid));
+      var caretHtml = canExpand
+        ? '<button type="button" class="bnet-caret" data-netbox-toggle="' + esc(sid) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' +
+          esc((open ? '收起 ' : '展开 ') + (c.name || '容器') + ' 的进程') + '" title="' + esc(open ? '收起进程' : '展开进程') + '">' +
+          '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>'
+        : '<span class="bnet-caret is-blank" aria-hidden="true"></span>';
+      var rowHtml = '<div class="trow bnet-row' + (open ? ' is-open' : '') + '" data-entity="' + esc(ent('container', c.id)) + '" role="button" tabindex="0" title="查看 ' + esc(c.name || '') + ' 详情">' +
+        '<span class="bnet-main">' + caretHtml + procAvatarHtml(c.name, 'container', c.image) +
+          '<span class="bnet-idcol"><b>' + esc(c.name || '—') + '</b><em>' + esc(c.image || '—') + '</em></span></span>' +
+        '<span class="bnet-dl tnum"><b>' + esc(fmtRate(rx)) + '</b><i><u style="width:' + pct.toFixed(1) + '%"></u></i></span>' +
+        '<span class="tnum">' + esc(fmtRate(tx)) + '</span>' +
+        '<span class="tnum">' + esc(c.cpu_pct != null ? fmtPct1(c.cpu_pct) : '—') + '</span>' +
+        '<span class="tnum">' + esc(fmtBytes(c.mem_bytes)) + '</span>' +
+        '<span class="tnum">' + esc(c.threads != null ? String(c.threads) : '—') + '</span></div>';
+      if (!open) return rowHtml;
+      var kids = '';
+      var pitems = netProcGroupItems(sid);
+      if (netProcCache.loading && !pitems) {
+        kids = '<div class="bnet-subnote">正在读取进程…</div>';
+      } else if (netProcCache.error && !netProcCache.data) {
+        kids = '<div class="bnet-subnote">读取进程失败：' + esc(netProcCache.error) + '（收起后重新展开可重试）</div>';
+      } else if (!pitems || !pitems.length) {
+        kids = '<div class="bnet-subnote">未读取到该容器的进程明细</div>';
+      } else {
+        kids = pitems.map(function (p) {
+          return '<div class="bnet-child">' +
+            '<span class="bnet-cname">' + procAvatarHtml(p.name, 'process') +
+              '<span class="pl-pname">' + esc(p.name || '—') + '</span>' +
+              '<span class="tag">PID ' + esc(p.pid != null ? p.pid : '—') + '</span></span>' +
+            '<span class="tnum">' + esc(p.cpu_pct != null ? fmtPct1(p.cpu_pct) : '—') + '</span>' +
+            '<span class="tnum">' + esc(fmtBytes(p.mem_bytes)) + '</span>' +
+            '</div>';
+        }).join('');
+      }
+      return rowHtml + kids;
+    }).join('');
+    replaceHTML(host, head + rows);
+  }
+
   function renderNetwork(ctx) {
     var net = ctx.net;
     var ifs = net.interfaces || [];
     var aggs = ifs.filter(function (i) { return i.aggregate !== false; });
     var slaveCount = ifs.length - aggs.length;
     setText('netBig', fmtRateNum(net.rx_mbps));
+    setText('netBigUp', fmtRateNum(net.tx_mbps));
+    setText('netLegendDown', fmtRate(net.rx_mbps));
+    setText('netLegendUp', fmtRate(net.tx_mbps));
     var sub;
     if (ifs.length) {
-      sub = '下载 ↓ · 上传 ' + fmtRate(net.tx_mbps) + ' ↑ · ' + (net.online_count || 0) + ' 个接口在线';
+      sub = (net.online_count || 0) + ' 个接口在线';
       if (slaveCount) sub += ' · ' + slaveCount + ' 个成员口已并入聚合';
+      sub += ' · 下载与上传分开统计（bond 成员口不重复计入）';
     } else {
       sub = '未检测到网络接口';
     }
-    setText('netSub', sub);
+    var netSubEl = byId('netSub');
+    if (netSubEl) {
+      netSubEl.textContent = '下载和上传';
+      netSubEl.title = sub;
+    }
 
     setText('netIfOnline', (net.online_count || 0) + ' 个已连接');
     var ifList = byId('netIfList');
@@ -4799,10 +6838,15 @@
       if (p.enough === false) return '历史积累中 · ' + bits;
       return bits;
     }
-    setText('netWeekVal', week ? fmtBytes((week.rx_bytes || 0) + (week.tx_bytes || 0)) : '—');
-    setText('netWeekSub', periodSub(week));
-    setText('netMonthVal', month ? fmtBytes((month.rx_bytes || 0) + (month.tx_bytes || 0)) : '—');
-    setText('netMonthSub', periodSub(month));
+    var weekTotal = week ? ((week.rx_bytes || 0) + (week.tx_bytes || 0)) : null;
+    var monthTotal = month ? ((month.rx_bytes || 0) + (month.tx_bytes || 0)) : null;
+    setText('netWeekVal', week ? fmtBytes(weekTotal) : '—');
+    var weekSub = periodSub(week) + ' · 近 30 天 ' + (month ? fmtBytes(monthTotal) : '历史积累中');
+    setText('netWeekSub', weekSub);
+    var weekCard = byId('netWeekCard');
+    if (weekCard) {
+      weekCard.title = '过去 7 天：' + periodSub(week) + '；近 30 天：' + periodSub(month);
+    }
 
     var busiest = net.busiest;
     setText('netBusiestTitle', '最忙的接口' + (busiest ? ' · ' + busiest.name : ''));
@@ -4894,6 +6938,7 @@
       }).join('');
     }
     setHTML('netOpenPorts', ph);
+    renderNetBoxes(ctx);
   }
 
   var PORT_COMMON = {
@@ -4999,32 +7044,34 @@
       return { kind: 'container', name: p.container, label: p.container, cls: 'c-cpu', short: p.container };
     }
     if (p.process) {
-      return { kind: 'process', name: p.process, label: p.process, cls: 'c-sys', short: p.process };
+      return { kind: 'process', name: p.process, label: p.process, cls: 'c-gray', short: p.process };
     }
     if (p.unit) {
-      return { kind: 'unit', name: p.unit, label: p.unit, cls: 'c-sys', short: p.unit };
+      return { kind: 'unit', name: p.unit, label: p.unit, cls: 'c-gray', short: p.unit };
     }
     if (p.user) {
-      return { kind: 'user', name: p.user, label: '系统服务 · ' + p.user, cls: 'c-sys', short: p.user };
+      return { kind: 'user', name: p.user, label: '系统服务 · ' + p.user, cls: 'c-gray', short: p.user };
     }
     if (p.uid != null) {
-      return { kind: 'user', name: 'UID ' + p.uid, label: '系统服务 · UID ' + p.uid, cls: 'c-sys', short: 'UID ' + p.uid };
+      return { kind: 'user', name: 'UID ' + p.uid, label: '系统服务 · UID ' + p.uid, cls: 'c-gray', short: 'UID ' + p.uid };
     }
     return { kind: 'none', name: '—', label: '未识别归属', cls: 'c-gray', short: '未识别' };
   }
   function portOwnerCell(owner, p) {
     if (owner.kind === 'container') {
-      return '<span class="tname"><span class="tdot c-cpu"></span><span>' + esc(owner.name) + '</span><span class="tag">容器</span></span>';
+      return '<span class="tname">' + procAvatarHtml(owner.name, 'container', containerImageOf(owner.name)) +
+        '<span>' + esc(owner.name) + '</span><span class="tag">容器</span></span>';
     }
     if (owner.kind === 'process') {
-      return '<span class="tname"><span class="tdot c-sys"></span><span>' + esc(owner.name) + '</span>' +
+      return '<span class="tname">' + procAvatarHtml(owner.name, 'process') + '<span>' + esc(owner.name) + '</span>' +
         (p && p.pid != null ? '<span class="tag">pid ' + esc(p.pid) + '</span>' : '') + '</span>';
     }
     if (owner.kind === 'unit') {
-      return '<span class="tname"><span class="tdot c-sys"></span><span>' + esc(owner.name) + '</span><span class="tag">systemd</span></span>';
+      return '<span class="tname">' + procAvatarHtml(owner.name, 'service') + '<span>' + esc(owner.name) +
+        '</span><span class="tag">systemd</span></span>';
     }
     if (owner.kind === 'user') {
-      return '<span class="tname"><span class="tdot c-sys"></span><span>' + esc(owner.label) + '</span></span>';
+      return '<span class="tname">' + procAvatarHtml(owner.name, 'service') + '<span>' + esc(owner.label) + '</span></span>';
     }
     return '<span class="tname"><span class="tdot c-gray"></span><span>未识别归属</span></span>';
   }
@@ -5186,7 +7233,10 @@
       system: !!(meta && meta.system),
       memberState: (meta && meta.member_state) ? String(meta.member_state) : '',
       faulty: !!(meta && meta.faulty),
-      spare: !!(meta && meta.spare)
+      spare: !!(meta && meta.spare),
+      asleep: diskAsleep(meta),
+      tempSkipped: diskTempSkipped(meta),
+      powerState: (meta && meta.power_state) ? String(meta.power_state) : ''
     };
   }
   function buildSensModel(ctx) {
@@ -5302,6 +7352,9 @@
       e.diskMemberState = info.memberState;
       e.diskFaulty = info.faulty;
       e.diskSpare = info.spare;
+      e.diskAsleep = info.asleep;
+      e.diskTempSkipped = info.tempSkipped;
+      e.diskPowerState = info.powerState;
       e.display = e.label;
       e.driveColor = SENS_DRIVE_COLORS[info.type] || 'var(--disk)';
       e.color = e.driveColor;
@@ -5446,9 +7499,8 @@
         bits.push('无冗余');
       } else {
         var lvl = e.diskArrayLevel ? String(e.diskArrayLevel).toUpperCase().replace(/RAID/, 'RAID ') : '';
-        var a = e.diskArray + (lvl ? ' ' + lvl : '');
-        if (e.diskSlot != null) a += '阵列槽位 ' + e.diskSlot;
-        bits.push(a);
+        bits.push(e.diskArray + (lvl ? ' ' + lvl : ''));
+        if (e.diskSlot != null) bits.push('阵列槽位 ' + e.diskSlot);
       }
     }
     return bits;
@@ -5462,6 +7514,8 @@
     else if (e.diskMemberState && e.diskMemberState !== 'active' && e.diskMemberState.indexOf('in_sync') === -1) {
       tags.push('<span class="drv-tag is-warn">' + esc(memberStateLabel(e.diskMemberState)) + '</span>');
     }
+    if (e.diskAsleep) tags.push('<span class="drv-tag">已休眠</span>');
+    else if (e.diskTempSkipped) tags.push('<span class="drv-tag">未读取</span>');
     return tags.join('');
   }
   function renderDriveRow(e, rowEl) {
@@ -5492,10 +7546,15 @@
     }
 
     var valEl = rowEl.querySelector('.drv-val b');
+    var unitEl = rowEl.querySelector('.drv-val > span');
+    var hasTemp = e.temp_c != null && !isNaN(e.temp_c);
+    var mutedTxt = hasTemp ? '' : (e.diskAsleep ? '已休眠' : (e.diskTempSkipped ? '未读取' : ''));
     if (valEl) {
-      valEl.textContent = (e.temp_c != null && !isNaN(e.temp_c)) ? fmtNum(e.temp_c, 1) : '—';
+      valEl.textContent = mutedTxt || (hasTemp ? fmtNum(e.temp_c, 1) : '—');
       valEl.classList.toggle('is-hot', !!tier);
+      valEl.classList.toggle('is-muted', !!mutedTxt);
     }
+    if (unitEl) unitEl.hidden = !!mutedTxt;
     var stateEl = rowEl.querySelector('.drv-state');
     if (stateEl) {
       if (tier) {
@@ -5594,7 +7653,9 @@
       (tier
         ? ' · ' + (tier === 'crit' ? '达到告警阈值 ' : '超过留意阈值 ') +
           fmtNum(tier === 'crit' ? th.crit : th.warn, 0) + '°C'
-        : '') + ' · 点击查看磁盘详情';
+        : '') +
+      (e.diskAsleep ? ' · 已休眠（未主动读取温度）' : (e.diskTempSkipped ? ' · 未读取温度（防止唤醒）' : '')) +
+      ' · 点击查看磁盘详情';
   }
   function renderSensDrives(model) {
     var card = byId('diskTempCard');
@@ -5616,6 +7677,8 @@
         bits.push('最高 ' + fmtTemp(hottest.temp_c) + '（' + hottest.diskName +
           (hottest.diskDevice ? ' · ' + hottest.diskDevice : '') + '）');
       }
+      var asleepN = drives.filter(function (e) { return e.diskAsleep; }).length;
+      if (asleepN) bits.push(asleepN + ' 块已休眠');
       if (alertN) bits.push(alertN + ' 块偏高');
       metaEl.textContent = bits.join(' · ');
     }
@@ -6114,6 +8177,20 @@
     function pillClass(c) {
       return c.status === 'ok' ? 'ok' : (c.status === 'warn' ? 'warn' : 'no');
     }
+    var smartCap = null;
+    caps.forEach(function (c) {
+      if (c.id === 'smart') smartCap = c;
+    });
+    var sp = byId('collectSmartPill');
+    if (sp) {
+      var sLabel = smartCap ? smartCap.label : '检测中';
+      var sCls = 'pill ' + (smartCap ? pillClass(smartCap) : 'no');
+      var sHtml = '<i></i>' + esc(sLabel);
+      if (sp.className !== sCls) sp.className = sCls;
+      if (sp._html !== sHtml) { sp.innerHTML = sHtml; sp._html = sHtml; }
+      var sTitle = smartCap && smartCap.note ? smartCap.note : '正在检测';
+      if (sp.title !== sTitle) sp.title = sTitle;
+    }
     var capHtml = caps.map(function (c, i) {
       return '<div class="caprow' + (i === 0 ? ' first' : '') + '"><b>' + esc(c.name) + '</b>' +
         '<span class="pill ' + pillClass(c) + '"><i></i>' + esc(c.label) + '</span>' +
@@ -6163,6 +8240,27 @@
     if (state) return containerState(state);
     return s || '—';
   }
+  function containerHealthLabel(h) {
+    var s = String(h || '').toLowerCase();
+    if (s === 'healthy') return '健康';
+    if (s === 'unhealthy') return '异常';
+    if (s === 'starting') return '检查中';
+    if (!s) return '—';
+    return h;
+  }
+  // 容器诊断最小集：OOM 终止 / 重启次数 / 健康检查异常（来自容器 inspect 白名单字段）
+  function containerDiagTags(c) {
+    if (!c) return '';
+    var out = '';
+    if (c.oom_killed === true) out += '<span class="tag c-diag" title="容器曾被内核 OOM 终止">OOM 终止</span>';
+    if (c.restart_count != null && Number(c.restart_count) > 0) {
+      out += '<span class="tag c-diag-warn" title="Docker 记录的重启次数">重启 ' + esc(String(c.restart_count)) + ' 次</span>';
+    }
+    var h = String(c.health || '').toLowerCase();
+    if (h === 'unhealthy') out += '<span class="tag c-diag" title="健康检查未通过">健康异常</span>';
+    else if (h === 'starting') out += '<span class="tag c-diag-warn" title="健康检查启动中">检查中</span>';
+    return out ? '<span class="c-diags">' + out + '</span>' : '';
+  }
   function powerStateLabel(v) {
     var s = String(v || '').trim();
     if (!s) return '—';
@@ -6188,6 +8286,26 @@
   }
 
   // 系统服务状态：按 systemd 的实际状态分别措辞，不一律写成「已暂停」
+  function serviceStateLabel(st) {
+    var s = String(st || '').toLowerCase();
+    if (s === 'active' || s === 'running') return '运行中';
+    if (s === 'failed') return '失败';
+    if (s === 'activating') return '启动中';
+    if (s === 'deactivating') return '停止中';
+    if (s === 'inactive' || s === 'dead') return '已停止';
+    return s ? String(st) : '—';
+  }
+  function serviceSubLabel(sub) {
+    var s = String(sub || '').toLowerCase();
+    if (s === 'running') return '运行中';
+    if (s === 'failed') return '失败';
+    if (s === 'exited') return '已退出';
+    if (s === 'dead') return '已停止';
+    if (s === 'auto-restart') return '自动重启中';
+    if (s === 'start-limit-hit') return '启动次数超限';
+    if (s === 'waiting') return '等待中';
+    return s ? String(sub) : '—';
+  }
   function serviceStatePill(st) {
     var s = String(st || '').toLowerCase();
     if (s === 'active') return '<span class="pill ok"><i></i>运行中</span>';
@@ -6211,6 +8329,7 @@
     }
     currentBoxTab = name;
     applyBoxPanels();
+    if (name === 'catalog') loadCatalog(false);
     if (boxLens) {
       var activeBtn = document.querySelector('#boxTabs .seg[data-box="' + name + '"]');
       if (activeBtn) boxLens.set(activeBtn, true);
@@ -6220,10 +8339,13 @@
 
   function updateBoxTabs(ctx) {
     var boxAgg = aggPortRows(ctx.ports || []);
+    var failedN = (ctx.services && ctx.services.failed_count) || 0;
+    var catWarn = state.catalog && state.catalog.summary ? Number(state.catalog.summary.warn || 0) : 0;
     var labels = {
       boxTabContainers: '容器 ' + ((ctx.boxes && ctx.boxes.total) || ((ctx.boxes && ctx.boxes.items) || []).length),
-      boxTabServices: '服务 ' + (ctx.services.count || 0),
-      boxTabPorts: '端口 ' + boxAgg.rows.length
+      boxTabServices: '服务 ' + (ctx.services.count || 0) + (failedN ? ' · ' + failedN + ' 失败' : ''),
+      boxTabPorts: '端口 ' + boxAgg.rows.length,
+      boxTabCatalog: '目录' + (catWarn ? ' · ' + catWarn + ' 项留意' : '')
     };
     var changed = false;
     Object.keys(labels).forEach(function (id) {
@@ -6251,8 +8373,11 @@
     setText('boxSub', ct.available
       ? (ct.stopped ? ('另有 ' + ct.stopped + ' 个已停止') : ((ct.running || 0) ? '全部在运行' : '暂无容器'))
       : (ct.disabled ? '已在设置中关闭容器采集' : (ct.error || '容器读取不可用')));
+    var failedSvc = sv.available ? (sv.failed_items || []) : [];
     setText('boxHeroSvc', sv.available ? String(sv.count || 0) : '—');
-    setText('boxHeroSvcSub', sv.available ? '运行中的系统服务' : '系统服务不可用');
+    setText('boxHeroSvcSub', sv.available
+      ? (failedSvc.length ? ('系统服务 · ' + failedSvc.length + ' 个失败') : '运行中的系统服务')
+      : '系统服务不可用');
     setText('boxLegendLimit', '容器合计 CPU（仅容器） · ' + logical + ' 核上限 ' + (logical * 100) + '%');
     var srcPill = byId('boxSrcPill');
     if (srcPill) {
@@ -6370,36 +8495,51 @@
           var cpuTxt = c.state === 'running' ? fmtPct1(c.cpu_pct) : '—';
           var w = c.state === 'running' && c.cpu_pct != null ? cpuBarPct(c.cpu_pct, logical) : 0;
           return '<div class="trow" data-entity="' + esc(ent('container', c.id)) + '" role="button" tabindex="0" title="' + esc(c.image || '') + '">' +
-            '<span class="tname">' + procAvatarHtml(c.name, true) + '<span>' + esc(c.name) + '</span></span>' +
+            '<span class="tname">' + procAvatarHtml(c.name, 'container', c.image) + entityDisplayHtml('container', c.id, c.name) + watchTagHtml('container', c.id) + '</span>' +
             '<span class="tnum tbar c-cpu"><i><u style="width:' + w.toFixed(1) + '%"></u></i><b title="' + esc(cpuTxt) + '">' + esc(cpuTxt) + '</b></span>' +
             '<span class="tnum">' + esc(c.state === 'running' || c.mem_bytes != null ? fmtBytes(c.mem_bytes) : '—') + '</span>' +
             '<span class="tnum">' + esc(pub.length ? pub.join(', ') : '—') + '</span>' +
-            '<span>' + statePill(c.state) + '</span></div>';
+            '<span>' + statePill(c.state) + containerDiagTags(c) + '</span></div>';
         }).join('');
         html += boxMoreHtml('containers', items.length, cShown.length);
       }
       replaceHTML(boxEl, html);
     }
 
-    // 详情面板：服务
+    // 详情面板：服务（failed 单元置顶，即使不在运行列表中）
     var svcEl = byId('boxServices');
     if (svcEl) {
       var sh = '<div class="trow t-th" aria-hidden="true"><span>名称</span><span class="tnum">服务单元</span><span class="tnum">状态</span><span>说明</span></div>';
       var svcs = sv.available ? (sv.items || []) : [];
       if (!sv.available) {
         sh += emptyRow('系统服务列表不可用或无权查询。');
-      } else if (!svcs.length) {
-        sh += emptyRow('没有正在运行的系统服务。');
       } else {
-        var sShown = svcs.slice(0, boxLimit('services'));
-        sh += sShown.map(function (s) {
-          return '<div class="trow" data-entity="' + esc(ent('service', s.name)) + '" role="button" tabindex="0">' +
-            '<span class="tname"><span class="tdot c-sys"></span><span>' + esc(s.name) + '</span><span class="tag">系统服务</span></span>' +
-            '<span class="tnum" style="overflow:hidden;text-overflow:ellipsis">' + esc(s.unit || '—') + '</span>' +
-            '<span class="tnum">' + serviceStatePill(s.state) + '</span>' +
-            '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(s.desc || '') + '">' + esc(s.desc || '—') + '</span></div>';
-        }).join('');
-        sh += boxMoreHtml('services', svcs.length, sShown.length);
+        if (failedSvc.length) {
+          sh += failedSvc.map(function (f) {
+            var fnm = f.name || String(f.unit || '').replace(/\.service$/, '');
+            return '<div class="trow is-failed" data-entity="' + esc(ent('service', fnm)) + '" role="button" tabindex="0">' +
+              '<span class="tname">' + procAvatarHtml(fnm, 'service') + entityDisplayHtml('service', fnm, fnm) +
+              watchTagHtml('service', fnm) + '<span class="tag c-diag">失败</span></span>' +
+              '<span class="tnum" style="overflow:hidden;text-overflow:ellipsis">' + esc(f.unit || '—') + '</span>' +
+              '<span class="tnum">' + serviceStatePill('failed') + '</span>' +
+              '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(f.desc || '') + '">' +
+              esc(f.desc || 'systemd 报告该服务处于失败状态') + '</span></div>';
+          }).join('');
+        }
+        if (!svcs.length && !failedSvc.length) {
+          sh += emptyRow('没有正在运行的系统服务。');
+        } else if (svcs.length) {
+          var sShown = svcs.slice(0, boxLimit('services'));
+          sh += sShown.map(function (s) {
+            return '<div class="trow" data-entity="' + esc(ent('service', s.name)) + '" role="button" tabindex="0">' +
+              '<span class="tname">' + procAvatarHtml(s.name, 'service') + entityDisplayHtml('service', s.name, s.name) +
+              watchTagHtml('service', s.name) + '<span class="tag">系统服务</span></span>' +
+              '<span class="tnum" style="overflow:hidden;text-overflow:ellipsis">' + esc(s.unit || '—') + '</span>' +
+              '<span class="tnum">' + serviceStatePill(s.state) + '</span>' +
+              '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(s.desc || '') + '">' + esc(s.desc || '—') + '</span></div>';
+          }).join('');
+          sh += boxMoreHtml('services', svcs.length, sShown.length);
+        }
       }
       replaceHTML(svcEl, sh);
     }
@@ -6429,8 +8569,175 @@
       replaceHTML(portEl, ph);
     }
 
+    renderCatalogPanel();
+    loadCatalog(false);
     updateBoxTabs(ctx);
     applyBoxPanels();
+  }
+
+  // ---------- 服务目录与配置体检（0.4.0） ----------
+
+  function loadCatalog(force) {
+    var now = Date.now();
+    if (!force && state.catalog && (now - state.catalogAt) < 30000) {
+      if (state.currentPage === 'containers') renderCatalogPanel();
+      return;
+    }
+    if (state.catalogLoading && !force) return;
+    state.catalogLoading = true;
+    state.catalogError = '';
+    var token = ++catalogToken;
+    if (!state.catalog) renderCatalogPanel();
+    api('api/catalog?df=1', { timeout: 20000 }).then(function (res) {
+      if (token !== catalogToken) return;
+      state.catalogLoading = false;
+      state.catalog = res;
+      state.catalogAt = Date.now();
+      state.catalogError = '';
+      if (state.currentPage === 'containers' && state.snapshot && !state.snapshot.loading) {
+        renderCatalogPanel();
+        updateBoxTabs(snapCtx(state.snapshot));
+      }
+    }).catch(function (err) {
+      if (token !== catalogToken) return;
+      state.catalogLoading = false;
+      state.catalogError = (err && err.message) || '请求失败';
+      if (state.currentPage === 'containers') renderCatalogPanel();
+    });
+  }
+
+  function catalogFindingHtml(f) {
+    var sev = f.severity === 'warn' ? 'warn' : 'info';
+    var key = f.entity_key || '';
+    var inner = '<span class="cat-fsev ' + sev + '"></span>' +
+      '<span class="cat-fmain"><b>' + esc(f.name || '对象') + '</b><span>' + esc(f.label || '') + '</span></span>' +
+      '<span class="cat-fkind">' + esc(f.scope === 'service' ? '服务' : '容器') + '</span>';
+    if (key.indexOf('container:') === 0 || key.indexOf('service:') === 0) {
+      return '<button type="button" class="cat-find is-' + sev + '" data-entity="' + esc(key) + '">' + inner + '</button>';
+    }
+    return '<div class="cat-find is-' + sev + '">' + inner + '</div>';
+  }
+
+  function catalogContainerRowHtml(c) {
+    var cid = c.id;
+    var label = entityLabelOf('container', cid, c.name || '');
+    var shortImage = String(c.image || '').split('/').pop();
+    var tags = watchTagHtml('container', cid);
+    (c.issues || []).slice(0, 3).forEach(function (is) {
+      tags += '<span class="tag ' + (is.severity === 'warn' ? 'c-diag' : 'c-diag-warn') + '">' + esc(is.label || '') + '</span>';
+    });
+    var cpu = c.state === 'running' && c.cpu_pct != null ? fmtPct1(c.cpu_pct) : '—';
+    var mem = c.mem_bytes != null ? fmtBytes(c.mem_bytes) : '—';
+    return '<button type="button" class="cat-row" data-entity="' + esc(ent('container', cid)) + '">' +
+      '<span class="cat-row-name">' + procAvatarHtml(c.name || label, 'container', c.image || '') + '<b>' + esc(label) + '</b>' +
+      (shortImage ? '<span class="tag" title="' + esc(c.image || '') + '">' + esc(shortImage) + '</span>' : '') +
+      tags + '</span>' +
+      '<span class="cat-row-meta">' + statePill(c.state) + '</span>' +
+      '<span class="cat-row-num">' + esc(cpu) + ' · ' + esc(mem) + '</span></button>';
+  }
+
+  function catalogProjectHtml(g) {
+    var heads = [];
+    heads.push(esc(String(Number(g.running || 0)) + ' 运行'));
+    if (g.stopped) heads.push(String(Number(g.stopped)) + ' 停止');
+    if (g.cpu_pct) heads.push('CPU ' + fmtPct1(g.cpu_pct));
+    if (g.mem_bytes) heads.push('内存 ' + fmtBytes(g.mem_bytes));
+    var containers = g.containers || [];
+    return '<div class="cat-proj">' +
+      '<div class="cat-proj-head"><b>' + esc(g.label || '独立容器') + '</b><span>' + esc(heads.join(' · ')) + '</span></div>' +
+      (containers.length ? containers.map(catalogContainerRowHtml).join('') : '<div class="cat-empty">没有容器。</div>') +
+      '</div>';
+  }
+
+  function catalogServiceRowHtml(s) {
+    var name = s.name || String(s.unit || '').replace(/\.service$/, '');
+    var label = entityLabelOf('service', name, name);
+    var res = s.resources || null;
+    var resTxt = res
+      ? ('CPU ' + fmtPct1(res.cpu_pct) + ' · 内存 ' + fmtBytes(res.mem_bytes) + ' · ' + Number(res.processes || 0) + ' 个进程')
+      : '资源未读取';
+    return '<button type="button" class="cat-row" data-entity="' + esc(ent('service', name)) + '">' +
+      '<span class="cat-row-name">' + procAvatarHtml(name, 'service') + '<b>' + esc(label) + '</b><span class="tag">' + esc(s.unit || '—') + '</span>' +
+      watchTagHtml('service', name) + '</span>' +
+      '<span class="cat-row-meta">' + serviceStatePill(s.state) + '</span>' +
+      '<span class="cat-row-num">' + esc(resTxt) + '</span></button>';
+  }
+
+  function catalogDfHtml(df) {
+    if (!df || !df.available) return '';
+    return '<div class="cat-df">' +
+      '<div class="cat-df-head"><b>容器引擎占用</b><span>来自容器引擎统计</span></div>' +
+      '<div class="cat-df-grid">' +
+        '<span><em>镜像</em><b>' + Number(df.images_count || 0) + ' 个 · ' + esc(fmtBytes(df.images_bytes || 0)) + '</b></span>' +
+        '<span><em>容器写入</em><b>' + Number(df.containers_count || 0) + ' 个 · ' + esc(fmtBytes(df.containers_bytes || 0)) + '</b></span>' +
+        '<span><em>卷</em><b>' + Number(df.volumes_count || 0) + ' 个 · ' + esc(fmtBytes(df.volumes_bytes || 0)) + '</b></span>' +
+        '<span><em>构建缓存</em><b>' + esc(fmtBytes(df.build_cache_bytes || 0)) + '</b></span>' +
+      '</div>' +
+      '<p class="cat-df-total">合计占用 <b>' + esc(fmtBytes(df.total_bytes || 0)) + '</b></p>' +
+      '</div>';
+  }
+
+  function catalogFullHtml(cat) {
+    var sum = cat.summary || {};
+    var findings = cat.findings || [];
+    var projects = cat.projects || [];
+    var services = cat.services || [];
+    var html = '<div class="cat-sum">' +
+      '<div class="cat-stat"><em>Compose 项目</em><b>' + Number(sum.projects || 0) + '</b></div>' +
+      '<div class="cat-stat"><em>容器</em><b>' + Number(sum.containers || 0) + '</b></div>' +
+      '<div class="cat-stat"><em>系统服务</em><b>' + Number(sum.services || 0) + '</b></div>' +
+      '<div class="cat-stat"><em>配置留意</em><b>' + Number(sum.warn || 0) + ' 项</b></div>' +
+      '</div>';
+    if (!cat.docker_available) {
+      html += '<div class="cat-note">容器引擎不可用：' + esc(cat.docker_error || '未检测到 Docker 引擎') + '。下面只列出系统服务与配置检查结果。</div>';
+    }
+    html += catalogDfHtml(cat.docker_df);
+    html += '<div class="cat-sec"><div class="cat-sec-head"><b>配置体检</b><span>' +
+      Number(sum.warn || 0) + ' 项留意 · ' + Number(sum.info || 0) + ' 项建议</span></div>';
+    if (!findings.length) {
+      html += '<div class="cat-empty">没有发现明显的容器配置问题。</div>';
+    } else {
+      html += '<div class="cat-finds">' + findings.slice(0, 20).map(catalogFindingHtml).join('') + '</div>';
+      if (findings.length > 20) html += '<p class="cat-note">仅显示前 20 项，共 ' + findings.length + ' 项。</p>';
+    }
+    html += '</div>';
+    if (cat.docker_available && projects.length) {
+      html += '<div class="cat-sec"><div class="cat-sec-head"><b>容器项目</b><span>' +
+        Number(sum.containers || 0) + ' 个容器 · ' + Number(sum.cpu_pct || 0).toFixed(1) + '% CPU · ' +
+        esc(fmtBytes(sum.mem_bytes || 0)) + '</span></div>' +
+        projects.map(catalogProjectHtml).join('') + '</div>';
+    }
+    if (cat.services_available === false) {
+      html += '<div class="cat-note">系统服务列表不可用或无权查询。</div>';
+    } else if (services.length) {
+      html += '<div class="cat-sec"><div class="cat-sec-head"><b>系统服务与资源</b><span>' +
+        services.length + ' 个 · 资源按服务进程组汇总</span></div>' +
+        '<div class="cat-proj">' + services.slice(0, 60).map(catalogServiceRowHtml).join('') + '</div></div>';
+      if (services.length > 60) html += '<p class="cat-note">仅显示前 60 个服务，共 ' + services.length + ' 个。</p>';
+    }
+    return html;
+  }
+
+  function renderCatalogPanel() {
+    var host = byId('boxCatalog');
+    if (!host) return;
+    var html = '';
+    var cat = state.catalog;
+    if (!cat) {
+      if (state.catalogError) {
+        html = '<div class="data-err"><span>读取失败：' + esc(state.catalogError) + '</span>' +
+          '<button type="button" class="sbtn" data-catalog-retry="1">重试</button></div>';
+      } else {
+        html = '<div class="gh-empty">正在整理服务目录与配置体检…</div>';
+      }
+    } else {
+      if (state.catalogError) {
+        html += '<div class="data-err"><span>更新失败：' + esc(state.catalogError) + '，显示的是上一次读取结果</span>' +
+          '<button type="button" class="sbtn" data-catalog-retry="1">重试</button></div>';
+      }
+      html += catalogFullHtml(cat);
+    }
+    if (host._html !== html) { host._html = html; host.innerHTML = html; }
   }
 
   // ---------- 告警页 ----------
@@ -6472,7 +8779,7 @@
         return '<div class="rule' + (off ? ' is-off' : '') + '">' +
           '<span class="tavatar rule-ico ' + v.cls + '" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#' + v.icon + '"/></svg></span>' +
           '<span class="rule-main"><span class="rule-name"><span class="rn-t">' + esc(r.name) + '</span>' +
-          sevBadge(r.severity) + '</span>' +
+          sevBadge(r.severity) + ruleModeTag(r) + '</span>' +
           '<span class="rule-cond">' + esc(r.text || '') + '</span>' +
           '<span class="rule-stat">' + esc(statTxt) + '</span></span>' +
           (off ? '<span class="rule-off">已停用</span>' : '') + '</div>';
@@ -6490,6 +8797,22 @@
     var fields = (rule && rule.fields) || [];
     for (var i = 0; i < fields.length; i++) if (fields[i].key === key) return fields[i];
     return null;
+  }
+
+  // 打扰方式：记录类与关闭类在规则列表上打标签（叫我为默认，不占位）
+  function ruleModeTag(rule) {
+    if (!rule) return '';
+    var mode = rule.mode;
+    if (!mode) return '';
+    if (mode === 'record') return '<span class="tag rule-mode is-record">只记录</span>';
+    if (mode === 'off') return '<span class="tag rule-mode is-off">关闭</span>';
+    return '';
+  }
+
+  function ruleEnumLabel(field, key, val) {
+    if (field && field.labels && field.labels[val]) return field.labels[val];
+    if (key === 'mode') return val === 'record' ? '只记录' : (val === 'off' ? '关闭' : '叫我');
+    return enumLabel(val);
   }
 
   function ruleValue(rule, key) {
@@ -6550,8 +8873,12 @@
     var hasNum = fields.some(function (f) {
       return f.key !== 'enabled' && f.key !== 'severity' && f.type !== 'enum';
     });
-    return '默认：' + (hasNum ? ruleSummaryText(rule.id, d) : '启用') +
+    var out = '默认：' + (hasNum ? ruleSummaryText(rule.id, d) : '启用') +
       ' · 严重程度 ' + enumLabel(d.severity || 'warning');
+    if (d.mode) {
+      out += ' · 打扰方式 ' + ruleEnumLabel(ruleFieldSpec(rule, 'mode'), 'mode', d.mode);
+    }
+    return out;
   }
 
   function validateRuleCard(rule, card) {
@@ -6663,15 +8990,14 @@
     var errCount = 0;
     Object.keys(issues).forEach(function (k) { if (issues[k]) errCount++; });
     var dirty = ruleDraftIsDirty(rule, vals);
-    card.classList.toggle('is-dirty', dirty);
     card.classList.toggle('has-err', errCount > 0);
-    var dirtyBadge = $('.rbadge.rdirty', card);
-    if (dirtyBadge) dirtyBadge.hidden = !dirty;
+    var customBadge = $('.rbadge.rcustom', card);
+    if (customBadge) customBadge.hidden = !(rule.overridden && rule.overridden.length);
     var revert = $('[data-rule-revert]', card);
     var atDefault = ruleDraftIsDefault(rule, vals, issues);
     if (revert) {
       revert.disabled = (state.admin === false) || atDefault;
-      revert.title = atDefault ? '当前已是默认值' : '把这张卡片恢复为默认值（保存后生效）';
+      revert.title = atDefault ? '当前已是默认值' : '把这张卡片恢复为默认值（立即保存并生效）';
     }
     return { dirty: dirty, errors: errCount, vals: vals, issues: issues };
   }
@@ -6690,17 +9016,14 @@
   function syncRuleState() {
     var dirty = false, errors = 0;
     $$('#settingsRules .rulecard').forEach(function (card) {
-      if (card.classList.contains('is-dirty')) dirty = true;
-      if (card.classList.contains('has-err')) errors++;
+      var rule = ruleById(card.dataset.rule);
+      if (!rule) return;
+      var res = validateRuleCard(rule, card);
+      if (ruleDraftIsDirty(rule, res.vals)) dirty = true;
+      if (Object.keys(res.issues).length) errors++;
     });
+    if (errors > 0) dirty = true;
     state.rulesDirty = dirty;
-    var dot = $('.snav[data-spane="rules"] .snav-dirty');
-    if (dot) dot.hidden = !dirty;
-    var snav = $('.snav[data-spane="rules"]');
-    if (snav) {
-      if (dirty) snav.setAttribute('aria-label', '告警规则（有未保存的修改）');
-      else snav.removeAttribute('aria-label');
-    }
     setRuleButtonsDisabled(state.admin === false || rulesSaving);
     return { dirty: dirty, errors: errors };
   }
@@ -6709,20 +9032,65 @@
     var st = syncRuleState();
     if (state.admin === false || rulesSaving) return;
     if (st.errors > 0) setRulesState('请先修正标红的输入', true);
-    else if (st.dirty) setRulesState('有未保存的修改', false);
-    else setRulesState('', false);
+    else {
+      var el = byId('rulesState');
+      if (el && el.classList.contains('is-err')) setRulesState('修改后自动保存并立即生效', false);
+    }
+  }
+
+  function setRuleSwitchState(card, on) {
+    if (!card) return null;
+    var sw = $('[data-rule-enabled]', card);
+    if (sw) {
+      sw.classList.toggle('on', !!on);
+      sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    card.classList.toggle('is-off', !on);
+    return sw;
+  }
+
+  function setRuleEnumSelection(card, key, val) {
+    var grp = card ? $('[data-rule-enum="' + key + '"]', card) : null;
+    if (!grp) return;
+    $$('.rseg-btn', grp).forEach(function (b) {
+      var on = String(b.getAttribute('data-rule-enum-val')) === String(val);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+
+  // 保存成功后按服务端结果回写控件（例如关闭规则时后端会把打扰方式规范为 off）；
+  // 保留正在输入的字段与校验报错的字段，避免覆盖用户尚未提交的内容。
+  function syncRuleCardsFromServer() {
+    var rules = state.rules || [];
+    var map = {};
+    rules.forEach(function (r) { map[r.id] = r; });
+    $$('#settingsRules .rulecard').forEach(function (card) {
+      var rule = map[card.dataset.rule];
+      if (!rule) return;
+      setRuleSwitchState(card, ruleValue(rule, 'enabled') !== false);
+      (rule.fields || []).forEach(function (f) {
+        if (f.key === 'enabled') return;
+        if (f.type === 'enum') {
+          setRuleEnumSelection(card, f.key, ruleValue(rule, f.key));
+          return;
+        }
+        var fieldEl = $('[data-rfield="' + f.key + '"]', card);
+        var inp = fieldEl ? $('[data-rule-field]', fieldEl) : null;
+        if (!inp || document.activeElement === inp) return;
+        if (fieldEl.classList.contains('is-err') || inp.getAttribute('aria-invalid') === 'true') return;
+        var v = ruleValue(rule, f.key);
+        var sv = v == null ? '' : String(v);
+        if (inp.value !== sv) inp.value = sv;
+      });
+    });
   }
 
   function applyRuleDefaults(rule, card) {
     if (!rule || !card || state.admin === false) return;
     var defaults = rule.defaults || {};
     var defEn = defaults.enabled !== false;
-    var sw = $('[data-rule-enabled]', card);
-    if (sw) {
-      sw.classList.toggle('on', defEn);
-      sw.setAttribute('aria-checked', defEn ? 'true' : 'false');
-    }
-    card.classList.toggle('is-off', !defEn);
+    setRuleSwitchState(card, defEn);
     (rule.fields || []).forEach(function (f) {
       if (f.key === 'enabled') return;
       var def = defaults[f.key] != null ? defaults[f.key] : f.default;
@@ -6751,13 +9119,8 @@
 
   function setRuleButtonsDisabled(disabled) {
     var force = !!disabled;
-    var save = byId('rulesSave');
     var reset = byId('rulesReset');
     if (reset) reset.disabled = force;
-    if (save) {
-      var errors = $$('#settingsRules .rulecard.has-err').length;
-      save.disabled = force || errors > 0;
-    }
   }
 
   function collectRuleOverrides() {
@@ -6854,8 +9217,8 @@
       var fields = (r.fields || []).filter(function (f) { return f.key !== 'enabled'; });
       html += '<div class="rulecard' + (enabled ? '' : ' is-off') + '" data-rule="' + esc(r.id) + '">' +
         '<div class="rc-head">' +
-          '<div class="rc-title"><b>' + esc(r.name) + (overridden ? ' <span class="rbadge">已自定义</span>' : '') +
-          ' <span class="rbadge rdirty" hidden>未保存</span></b>' +
+          '<div class="rc-title"><b>' + esc(r.name) +
+          ' <span class="rbadge rcustom"' + (overridden ? '' : ' hidden') + '>已自定义</span></b>' +
           '<span>' + esc(r.desc || '') + '</span></div>' +
           '<label class="rc-switch"><span>启用</span>' +
             '<button type="button" class="switch' + (enabled ? ' on' : '') + '" role="switch" aria-checked="' +
@@ -6876,10 +9239,11 @@
               ' data-rule-enum="' + esc(f.key) + '" data-rule-id="' + esc(r.id) + '">' +
               opts.map(function (o) {
                 var on = String(val) === String(o);
+                var optLabel = ruleEnumLabel(f, f.key, o);
                 return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" role="radio"' +
                   ' aria-checked="' + (on ? 'true' : 'false') + '"' +
                   ' data-rule-enum-val="' + esc(o) + '"' + (admin ? '' : ' disabled') + '>' +
-                  (SEV_LABELS[o] ? sevDot(o) : '') + esc(enumLabel(o)) + '</button>';
+                  (SEV_LABELS[o] ? sevDot(o) : '') + esc(optLabel) + '</button>';
               }).join('') + '</span></span>';
           }
           return '<label class="rfield" data-rfield="' + esc(f.key) + '"><span>' + esc(f.label) + '</span>' +
@@ -6927,25 +9291,44 @@
     try { card.scrollIntoView({ block: 'center' }); } catch (e) {}
   }
 
-  function saveRules() {
-    if (rulesSaving) return;
+  function scheduleRulesSave(delay) {
+    if (state.admin === false) return;
+    if (rulesSaveTimer) { clearTimeout(rulesSaveTimer); rulesSaveTimer = 0; }
+    var st = syncRuleState();
+    if (st.errors > 0) return;
+    if (!st.dirty && !rulesSaving && !rulesSaveQueued) return;
+    rulesSaveTimer = setTimeout(function () {
+      rulesSaveTimer = 0;
+      autoSaveRules();
+    }, typeof delay === 'number' ? delay : 0);
+  }
+
+  function flushRuleSaveTimer() {
+    if (!rulesSaveTimer) return;
+    clearTimeout(rulesSaveTimer);
+    rulesSaveTimer = 0;
+    autoSaveRules();
+  }
+
+  function autoSaveRules() {
     if (state.admin === false) { setRulesState('需要管理员权限才能修改规则', true); return; }
+    if (rulesSaving) { rulesSaveQueued = true; return; }
+    var st = syncRuleState();
+    if (st.errors > 0) {
+      setRulesState('请先修正标红的输入', true);
+      return;
+    }
+    if (!st.dirty) return;
     var overrides;
     try {
       overrides = collectRuleOverrides();
     } catch (err) {
       refreshAllRuleCards();
-      var st = syncRuleState();
-      if (st.errors > 0) {
-        setRulesState('请先修正标红的输入', true);
-        var firstBad = $('#settingsRules .rfield.is-err input');
-        if (firstBad && firstBad.focus) { try { firstBad.focus(); } catch (e) {} }
-      } else {
-        setRulesState((err && err.message) || '请检查输入', true);
-      }
+      setRulesState((err && err.message) || '请检查输入', true);
       return;
     }
     rulesSaving = true;
+    rulesSaveQueued = false;
     setRulesState('正在保存…', false);
     setRuleButtonsDisabled(true);
     api('api/rules', {
@@ -6954,17 +9337,26 @@
       body: JSON.stringify({ overrides: overrides })
     }).then(function (res) {
       rulesSaving = false;
-      state.rulesDirty = false;
       if (res && res.rules && res.rules.length) state.rules = res.rules;
       if (state.alerts) state.alerts.rules = state.rules;
       if (state.settings) state.settings.rule_overrides = (res && res.rule_overrides) || overrides;
       renderRules(state.rules || FALLBACK_RULES);
-      renderRuleEditor(true);
-      setRulesState(Object.keys(overrides).length ? '已保存并立即生效' : '已保存，当前全部为默认值', false);
-      showFlash('告警规则已保存并生效');
+      setRuleButtonsDisabled(state.admin === false);
       nudgeSnapshot();
+      if (rulesSaveQueued) {
+        rulesSaveQueued = false;
+        scheduleRulesSave(0);
+        return;
+      }
+      syncRuleCardsFromServer();
+      refreshAllRuleCards();
+      var post = syncRuleState();
+      if (post.errors > 0) setRulesState('请先修正标红的输入', true);
+      else if (post.dirty) scheduleRulesSave(0);
+      else setRulesState('已保存并立即生效', false);
     }).catch(function (err) {
       rulesSaving = false;
+      rulesSaveQueued = false;
       if (err && err.status === 403) state.admin = false;
       setRuleButtonsDisabled(state.admin === false);
       setRulesState((err && err.message) || '保存失败', true);
@@ -6972,14 +9364,17 @@
   }
 
   function resetRules() {
+    if (rulesSaving) return;
     if (state.admin === false) { setRulesState('需要管理员权限才能修改规则', true); return; }
+    if (rulesSaveTimer) { clearTimeout(rulesSaveTimer); rulesSaveTimer = 0; }
     openDialog({
       title: '恢复默认告警规则',
-      html: '<p>将全部告警规则的阈值、持续时间、严重程度与启停状态恢复为默认值，当前自定义内容会被清除。</p>',
+      html: '<p>将全部告警规则的阈值、持续时间、严重程度、打扰方式与启停状态恢复为默认值，当前自定义内容会被清除。</p>',
       confirmLabel: '恢复默认',
       danger: false,
       onConfirm: function () {
         rulesSaving = true;
+        rulesSaveQueued = false;
         setRulesState('正在恢复默认…', false);
         setRuleButtonsDisabled(true);
         api('api/rules', {
@@ -6999,6 +9394,7 @@
           nudgeSnapshot();
         }).catch(function (err) {
           rulesSaving = false;
+          rulesSaveQueued = false;
           if (err && err.status === 403) state.admin = false;
           setRuleButtonsDisabled(state.admin === false);
           setRulesState((err && err.message) || '恢复默认失败', true);
@@ -7509,12 +9905,12 @@
 
   function alertFilterKey() {
     var f = state.alertFilter || { cat: '', year: '', month: '' };
-    return (f.cat || '') + '|' + (f.year || '') + '|' + (f.month || '');
+    return (f.cat || '') + '|' + (f.year || '') + '|' + (f.month || '') + '|' + (state.alertOnlyCall ? '1' : '0');
   }
 
   function alertFilterActive() {
     var f = state.alertFilter || { cat: '', year: '', month: '' };
-    return !!(f.cat || f.year || f.month);
+    return !!(f.cat || f.year || f.month || state.alertOnlyCall);
   }
 
   function setAlertFilter(patch, keepFocusDay) {
@@ -7554,9 +9950,15 @@
     loadAlerts({ page: 1, limit: state.alertPageSize });
   }
 
-  // 清除全部筛选（类别 + 年 + 月）
+  // 清除全部筛选（类别 + 年 + 月 + 只看会叫我）
   function clearAlertFilter() {
     state.alertFilter = { cat: '', year: '', month: '' };
+    state.alertOnlyCall = false;
+    var onlyBtn = byId('alertOnlyCall');
+    if (onlyBtn) {
+      onlyBtn.classList.remove('on');
+      onlyBtn.setAttribute('aria-pressed', 'false');
+    }
     state.alertFocusDate = null;
     state.heatFocusMonth = null;
     state.alertPage = 1;
@@ -7605,7 +10007,10 @@
     renderRecordYearBtn();
     renderRecordMonthBtn();
     var clear = byId('alertFilterClear');
-    if (clear) clear.hidden = !(cat || f.year || f.month);
+    if (clear) {
+      clear.hidden = !(cat || f.year || f.month);
+      if (state.alertOnlyCall) clear.hidden = false;
+    }
     var stateEl = byId('alertFilterState');
     if (stateEl) {
       var parts = [];
@@ -7618,6 +10023,7 @@
       }
       if (f.year) parts.push(f.year + ' 年');
       if (f.month) parts.push(Number(f.month.slice(5, 7)) + ' 月');
+      if (state.alertOnlyCall) parts.push('只看会叫我');
       setText('alertFilterState', parts.length ? ('已筛选：' + parts.join(' · ')) : '');
     }
   }
@@ -8203,10 +10609,13 @@
           : '<span class="pill is-ended"><i></i>已恢复</span>';
         var titleTxt = ev.title || ruleNameById(ev.rule);
         var focusDay = !!(state.alertFocusDate && alertDateStr(ev.started_at) === state.alertFocusDate);
+        var recOnly = !!ev.record_only;
         return '<div class="trow' + (ongoing ? ' is-ongoing' : '') + (focusDay ? ' is-focusday' : '') +
+          (recOnly ? ' is-reconly' : '') +
           '" data-entity="' + esc(ent('alert', ev.id)) + '" role="button" tabindex="0">' +
           '<span class="tname"><span class="tavatar ' + v.cls + '" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#' + v.icon + '"/></svg></span>' +
           '<span class="al-ev-title" title="' + esc(titleTxt) + '">' + esc(titleTxt) + '</span>' +
+          (recOnly ? '<span class="tag rec-only">只记录</span>' : '') +
           (dispositionOf(ev) === 'recovered' ? '' : ackBadgeHtml(ev)) + '</span>' +
           '<span class="al-time" title="' + esc(fmtAlertTimeFull(ev.started_at)) + '">' + esc(fmtAlertTime(ev.started_at, now)) + '</span>' +
           '<span class="tnum">' + esc(ruleCategoryLabel(ev.rule)) + '</span>' +
@@ -8325,6 +10734,15 @@
   function setAlertState(id, st, opts) {
     if (id == null || !st) return Promise.resolve(null);
     opts = opts || {};
+    if (state.admin === false) {
+      showFlash('只有管理员可以处置告警');
+      return Promise.resolve(null);
+    }
+    var beforeDisp = 'pending';
+    var beforeSeen = false;
+    mapKnownEvents(id, function (ev) {
+      if (!beforeSeen) { beforeDisp = dispositionOf(ev); beforeSeen = true; }
+    });
     var body = { id: Number(id), state: st };
     if (st === 'snoozed') body.snooze_minutes = Number(opts.minutes) || 30;
     return api('api/alerts/state', {
@@ -8369,7 +10787,7 @@
       updateBellUnread(state.unreadCount);
       updateAlertBlink();
       renderAlertRecords();
-      if (state.currentPage === 'overview' && state.snapshot) renderWorth(snapCtx(state.snapshot));
+      if (state.currentPage === 'overview' && state.snapshot) nudgeSnapshot();
       if (state.notifOpen) renderNotifications();
       if (drawerOpen && lastDrawerData && lastDrawerData.kind === 'alert' &&
           lastDrawerData.event && String(lastDrawerData.event.id) === String(id)) {
@@ -8380,19 +10798,49 @@
         if (!readNow) lastDrawerData.event.read_at = null;
         renderDrawer(lastDrawerData);
       }
-      if (st === 'handled') showFlash('已标记为处理，这条不再打扰');
-      else if (st === 'watching') showFlash('已设为长期关注，留在待办里');
+      var flashMsg = '';
+      if (st === 'handled') flashMsg = '已标记为处理，这条不再打扰';
+      else if (st === 'watching') flashMsg = '已设为长期关注，留在待办里';
       else if (st === 'snoozed') {
         var opt = null;
         for (var i = 0; i < SNOOZE_OPTIONS.length; i++) {
           if (SNOOZE_OPTIONS[i].minutes === body.snooze_minutes) opt = SNOOZE_OPTIONS[i];
         }
-        showFlash((opt ? opt.label : '稍后') + '再提醒这条告警');
+        flashMsg = (opt ? opt.label : '稍后') + '再提醒这条告警';
       } else if (st === 'cleared') {
-        showFlash(prevDisp === 'watching' ? '已取消长期关注' : '已恢复提醒');
+        flashMsg = prevDisp === 'watching' ? '已取消长期关注' : '已恢复提醒';
+      }
+      // 5 秒撤销条：只对改变处置 / 稍后提醒状态的动作提供撤销
+      var undoTo = null;
+      var undoMsg = '';
+      if (st === 'handled' && beforeDisp !== 'handled') {
+        undoTo = beforeDisp === 'watching' ? 'watching' : 'cleared';
+        undoMsg = '已标记为处理';
+      } else if (st === 'watching' && beforeDisp !== 'watching') {
+        undoTo = beforeDisp === 'handled' ? 'handled' : 'cleared';
+        undoMsg = '已设为长期关注';
+      } else if (st === 'snoozed') {
+        undoTo = beforeDisp === 'watching' ? 'watching' : (beforeDisp === 'handled' ? 'handled' : 'cleared');
+        undoMsg = '已设置稍后提醒';
+      } else if (st === 'cleared' && (beforeDisp === 'watching' || beforeDisp === 'handled')) {
+        undoTo = beforeDisp;
+        undoMsg = beforeDisp === 'watching' ? '已取消长期关注' : '已恢复提醒';
+      }
+      if (opts.fromUndo) {
+        showFlash('已撤销');
+      } else if (undoTo && byId('undoBar')) {
+        showUndo(undoMsg, function () {
+          setAlertState(id, undoTo, { fromUndo: true, minutes: opts.minutes });
+        });
+      } else if (flashMsg) {
+        showFlash(flashMsg);
       }
       return res;
     }).catch(function (err) {
+      if (err && err.status === 403) {
+        state.admin = false;
+        renderSettingsState();
+      }
       showFlash((err && err.message) || '操作失败');
       return null;
     });
@@ -8422,11 +10870,14 @@
 
   function updateAlertBlink() {
     var on = criticalBlinkActive();
+    var bellOn = (state.pendingCount || 0) > 0;
+    // 循环脉冲预算：一屏只保留一处脉冲——铃铛在闪时，告警页签不再同时闪
+    var tabOn = on && !bellOn && state.currentPage !== 'alerts';
     $$('.nav .seg[data-page="alerts"], .mtab[data-page="alerts"]').forEach(function (el) {
-      el.classList.toggle('is-blinking', on);
+      el.classList.toggle('is-blinking', tabOn);
     });
     var bell = byId('bellBtn');
-    if (bell) bell.classList.toggle('is-blinking', (state.pendingCount || 0) > 0);
+    if (bell) bell.classList.toggle('is-blinking', bellOn);
   }
 
   // 恢复回音：条件消失的事件给一句正反馈，并自动关掉对应的紧急弹框
@@ -8569,7 +11020,10 @@
 
   function maybeShowAlertModal(alerts) {
     if (state.alertModalOpen || state.tourOpen || state.dialogOpen) return;
+    if (state.firstRunOpen || state.shareOpen || state.moreOpen || state.conclOpen) return;
     if (!state.onboardingSeen) return;
+    // D4：非管理员不能处置告警，不自动弹紧急框（铃铛、首屏与告警页仍可见）
+    if (state.admin === false) return;
     var list = (alerts && alerts.attention) || state.attention || [];
     var now = (state.snapshot && state.snapshot.ts) || Math.floor(Date.now() / 1000);
     for (var i = 0; i < list.length; i++) {
@@ -8753,7 +11207,14 @@
       if (state.notifOpen) renderNotifications();
       else updateBellUnread(state.unreadCount);
       return res;
-    }).catch(function () { return null; });
+    }).catch(function (err) {
+      if (err && err.status === 403) {
+        state.admin = false;
+        renderSettingsState();
+      }
+      showFlash((err && err.message) || '操作失败');
+      return null;
+    });
   }
 
   // 通知面板跟着顶栏走：上缘贴顶栏底部，右缘与顶栏右缘对齐。
@@ -8762,23 +11223,23 @@
     if (!notifEl) return;
     var panel = $('.notif', notifEl);
     if (!panel) return;
-    if (window.innerWidth <= 760) {
-      // 移动端沿用 CSS 整宽布局（top / left / right 由样式表接管）
-      panel.style.top = '';
+    var mobile = window.innerWidth <= 760;
+    var bar = $('.topbar');
+    var r = (bar && bar.getBoundingClientRect) ? bar.getBoundingClientRect() : null;
+    // 无论桌面还是移动端都按顶栏实际底部定位：触屏工具按钮变大、顶栏折两行时也不会被盖住
+    var top = r ? Math.max(8, Math.round(r.bottom + 8)) : (mobile ? 64 : 66);
+    panel.style.top = top + 'px';
+    if (mobile) {
+      // 移动端保持左右留白的整宽布局，只接管纵向位置与最大高度
       panel.style.right = '';
       panel.style.left = '';
-      panel.style.maxHeight = '';
-      return;
+      panel.style.maxHeight = 'calc(100vh - ' + (top + 16) + 'px)';
+    } else {
+      var right = r ? Math.max(12, Math.round(window.innerWidth - r.right)) : 24;
+      panel.style.right = right + 'px';
+      panel.style.left = 'auto';
+      panel.style.maxHeight = 'min(72vh, 620px, calc(100vh - ' + (top + 16) + 'px))';
     }
-    var bar = $('.topbar');
-    if (!bar || !bar.getBoundingClientRect) return;
-    var r = bar.getBoundingClientRect();
-    var top = Math.max(8, Math.round(r.bottom + 8));
-    var right = Math.max(12, Math.round(window.innerWidth - r.right));
-    panel.style.top = top + 'px';
-    panel.style.right = right + 'px';
-    panel.style.left = 'auto';
-    panel.style.maxHeight = 'min(72vh, 620px, calc(100vh - ' + (top + 16) + 'px))';
   }
 
   function openNotifPanel() {
@@ -8808,12 +11269,982 @@
     restoreFocus('notif');
   }
 
+  // ---------- 一键体检（0.4.0） ----------
+
+  function healthLevelClass(level) {
+    return level === 'action' ? 'action' : (level === 'notice' ? 'notice' : 'ok');
+  }
+
+  function loadHealthCheck() {
+    state.healthLoading = true;
+    state.healthError = '';
+    var token = ++healthToken;
+    if (!state.health) renderHealth();
+    api('api/healthcheck', { timeout: 20000 }).then(function (res) {
+      if (token !== healthToken) return;
+      state.healthLoading = false;
+      state.health = res;
+      state.healthAt = Date.now();
+      state.healthError = '';
+      if (state.healthOpen) renderHealth();
+    }).catch(function (err) {
+      if (token !== healthToken) return;
+      state.healthLoading = false;
+      state.healthError = (err && err.message) || '请求失败';
+      if (state.healthOpen) renderHealth();
+    });
+  }
+
+  // ---------- 概览：「系统结论」弹框（首屏结论收进弹框，首页优先展示图表） ----------
+
+  function openConclModal() {
+    conclEl = conclEl || byId('conclModal');
+    if (!conclEl) return;
+    if (state.dialogOpen) closeDialog();
+    if (state.alertModalOpen) closeAlertModal();
+    if (state.shareOpen) closeShare();
+    if (state.healthOpen) closeHealthCheck();
+    if (state.moreOpen) closeMoreSheet();
+    if (settingsOpen) closeSettings(true);
+    if (paletteOpen) closePalette();
+    if (state.notifOpen) closeNotifPanel();
+    if (state.firstRunOpen) closeFirstRun();
+    if (drawerOpen) closeDrawer();
+    if (state.snapshot) {
+      var ctx = snapCtx(state.snapshot);
+      if (ctx && ctx.judgment) renderAnswer(ctx);
+    }
+    state.conclOpen = true;
+    rememberFocus('concl');
+    conclEl.hidden = false;
+    requestAnimationFrame(function () {
+      if (state.conclOpen && conclEl) conclEl.classList.add('on');
+      var closeBtn = byId('conclClose');
+      if (closeBtn) {
+        try { closeBtn.focus({ preventScroll: true }); }
+        catch (e) { try { closeBtn.focus(); } catch (e2) {} }
+      }
+    });
+    var btn = byId('ovStatBtn');
+    if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeConclModal() {
+    if (!state.conclOpen || !conclEl) return;
+    state.conclOpen = false;
+    conclEl.classList.remove('on');
+    setTimeout(function () { if (!state.conclOpen && conclEl) conclEl.hidden = true; }, 280);
+    var btn = byId('ovStatBtn');
+    if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', 'false');
+    restoreFocus('concl');
+  }
+
+  function openHealthCheck() {
+    healthEl = healthEl || byId('healthModal');
+    if (!healthEl) return;
+    if (state.dialogOpen) closeDialog();
+    if (state.alertModalOpen) closeAlertModal();
+    if (state.conclOpen) closeConclModal();
+    if (state.shareOpen) closeShare();
+    if (state.moreOpen) closeMoreSheet();
+    if (settingsOpen) closeSettings(true);
+    if (paletteOpen) closePalette();
+    if (state.notifOpen) closeNotifPanel();
+    if (state.firstRunOpen) closeFirstRun();
+    if (drawerOpen) closeDrawer();
+    state.healthOpen = true;
+    rememberFocus('health');
+    healthEl.hidden = false;
+    requestAnimationFrame(function () {
+      if (state.healthOpen && healthEl) healthEl.classList.add('on');
+      renderHealth();
+    });
+    loadHealthCheck();
+  }
+
+  function closeHealthCheck() {
+    if (!state.healthOpen || !healthEl) return;
+    state.healthOpen = false;
+    healthToken++;
+    healthEl.classList.remove('on');
+    setTimeout(function () { if (!state.healthOpen && healthEl) healthEl.hidden = true; }, 260);
+    restoreFocus('health');
+  }
+
+  function healthCanvasBlob(cb) {
+    var canvas = byId('healthCanvas');
+    if (!canvas) { cb(null); return; }
+    if (canvas.toBlob) {
+      canvas.toBlob(function (b) { cb(b); }, 'image/png');
+    } else {
+      cb(null);
+    }
+  }
+
+  function healthItemHtml(it, isWatch) {
+    var title = it.subject
+      ? ((it.rule_name || it.title || '事项') + ' · ' + it.subject)
+      : (it.rule_name || it.title || '事项');
+    var bits = [];
+    if (it.detail) bits.push(it.detail);
+    if (it.duration_seconds) bits.push('持续 ' + fmtDurationShort(it.duration_seconds));
+    var soul = '';
+    if (it.source === 'service' && it.id) soul = ' data-entity="' + esc(ent('service', it.id)) + '"';
+    else if (it.id != null) soul = ' data-entity="' + esc(ent('alert', it.id)) + '"';
+    var clickable = !!soul;
+    return '<div class="hm-item' + (isWatch ? ' is-watch' : '') + (clickable ? ' is-link' : '') + '"' +
+      (clickable ? ' role="button" tabindex="0"' : '') + soul + '>' +
+      sevDot(it.severity) + '<span class="hm-item-main"><b>' + esc(title) + '</b>' +
+      (bits.length ? '<span>' + esc(bits.join(' · ')) + '</span>' : '') + '</span></div>';
+  }
+
+  function renderHealth() {
+    var body = byId('healthBody');
+    if (!body) return;
+    var h = state.health;
+    var meta = byId('healthMeta');
+    if (meta) meta.textContent = h && h.generated_at ? fmtDateTime(h.generated_at) : '—';
+    var html = '';
+    if (!h) {
+      if (state.healthError) {
+        html = '<div class="data-err"><span>体检失败：' + esc(state.healthError) + '</span>' +
+          '<button type="button" class="sbtn" data-health-retry="1">重试</button></div>';
+      } else {
+        html = '<div class="gh-empty">正在体检本机状态…</div>';
+      }
+      if (body._html !== html) { body._html = html; body.innerHTML = html; }
+      return;
+    }
+    if (state.healthError) {
+      html += '<div class="data-err"><span>更新失败：' + esc(state.healthError) + '</span>' +
+        '<button type="button" class="sbtn" data-health-retry="1">重试</button></div>';
+    }
+    var lvl = healthLevelClass(h.level);
+    html += '<div class="hm-concl is-' + lvl + '"><span class="hm-dot"></span><div>' +
+      '<b>' + esc(h.label || '—') + '</b><p>' + esc(h.statement || '') + '</p>' +
+      '<em>本机生成 · 不含主机名 / IP / 序列号</em></div></div>';
+    var m = h.metrics || {};
+    var mItems = [
+      ['CPU', fmtPct1(m.cpu_pct)],
+      ['内存', fmtPct1(m.mem_pct)],
+      ['存储', fmtPct1(m.storage_pct)],
+      ['CPU 温度', fmtTemp(m.temp_cpu)],
+      ['容器', m.containers_total != null ? (Number(m.containers_running || 0) + ' / ' + Number(m.containers_total)) : '—'],
+      ['系统服务', m.services_count != null ? (Number(m.services_count) + (m.services_failed ? ' · ' + m.services_failed + ' 失败' : '')) : '—']
+    ];
+    html += '<div class="hm-metrics">' + mItems.map(function (it) {
+      return '<div class="hm-metric"><em>' + esc(it[0]) + '</em><b>' + esc(it[1]) + '</b></div>';
+    }).join('') + '</div>';
+    html += '<div class="hm-cols">';
+    var todo = h.todo || [];
+    html += '<div class="hm-col"><h3>需要处理 <span>' + todo.length + '</span></h3>' +
+      (todo.length ? todo.map(function (it) { return healthItemHtml(it, false); }).join('')
+        : '<div class="hm-empty">暂时没有需要立刻处理的事项。</div>') + '</div>';
+    var watch = h.watch || [];
+    html += '<div class="hm-col"><h3>留意 <span>' + watch.length + '</span></h3>' +
+      (watch.length ? watch.map(function (it) { return healthItemHtml(it, true); }).join('')
+        : '<div class="hm-empty">没有需要持续留意的项目。</div>') + '</div>';
+    html += '</div>';
+    var blind = h.blind_spots || [];
+    if (blind.length) {
+      html += '<div class="hm-blind"><b>暂时看不到</b>' + blind.map(function (b) {
+        return '<span>' + esc(b.label || b.key || '') + '</span>';
+      }).join('') + '</div>';
+    }
+    var acts = h.actions || [];
+    if (acts.length) {
+      html += '<div class="hm-acts">' + acts.map(function (a) {
+        if (a.page) {
+          return '<button type="button" class="dbtn" data-health-go="' + esc(a.page) + '">' + esc(a.label || '查看') +
+            ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+        }
+        if (a.settings) {
+          return '<button type="button" class="dbtn" data-health-settings="' + esc(a.settings) + '">' + esc(a.label || '查看') + '</button>';
+        }
+        return '';
+      }).join('') + '</div>';
+    }
+    if (body._html !== html) { body._html = html; body.innerHTML = html; }
+    drawHealthCard(byId('healthCanvas'), h);
+  }
+
+  function drawHealthCard(canvas, h) {
+    if (!canvas || !h) return;
+    var p = statusPalette();
+    var W = 720, H = 470, pad = 30;
+    var c = canvas.getContext('2d');
+    canvas.width = W;
+    canvas.height = H;
+    c.clearRect(0, 0, W, H);
+    c.fillStyle = p.bg;
+    c.fillRect(0, 0, W, H);
+    c.textBaseline = 'alphabetic';
+    c.textAlign = 'left';
+    c.fillStyle = p.ink3;
+    c.font = '600 11.5px ' + SHARE_FONT;
+    c.fillText('脉搏 Maibo · 一键体检', pad, 38);
+    var now = h.generated_at || Math.floor(Date.now() / 1000);
+    var dd = new Date(now * 1000);
+    var stamp = dd.getFullYear() + '年' + (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' +
+      pad2(dd.getHours()) + ':' + pad2(dd.getMinutes());
+    c.textAlign = 'right';
+    c.fillText(stamp, W - pad, 38);
+    c.textAlign = 'left';
+    var lvl = healthLevelClass(h.level);
+    var lvColor = lvl === 'action' ? p.red : (lvl === 'notice' ? p.warn : p.ok);
+    var lvInk = lvl === 'action' ? p.redInk : (lvl === 'notice' ? p.warnInk : p.okInk);
+    c.fillStyle = lvColor;
+    c.beginPath();
+    c.arc(pad + 6, 70, 5.5, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = lvInk;
+    c.font = '600 26px ' + SHARE_FONT;
+    c.fillText(String(h.label || '—'), pad + 20, 78);
+    c.fillStyle = p.ink2;
+    c.font = '400 13.5px ' + SHARE_FONT;
+    var stmtLines = wrapCanvasText(c, h.statement || '', W - pad * 2, 2);
+    stmtLines.forEach(function (ln, i) { c.fillText(ln, pad, 104 + i * 20); });
+    var divY = 104 + Math.max(1, stmtLines.length) * 20 + 8;
+    c.strokeStyle = p.hair;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(pad, divY + 0.5);
+    c.lineTo(W - pad, divY + 0.5);
+    c.stroke();
+    var m = h.metrics || {};
+    var mItems = [
+      ['CPU', fmtPct1(m.cpu_pct)],
+      ['内存', fmtPct1(m.mem_pct)],
+      ['存储', fmtPct1(m.storage_pct)],
+      ['CPU 温度', fmtTemp(m.temp_cpu)],
+      ['容器', m.containers_total != null ? (Number(m.containers_running || 0) + ' / ' + Number(m.containers_total)) : '—'],
+      ['系统服务', m.services_count != null ? (Number(m.services_count) + (m.services_failed ? ' · ' + m.services_failed + ' 失败' : '')) : '—']
+    ];
+    var colW = (W - pad * 2) / 3;
+    var my0 = divY + 20;
+    mItems.forEach(function (it, idx) {
+      var col = idx % 3, row = Math.floor(idx / 3);
+      var mx = pad + col * colW, my = my0 + row * 48;
+      c.fillStyle = p.ink3;
+      c.font = '500 10.5px ' + SHARE_FONT;
+      c.fillText(it[0], mx, my);
+      c.fillStyle = p.ink;
+      c.font = '600 18px ' + SHARE_FONT;
+      c.fillText(String(it[1] || '—').slice(0, 18), mx, my + 22);
+    });
+    var y = my0 + 118;
+    c.fillStyle = p.ink3;
+    c.font = '600 10.5px ' + SHARE_FONT;
+    c.fillText('需要处理', pad, y);
+    y += 19;
+    var todo = (h.todo || []).slice(0, 3);
+    if (todo.length) {
+      todo.forEach(function (it) {
+        var t = it.subject ? ((it.rule_name || '事项') + ' · ' + it.subject) : (it.rule_name || it.title || '事项');
+        c.fillStyle = p.ink;
+        c.font = '500 12.5px ' + SHARE_FONT;
+        c.fillText(wrapCanvasText(c, '· ' + t, W - pad * 2, 1)[0], pad, y);
+        y += 18;
+      });
+    } else {
+      c.fillStyle = p.ink3;
+      c.font = '400 12px ' + SHARE_FONT;
+      c.fillText('暂无', pad, y);
+      y += 18;
+    }
+    y += 6;
+    var watch = h.watch || [];
+    var watchTxt = watch.slice(0, 5).map(function (it) {
+      return it.subject || it.rule_name || it.title || '留意项';
+    }).join('、');
+    c.fillStyle = p.ink3;
+    c.font = '600 10.5px ' + SHARE_FONT;
+    c.fillText('留意', pad, y);
+    c.fillStyle = p.ink2;
+    c.font = '400 12px ' + SHARE_FONT;
+    c.fillText(wrapCanvasText(c, watchTxt || '暂无', W - pad - 46, 1)[0], pad + 40, y);
+    y += 20;
+    var blind = (h.blind_spots || []).map(function (b) { return b.label || b.key || ''; }).join('、');
+    if (blind) {
+      c.fillStyle = p.ink3;
+      c.font = '600 10.5px ' + SHARE_FONT;
+      c.fillText('暂时看不到', pad, y);
+      c.fillStyle = p.ink2;
+      c.font = '400 12px ' + SHARE_FONT;
+      c.fillText(wrapCanvasText(c, blind, W - pad - 70, 1)[0], pad + 64, y);
+      y += 20;
+    }
+    c.fillStyle = p.ink3;
+    c.font = '400 10.5px ' + SHARE_FONT;
+    c.textAlign = 'left';
+    c.fillText('由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号', pad, H - 16);
+    c.textAlign = 'right';
+    c.fillText('maibo · 系统监控', W - pad, H - 16);
+    c.textAlign = 'left';
+  }
+
+  // ---------- 概览：事件回放与时段画像（0.5.0） ----------
+
+  var BASELINE_METRICS = [
+    { key: 'cpu', label: 'CPU', unit: 'pct', color: 'var(--cpu)' },
+    { key: 'mem', label: '内存', unit: 'pct', color: 'var(--mem)' },
+    { key: 'net', label: '流量', unit: 'bytes', color: 'var(--net)' },
+    { key: 'disk', label: '磁盘', unit: 'bytes', color: 'var(--disk)' }
+  ];
+
+  function basHm(ts) {
+    if (ts == null || isNaN(ts)) return '';
+    var d = new Date(Number(ts) * 1000);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  // 回放区间的绝对日期表述：跨天时把两天都写出来，避免模糊的时间说法
+  function basRangeText(start, end) {
+    if (start == null || end == null) return '';
+    var a = new Date(Number(start) * 1000);
+    var b = new Date(Number(end) * 1000);
+    var day = function (d) { return (d.getMonth() + 1) + '月' + d.getDate() + '日'; };
+    var nowS = Math.floor(Date.now() / 1000);
+    var tail = (Math.abs(nowS - Number(end)) < 120)
+      ? '现在'
+      : day(b) + ' ' + pad2(b.getHours()) + ':' + pad2(b.getMinutes());
+    return day(a) + ' ' + pad2(a.getHours()) + ':' + pad2(a.getMinutes()) + ' – ' + tail;
+  }
+
+  function basMetricFmt(metric, value) {
+    if (value == null || isNaN(value)) return '—';
+    return metric.unit === 'pct' ? fmtPct1(value) : fmtBytes(value);
+  }
+
+  function baselineEventClass(type) {
+    var t = String(type || '');
+    if (t.indexOf('alert_') === 0) return 'is-alert';
+    if (t.indexOf('array_') === 0) return 'is-disk';
+    if (t.indexOf('docker_') === 0) return 'is-box';
+    if (t === 'reboot') return 'is-sys';
+    return 'is-gray';
+  }
+
+  function baselineStateTitle() {
+    if (state.baselineTab === 'profile') {
+      return '这台机器的常态：按小时与星期看负载分布，并和当前时段对比';
+    }
+    var r = state.replay;
+    var range = r ? basRangeText(r.start, r.end) : '';
+    if (!range) return (r && r.label ? r.label : '这段时间') + ' 发生了什么，当时的负载与流量';
+    return range + ' 发生了什么，当时的负载与流量';
+  }
+
+  function ensureBaselineData(force) {
+    if (state.currentPage !== 'overview') return;
+    var now = Date.now();
+    if (state.baselineTab === 'replay') {
+      if (force || !state.replay || state.replay.period !== state.replayPeriod ||
+          (now - state.replayAt) > 60000) {
+        loadReplay(state.replayPeriod, force);
+      }
+    } else if (force || !state.profile || (now - state.profileAt) > 120000) {
+      loadProfile(force);
+    }
+  }
+
+  function loadReplay(period, force) {
+    period = period || state.replayPeriod || 'last_night';
+    if (!force && state.replay && state.replay.period === period && (Date.now() - state.replayAt) < 60000) {
+      renderBaseline();
+      return;
+    }
+    if (!force && state.replayLoading) return;
+    state.replayLoading = true;
+    state.replayError = '';
+    var token = ++replayToken;
+    api('api/replay?period=' + encodeURIComponent(period)).then(function (res) {
+      if (token !== replayToken) return;
+      state.replayLoading = false;
+      state.replay = res;
+      state.replayAt = Date.now();
+      state.replayError = '';
+      renderBaseline();
+    }).catch(function (err) {
+      if (token !== replayToken) return;
+      state.replayLoading = false;
+      state.replayError = (err && err.message) || '请求失败';
+      renderBaseline();
+    });
+  }
+
+  function loadProfile(force) {
+    if (!force && state.profile && (Date.now() - state.profileAt) < 120000) {
+      renderBaseline();
+      return;
+    }
+    if (!force && state.profileLoading) return;
+    state.profileLoading = true;
+    state.profileError = '';
+    var token = ++profileToken;
+    api('api/profile').then(function (res) {
+      if (token !== profileToken) return;
+      state.profileLoading = false;
+      state.profile = res;
+      state.profileAt = Date.now();
+      state.profileError = '';
+      renderBaseline();
+    }).catch(function (err) {
+      if (token !== profileToken) return;
+      state.profileLoading = false;
+      state.profileError = (err && err.message) || '请求失败';
+      renderBaseline();
+    });
+  }
+
+  function setBaselineTab(tab) {
+    state.baselineTab = tab === 'profile' ? 'profile' : 'replay';
+    renderBaseline();
+    ensureBaselineData(false);
+  }
+
+  // ---------- 事件回放：结论 + 时间轴 + 指标条 + 可点事件 ----------
+
+  function baselineVerdictHtml(r) {
+    var sum = r.summary || {};
+    var lead = sum.lead;
+    var html = '<div class="bas-verdict">';
+    html += '<span class="bv-label">' + esc(lead ? lead.label : '结论') + '</span>';
+    html += '<b class="bv-val">' + esc(lead ? lead.value : '—') + '</b>';
+    if (lead && (lead.at || lead.sub)) {
+      html += '<span class="bv-sub">' +
+        esc(lead.at ? '出现在 ' + lead.at : '') +
+        (lead.sub ? (lead.at ? ' · ' : '') + esc(lead.sub) : '') + '</span>';
+    }
+    html += '<p class="bv-head">' + esc(sum.headline || '') + '</p>';
+    html += '</div>';
+    return html;
+  }
+
+  function baselineEventTypes(evs) {
+    var counts = {};
+    evs.forEach(function (ev) {
+      var tl = ev.type_label || ev.type || '事件';
+      counts[tl] = (counts[tl] || 0) + 1;
+    });
+    var keys = Object.keys(counts).sort(function (a, b) {
+      return counts[b] - counts[a] || (a < b ? -1 : 1);
+    });
+    var top = keys.slice(0, 3).map(function (k) { return k + ' ' + counts[k]; });
+    if (keys.length > 3) top.push('等 ' + keys.length + ' 类');
+    return top.join(' · ');
+  }
+
+  function baselineTimelineHtml(r) {
+    var pts = r.timeline || [];
+    if (!pts.length) return '';
+    var start = Number(r.start), end = Number(r.end);
+    var span = Math.max(1, end - start);
+    var vals = pts.map(function (p) { return p.cpu; });
+    var nums = [];
+    vals.forEach(function (v) { if (v != null && !isNaN(v)) nums.push(Number(v)); });
+    if (!nums.length) return '';
+
+    // 区间峰值（分钟内瞬时最大值）：结论里的读数就是它，曲线也必须看得见它
+    var peak = null;
+    pts.forEach(function (p) {
+      if (p.cpu_max == null || isNaN(p.cpu_max)) return;
+      var v = Number(p.cpu_max);
+      if (!peak || v > peak.v) peak = { v: v, ts: Number(p.cpu_max_ts || p.ts) };
+    });
+    var topVal = nums.slice().sort(function (a, b) { return b - a; })[0];
+    if (peak && peak.v > topVal) topVal = peak.v;
+    var scaleMax = Math.max(10, Math.ceil(topVal / 10) * 10);
+
+    var W = 600, TOP = 8, BOT = 92;
+    // 横轴按真实时间落点，不按等分索引：采样点间隔不均时也不会画歪
+    function xOf(ts) { return Math.max(0, Math.min(W, ((Number(ts) - start) / span) * W)); }
+    function yOf(v) { return BOT - (Math.max(0, Math.min(scaleMax, Number(v))) / scaleMax) * (BOT - TOP); }
+    function yPct(v) { return yOf(v) / BOT * 100; }
+
+    // 曲线上任意时刻的高度（线性插值）：事件打点要正好落在曲线上
+    function curveAt(ts) {
+      var t = Number(ts);
+      var prev = null;
+      for (var i = 0; i < pts.length; i++) {
+        var p = pts[i];
+        if (p.cpu == null || isNaN(p.cpu)) { prev = null; continue; }
+        var pt = Number(p.ts);
+        if (t <= pt) {
+          if (!prev) return Number(p.cpu);
+          var k = (pt - prev.ts) === 0 ? 0 : (t - prev.ts) / (pt - prev.ts);
+          return prev.v + (Number(p.cpu) - prev.v) * k;
+        }
+        prev = { ts: pt, v: Number(p.cpu) };
+      }
+      return prev ? prev.v : null;
+    }
+
+    var segs = chartSegments(vals, pts.length, function (v, i) {
+      return [xOf(pts[i].ts), yOf(v)];
+    });
+    // 与全站折线图同一范式：2px 实线 + 线下方自上而下渐隐的面积（.22 → 0）
+    var areas = segs.map(function (seg) {
+      return '<path class="btl-area" d="' + segAreaD(seg, BOT) + '" fill="url(#btl-grad)"></path>';
+    }).join('');
+    var paths = segs.map(function (seg) {
+      return '<path class="btl-line" d="' + segPathD(seg) + '"></path>';
+    }).join('');
+
+    // 峰值标记：结论说「峰值多少」，曲线上就得标得出来；常显标签靠近边缘时向内避让
+    var peakMark = '';
+    var peakTxt = '';
+    if (peak) {
+      var ppos = Math.max(1.4, Math.min(98.6, ((peak.ts - start) / span) * 100));
+      var py = yPct(peak.v);
+      var cvy = curveAt(peak.ts);
+      var cy = cvy == null ? py : yPct(cvy);
+      if (py < cy - 0.5) {
+        peakMark += '<span class="btl-peakline" style="left:' + ppos.toFixed(2) + '%;top:' +
+          py.toFixed(2) + '%;height:' + (cy - py).toFixed(2) + '%"></span>';
+      }
+      var pkTitle = 'CPU 峰值 ' + fmtPct0(peak.v) + ' · ' + basHm(peak.ts);
+      peakMark += '<span class="btl-peak" style="left:' + ppos.toFixed(2) + '%;top:' + py.toFixed(2) +
+        '%" title="' + esc(pkTitle) + '"><i></i></span>';
+      var pkEdge = ppos < 20 ? ' is-left' : (ppos > 80 ? ' is-right' : '');
+      var pkBelow = py < 24 ? ' is-below' : '';
+      peakMark += '<span class="btl-peaklabel' + pkEdge + pkBelow + '" style="left:' + ppos.toFixed(2) +
+        '%;top:' + py.toFixed(2) + '%">峰值 ' + esc(fmtPct0(peak.v)) + ' · ' + esc(basHm(peak.ts)) + '</span>';
+      peakTxt = ' · 峰值 ' + fmtPct0(peak.v);
+    }
+
+    var events = r.events || [];
+    var marks = events.map(function (ev, idx) {
+      var ts = Number(ev.created_at || 0);
+      var pos = Math.max(0, Math.min(100, ((ts - start) / span) * 100));
+      var m = ev.metrics || {};
+      var bits = [];
+      if (m.cpu != null) bits.push('CPU ' + fmtPct1(m.cpu));
+      if (m.temp != null) bits.push('温度 ' + fmtTemp(m.temp));
+      if (m.net != null) bits.push('流量 ' + fmtBytes(m.net));
+      var tip = '<span class="btl-tip-t">' + esc(ev.title || ev.type_label || '事件') + '</span>' +
+        '<span class="btl-tip-m">' + esc(basHm(ts) + (bits.length ? ' · ' + bits.join(' · ') : '')) + '</span>';
+      var edge = pos < 14 ? ' is-left' : (pos > 86 ? ' is-right' : '');
+      var cv = curveAt(ts);
+      var dotTop = cv == null ? yPct(scaleMax) : yPct(cv);
+      // 圆点在曲线下半区时气泡往上弹，避免被图表底边裁掉
+      var tipSide = dotTop < 50 ? 'is-below' : 'is-above';
+      return '<button type="button" class="bas-tl-mark ' + baselineEventClass(ev.type) + edge +
+        '" style="left:' + pos.toFixed(2) + '%;top:' + dotTop.toFixed(2) + '%" data-baseline-ev="' + idx + '"' +
+        ' aria-label="' + esc((ev.title || '事件') + ' ' + basHm(ts) + '，定位到事件行') + '">' +
+        '<span class="btl-dot"></span>' +
+        '<span class="btl-tip ' + tipSide + '">' + tip + '</span></button>';
+    }).join('');
+
+    return '<div class="bas-tl">' +
+      '<div class="btl-head"><span class="btl-label">CPU 负载曲线</span>' +
+      '<span class="btl-meta">' + esc(r.label || '') + ' · ' + pts.length + ' 个采样点' + peakTxt + '</span></div>' +
+      '<div class="btl-plot">' +
+      '<div class="btl-y"><span style="top:' + (TOP / BOT * 100).toFixed(2) + '%">' + fmtPct0(scaleMax) + '</span>' +
+      '<span style="top:50%">' + fmtPct0(scaleMax / 2) + '</span>' +
+      '<span style="top:100%">0</span></div>' +
+      '<div class="btl-canvas">' +
+      '<svg viewBox="0 0 ' + W + ' ' + BOT + '" preserveAspectRatio="none" role="img" aria-label="CPU 负载曲线与事件标记">' +
+      '<defs><linearGradient id="btl-grad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" style="stop-color:var(--cpu);stop-opacity:.22"/>' +
+      '<stop offset="1" style="stop-color:var(--cpu);stop-opacity:0"/></linearGradient></defs>' +
+      '<line class="btl-grid" x1="0" y1="' + TOP + '" x2="' + W + '" y2="' + TOP + '"></line>' +
+      '<line class="btl-grid" x1="0" y1="' + ((TOP + BOT) / 2).toFixed(1) + '" x2="' + W + '" y2="' + ((TOP + BOT) / 2).toFixed(1) + '"></line>' +
+      '<line class="btl-grid" x1="0" y1="' + BOT + '" x2="' + W + '" y2="' + BOT + '"></line>' +
+      areas + paths + '</svg>' +
+      '<div class="btl-marks">' + peakMark + marks + '</div>' +
+      '</div></div>' +
+      '<div class="btl-x"><span>' + esc(basHm(start)) + '</span><span>' + esc(basHm(start + span / 2)) + '</span>' +
+      '<span>' + esc(basHm(end)) + '</span></div>' +
+      '<div class="btl-hint">曲线为每分钟平均，标记为区间瞬时峰值</div>' +
+      '</div>';
+  }
+
+  function baselineMetricStrip(stats) {
+    if (!stats || !stats.available) {
+      return '<div class="bas-empty">' + esc((stats && stats.reason) || '这段时间还没有历史采样') + '</div>';
+    }
+    // 主读数统一墨色；分类色只作 6px 小圆点索引（CPU 蓝 / 内存紫 / 温度青 / 网络绿 / 磁盘橙）
+    var items = [
+      { name: 'CPU 平均', val: fmtPct1(stats.cpu_avg), sub: '', color: 'var(--cpu)' },
+      { name: '内存平均', val: fmtPct1(stats.mem_avg),
+        sub: stats.mem_max != null ? '峰 ' + fmtPct1(stats.mem_max) : '', color: 'var(--mem)' },
+      { name: 'CPU 温度峰值', val: fmtTemp(stats.temp_cpu_max),
+        sub: stats.temp_cpu_max_ts ? basHm(stats.temp_cpu_max_ts) : '', color: 'var(--temp)' },
+      { name: '网络', val: '↓ ' + fmtBytes(stats.net_rx_bytes || 0),
+        sub: '↑ ' + fmtBytes(stats.net_tx_bytes || 0), color: 'var(--net)' },
+      { name: '磁盘', val: '读 ' + fmtBytes(stats.disk_read_bytes || 0),
+        sub: '写 ' + fmtBytes(stats.disk_write_bytes || 0), color: 'var(--disk)' }
+    ];
+    return '<div class="bas-strip">' + items.map(function (it) {
+      return '<div class="bs-item" style="--bs-c:' + it.color + '">' +
+        '<span class="bsi-name"><i class="bsi-dot" aria-hidden="true"></i>' + esc(it.name) + '</span>' +
+        '<b class="bsi-val">' + esc(it.val) + '</b>' +
+        (it.sub ? '<span class="bsi-sub">' + esc(it.sub) + '</span>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function baselineEventTime(ts, span) {
+    if (ts == null) return '';
+    if (span > 86400) {
+      var d = new Date(Number(ts) * 1000);
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + basHm(ts);
+    }
+    return basHm(ts);
+  }
+
+  function baselineEventRowHtml(ev, idx, span) {
+    var type = String(ev.type || '');
+    var title = ev.title || ev.type_label || '事件';
+    var attrs = '';
+    var tag = 'div';
+    if (type.indexOf('alert_') === 0 && ev.source_id != null && ev.source_id !== '') {
+      attrs = ' data-entity="' + esc(ent('alert', ev.source_id)) + '"';
+      tag = 'button';
+    } else if (type.indexOf('array_') === 0) {
+      attrs = ' data-answer-go="storage" data-answer-anchor="storagePools"';
+      tag = 'button';
+    } else if (type.indexOf('docker_') === 0) {
+      attrs = ' data-answer-go="containers" data-answer-tab="containers"';
+      tag = 'button';
+    }
+    var m = ev.metrics || {};
+    var bits = [];
+    if (m.cpu != null) bits.push('CPU ' + fmtPct1(m.cpu));
+    if (m.temp != null) bits.push('温度 ' + fmtTemp(m.temp));
+    if (m.net != null) bits.push('流量 ' + fmtBytes(m.net));
+    var meta = [];
+    if (ev.type_label) meta.push(ev.type_label);
+    if (bits.length) meta.push('事发时 ' + bits.join(' · '));
+    var open = tag === 'button' ? ' type="button"' : '';
+    return '<' + tag + open + ' class="bas-ev ' + baselineEventClass(type) + '" data-baseline-evrow="' + idx + '"' + attrs + '>' +
+      '<span class="bev-dot"></span>' +
+      '<span class="bev-main"><span class="bev-title">' + esc(title) + '</span>' +
+      '<span class="bev-meta">' + esc(meta.join(' · ')) + '</span></span>' +
+      '<span class="bev-time">' + esc(baselineEventTime(ev.created_at, span)) + '</span>' +
+      '</' + tag + '>';
+  }
+
+  function baselineReplayHtml() {
+    var periods = [['last_night', '夜间'], ['today', '今天'], ['24h', '近 24 小时'], ['7d', '近 7 天']];
+    var cur = state.replayPeriod || 'last_night';
+    var r = state.replay;
+    var html = '<div class="bas-bar">' +
+      '<div class="rseg bas-periods" role="group" aria-label="回放时间段">' +
+      periods.map(function (p) {
+        var on = p[0] === cur;
+        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-replay-period="' + p[0] +
+          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
+      }).join('') + '</div></div>';
+    if (state.replayError && !r) {
+      return html + '<div class="data-err"><span>读取失败：' + esc(state.replayError) + '</span>' +
+        '<button type="button" class="sbtn" data-replay-retry="1">重新读取</button></div>';
+    }
+    if (!r) return html + '<div class="gh-empty">正在回看这段时间的记录…</div>';
+    var span = Math.max(1, Number(r.end) - Number(r.start));
+    var evs = r.events || [];
+    var hasData = !!(r.stats && r.stats.available) || !!(r.timeline && r.timeline.length) || evs.length > 0;
+    // 这段时间什么都没有时只给一个空态，不再叠一个「结论 —」和重复的说明
+    if (!hasData) {
+      return html + '<div class="bas-empty">这段时间还没有历史采样与事件记录；机器再运行一段时间后，' +
+        '这里会显示当时的负载曲线与发生过的系统事件。</div>';
+    }
+    html += baselineVerdictHtml(r);
+    html += baselineTimelineHtml(r);
+    html += baselineMetricStrip(r.stats || {});
+    var totalEv = Number(r.event_count != null ? r.event_count : evs.length);
+    html += '<div class="bas-sec-head"><b>系统事件</b><span>' + totalEv + ' 条' +
+      (evs.length ? ' · ' + esc(baselineEventTypes(evs)) : '') + '</span></div>';
+    if (!evs.length) {
+      html += '<div class="bas-empty">这段时间没有记录到系统事件。</div>';
+    } else {
+      // 默认只列最近 5 条；可展开全部（容器限高滚动），点时间轴标记也会自动展开并定位
+      var showAll = !!state.replayShowAll && evs.length > 5;
+      var shown = showAll ? evs.slice().reverse() : evs.slice(-5).reverse();
+      html += '<div class="bas-events' + (showAll ? ' is-all' : '') + '">' + shown.map(function (ev, i) {
+        var idx = evs.length - 1 - i;
+        return baselineEventRowHtml(ev, idx, span);
+      }).join('') + '</div>';
+      if (evs.length > 5) {
+        html += '<p class="bas-note">' +
+          (showAll
+            ? '共 ' + evs.length + ' 条，当前显示全部；点事件行可跳到对应对象。'
+            : '显示最近 5 条，共 ' + evs.length + ' 条；点事件行可跳到对应对象。') +
+          ' <button type="button" class="bas-more" data-baseline-showall="1" aria-expanded="' +
+          (showAll ? 'true' : 'false') + '">' +
+          (showAll ? '收起，只看最近 5 条' : '展开全部 ' + evs.length + ' 条') + '</button></p>';
+      }
+    }
+    return html;
+  }
+
+  // ---------- 时段画像：常态分布 + 当前时段对比 ----------
+
+  function baselineHoursChart(p, metric) {
+    var hourly = p.hourly || [];
+    var key = metric.key;
+    var cmpM = (p.compare && p.compare.metrics) ? (p.compare.metrics[key] || {}) : {};
+    var cur = cmpM.current != null && !isNaN(cmpM.current) ? Number(cmpM.current) : null;
+    var curP75 = cmpM.p75 != null && !isNaN(cmpM.p75) ? Number(cmpM.p75) : null;
+    // 当前值高出常态区间上沿 = 真的异常；低于常态只是偏闲，不当成异常
+    var abnormal = cur != null && curP75 != null && cur > curP75;
+    var maxV = 0;
+    hourly.forEach(function (h) {
+      var st = h[key];
+      if (st && st.p75 != null && Number(st.p75) > maxV) maxV = Number(st.p75);
+    });
+    var scaleMax = metric.unit === 'pct'
+      ? Math.max(10, Math.ceil(maxV / 10) * 10)
+      : Math.max(1, Math.ceil(maxV * 1.15));
+    var nowHour = (p.compare && p.compare.hour != null) ? Number(p.compare.hour) : null;
+    var cols = hourly.map(function (h) {
+      var st = h[key];
+      var med = st ? st.med : null;
+      var p25 = st ? st.p25 : null;
+      var p75 = st ? st.p75 : null;
+      var bottom = p25 != null ? (Math.max(0, Math.min(scaleMax, p25)) / scaleMax) * 100 : 0;
+      var top = p75 != null ? (Math.max(0, Math.min(scaleMax, p75)) / scaleMax) * 100 : 0;
+      var bandH = Math.max(0, top - bottom);
+      var barH = med != null ? (Math.max(0, Math.min(scaleMax, med)) / scaleMax) * 100 : 0;
+      var isNow = nowHour != null && Number(h.hour) === nowHour;
+      var curY = cur != null ? (Math.max(0, Math.min(scaleMax, cur)) / scaleMax) * 100 : null;
+      var over = '';
+      if (isNow && curY != null) {
+        if (abnormal) {
+          // 超出常态上沿：把「超出多少」直接画在柱子上
+          over = '<span class="bas-hover" style="bottom:' + top.toFixed(1) +
+            '%;height:' + Math.max(1.5, curY - top).toFixed(1) + '%"></span>';
+        } else {
+          over = '<span class="bas-hnow" style="bottom:' + curY.toFixed(1) + '%"></span>';
+        }
+      }
+      var tip = h.hour + ':00 · ' + metric.label + ' 中位 ' + basMetricFmt(metric, med) +
+        (p25 != null ? ' · 常态区间 ' + basMetricFmt(metric, p25) + ' – ' + basMetricFmt(metric, p75) : '') +
+        ' · 样本 ' + Number(h.samples || 0) + ' 天' +
+        (isNow && cur != null ? ' · 当前 ' + basMetricFmt(metric, cur) : '');
+      return '<div class="bas-hcol' + (isNow ? ' is-now' : '') +
+        (isNow && abnormal ? ' is-abnormal' : '') + '" title="' + esc(tip) + '">' +
+        (p25 != null ? '<span class="bas-hband" style="bottom:' + bottom.toFixed(1) +
+          '%;height:' + bandH.toFixed(1) + '%"></span>' : '') +
+        '<span class="bas-hbar"><i style="height:' + barH.toFixed(1) + '%"></i></span>' +
+        over +
+        '</div>';
+    }).join('');
+    var nowTag = nowHour != null
+      ? '<span class="bas-nowtag' + (abnormal ? ' is-abnormal' : '') +
+        '" style="left:' + ((nowHour + 0.5) / 24 * 100).toFixed(2) + '%">现在</span>'
+      : '';
+    return '<div class="bas-hourswrap">' + nowTag +
+      '<div class="bas-hours" role="img" aria-label="24 小时常态分布与常态区间">' + cols + '</div></div>' +
+      '<div class="bas-hx"><span>0 时</span><span>6 时</span><span>12 时</span><span>18 时</span><span>23 时</span></div>';
+  }
+
+  function baselineWeekChart(p, metric) {
+    var week = p.weekday || [];
+    var key = metric.key;
+    // 纵轴只按中位数取值域：常态区间只进气泡，不再参与量程，
+    // 否则某天区间特别宽会把中位数曲线压成一条直线。
+    var minV = null, maxV = null;
+    week.forEach(function (w) {
+      var st = w[key];
+      if (!st || st.med == null) return;
+      var v = Number(st.med);
+      if (minV == null || v < minV) minV = v;
+      if (maxV == null || v > maxV) maxV = v;
+    });
+    if (minV == null) {
+      week.forEach(function (w) {
+        var st = w[key];
+        if (!st || st.p25 == null || st.p75 == null) return;
+        var lo = Number(st.p25), hi = Number(st.p75);
+        if (minV == null || lo < minV) minV = lo;
+        if (maxV == null || hi > maxV) maxV = hi;
+      });
+    }
+    if (minV == null) return '';
+    // 折线图按数据范围自适应量程：常态区间很窄时，从 0 起算会把差异压成一条直线。
+    // 但也要有下限：1~2 个百分点的差异不该被放大成巨浪，所以百分比指标至少给 10 个点的量程。
+    var span = Math.max(1e-6, maxV - minV);
+    var floor = metric.unit === 'pct' ? 10 : Math.max(1, Math.abs(maxV) * 0.35);
+    var range = Math.max(span * 1.28, floor);
+    var mid = (minV + maxV) / 2;
+    var scaleMin = Math.max(0, mid - range / 2);
+    var scaleMax = scaleMin + range;
+    var W = 600, TOP = 10, BOT = 92;
+    var n = Math.max(1, week.length - 1);
+    function xOf(i) { return (i / n) * W; }
+    function yOf(v) {
+      var t = (Number(v) - scaleMin) / Math.max(1e-6, scaleMax - scaleMin);
+      return BOT - (Math.max(0, Math.min(1, t)) * (BOT - TOP));
+    }
+
+    // 常态区间不再单独画成一块阴影（那是另一套语言），折线图统一用：
+    // 2px 实线 + 线下方自上而下渐隐的面积 + 数据点圆点；P25–P75 放在气泡里。
+    var vals = week.map(function (w) {
+      var st = w[key];
+      return st ? st.med : null;
+    });
+    var lineSegs = chartSegments(vals, week.length, function (v, i) {
+      return [xOf(i), yOf(v)];
+    });
+    var gid = 'bas-wgrad-' + metric.key;
+    var areas = lineSegs.map(function (seg) {
+      return '<path class="bas-warea" d="' + segAreaD(seg, BOT) + '" fill="url(#' + gid + ')"></path>';
+    }).join('');
+    var lines = lineSegs.map(function (seg) {
+      return '<path class="bas-wline" d="' + segPathD(seg) + '"></path>';
+    }).join('');
+
+    // 圆点用 HTML 叠层画（SVG 非等比拉伸会把圆压成椭圆）
+    var dots = week.map(function (w, i) {
+      var st = w[key];
+      if (!st || st.med == null) return '';
+      var tip = (w.label || '') + ' · ' + metric.label + ' 中位 ' + basMetricFmt(metric, st.med) +
+        (st.p25 != null ? ' · 常态区间 ' + basMetricFmt(metric, st.p25) + ' – ' + basMetricFmt(metric, st.p75) : '') +
+        ' · 样本 ' + Number(w.samples || 0) + ' 天';
+      return '<span class="bas-wdot" title="' + esc(tip) + '" style="left:' + (xOf(i) / W * 100).toFixed(2) +
+        '%;top:' + (yOf(st.med) / BOT * 100).toFixed(2) + '%"></span>';
+    }).join('');
+
+    var todayIdx = (new Date().getDay() + 6) % 7;
+    var todayTag = todayIdx < week.length
+      ? '<span class="bas-nowtag bas-wtoday" style="left:' + (xOf(todayIdx) / W * 100).toFixed(2) +
+        '%">今天</span>'
+      : '';
+    // 星期与中位值按数据点绝对定位，首尾贴边对齐（用 flex 均分会和曲线错位）
+    var labels = week.map(function (w, i) {
+      var st = w[key];
+      var val = st && st.med != null ? basMetricFmt(metric, st.med) : '—';
+      var edge = i === 0 ? ' is-first' : (i === week.length - 1 ? ' is-last' : '');
+      var left = i === 0 ? '0' : (i === week.length - 1 ? '100%' : (xOf(i) / W * 100).toFixed(2) + '%');
+      return '<span class="bas-wlab' + edge + '" style="left:' + left + '">' +
+        '<b>' + esc(w.label || '') + '</b><em>' + esc(val) + '</em></span>';
+    }).join('');
+    return '<div class="bas-weekwrap">' + todayTag +
+      '<div class="bas-wplot">' +
+      '<div class="bas-wy"><span style="top:' + (TOP / BOT * 100).toFixed(2) + '%">' +
+      esc(basMetricFmt(metric, scaleMax)) + '</span>' +
+      '<span style="top:50%">' + esc(basMetricFmt(metric, (scaleMax + scaleMin) / 2)) + '</span>' +
+      '<span style="top:100%">' + esc(basMetricFmt(metric, scaleMin)) + '</span></div>' +
+      '<div class="bas-wsvg"><svg viewBox="0 0 ' + W + ' ' + BOT + '" preserveAspectRatio="none" ' +
+      'role="img" aria-label="一周常态中位数与常态区间">' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" style="stop-color:' + metric.color + ';stop-opacity:.22"/>' +
+      '<stop offset="1" style="stop-color:' + metric.color + ';stop-opacity:0"/></linearGradient></defs>' +
+      areas + lines +
+      '</svg><div class="bas-wdots">' + dots + '</div></div></div>' +
+      '<div class="bas-wx">' + labels + '</div></div>';
+  }
+
+  function baselineNowCard(p, cmp, metric) {
+    if (!cmp || !cmp.metrics) {
+      return '<div class="bas-empty">还没有足够的同刻样本，暂时无法对比。</div>';
+    }
+    var m = cmp.metrics[metric.key] || {};
+    var posTxt = '在常态区间内';
+    var posMark = '＝';
+    var abnormal = false;
+    if (m.position === 'above') { posTxt = '超出常态区间'; posMark = '▲'; abnormal = true; }
+    else if (m.position === 'below') { posTxt = '低于常态区间'; posMark = '▼'; }
+    var scope = cmp.baseline_scope === 'same_daytype'
+      ? (cmp.daytype_label || '') + '同时段'
+      : '同时段';
+    return '<div class="bn-head"><b>当前第 ' + Number(cmp.hour) + ' 时</b>' +
+      '<span>' + esc(scope) + ' · ' + Number(cmp.baseline_days || 0) + ' 个样本</span></div>' +
+      '<b class="bn-val"><i class="bn-dot" aria-hidden="true"></i>' + esc(basMetricFmt(metric, m.current)) + '</b>' +
+      '<span class="bn-pos' + (abnormal ? ' is-abnormal' : '') + '"><i>' + posMark + '</i>' + esc(posTxt) +
+      (m.delta_pct != null ? ' · 偏离 ' + (m.delta_pct >= 0 ? '+' : '') + trimZeros(m.delta_pct.toFixed(1)) + '%' : '') +
+      '</span>' +
+      '<div class="bn-rows">' +
+      '<span class="bn-row"><em>常态中位数</em><b>' + esc(basMetricFmt(metric, m.baseline)) + '</b></span>' +
+      '<span class="bn-row"><em>常态区间</em><b>' + esc(m.p25 != null
+        ? basMetricFmt(metric, m.p25) + ' – ' + basMetricFmt(metric, m.p75) : '—') + '</b></span>' +
+      '<span class="bn-row"><em>昨日同时段</em><b>' + esc(basMetricFmt(metric, m.yesterday)) + '</b></span>' +
+      '</div>';
+  }
+
+  function baselineProfileHtml() {
+    var p = state.profile;
+    if (state.profileError && !p) {
+      return '<div class="data-err"><span>读取失败：' + esc(state.profileError) + '</span>' +
+        '<button type="button" class="sbtn" data-profile-retry="1">重新读取</button></div>';
+    }
+    if (!p) return '<div class="gh-empty">正在计算时段画像…</div>';
+    var html = '';
+    if (state.profileError) {
+      html += '<div class="data-err"><span>更新失败：' + esc(state.profileError) + '</span>' +
+        '<button type="button" class="sbtn" data-profile-retry="1">重试</button></div>';
+    }
+    if (!p.enough) {
+      html += '<div class="bas-empty">历史数据仍在积累（已覆盖约 ' + Number(p.coverage_hours || 0) +
+        ' 小时；至少覆盖 24 小时才能给出稳定基线）。' + (p.reason ? ' ' + esc(p.reason) : '') + '</div>';
+    }
+    var metricKey = state.baselineMetric || 'cpu';
+    var metric = BASELINE_METRICS[0];
+    BASELINE_METRICS.forEach(function (m) { if (m.key === metricKey) metric = m; });
+    html += '<div class="rseg bas-metrics" role="group" aria-label="画像指标">' +
+      BASELINE_METRICS.map(function (m) {
+        var on = m.key === metricKey;
+        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-baseline-metric="' + m.key +
+          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '" style="--nc:' + m.color + '">' + esc(m.label) + '</button>';
+      }).join('') + '</div>';
+    var hasHourly = (p.hourly || []).some(function (h) { return h[metric.key] && h[metric.key].med != null; });
+    var colorVar = ' style="--bas-c:' + metric.color + '"';
+    html += '<div class="bas-pgrid">';
+    html += '<div class="bas-chartcard"' + colorVar + '><div class="bas-sec-head"><b>一天内的常态</b>' +
+      '<span>按小时中位数 · 浅色为常态区间 P25–P75</span></div>' +
+      (hasHourly ? baselineHoursChart(p, metric)
+        : '<div class="bas-empty">还没有按小时聚合的历史数据。</div>') + '</div>';
+    html += '<aside class="bas-nowcard"' + colorVar + '>' + baselineNowCard(p, p.compare, metric) + '</aside>';
+    html += '</div>';
+    var hasWeek = (p.weekday || []).some(function (w) { return w[metric.key] && w[metric.key].med != null; });
+    html += '<div class="bas-chartcard"' + colorVar + '><div class="bas-sec-head"><b>一周常态</b><span>按星期中位数 · 悬停看常态区间</span></div>' +
+      (hasWeek ? baselineWeekChart(p, metric)
+        : '<div class="bas-empty">还没有覆盖完整星期的历史数据。</div>') + '</div>';
+    return html;
+  }
+
+  function renderBaseline() {
+    var body = byId('baselineBody');
+    if (!body) return;
+    var sub = byId('baselineSub');
+    if (sub) sub.textContent = baselineStateTitle();
+    var html = state.baselineTab === 'profile' ? baselineProfileHtml() : baselineReplayHtml();
+    if (body._html !== html) { body._html = html; body.innerHTML = html; }
+  }
+
+  // 时间轴上的事件标记 → 定位到下面对应的事件行
+  function focusBaselineEvent(idx) {
+    var body = byId('baselineBody');
+    if (!body || idx == null) return;
+    var row = body.querySelector('[data-baseline-evrow="' + idx + '"]');
+    // 目标事件不在默认的最近 5 条里：先展开全部事件列表再定位
+    if (!row && state.replay && (state.replay.events || [])[Number(idx)] && !state.replayShowAll) {
+      state.replayShowAll = true;
+      renderBaseline();
+      body = byId('baselineBody');
+      row = body ? body.querySelector('[data-baseline-evrow="' + idx + '"]') : null;
+    }
+    if (!row) return;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (row.scrollIntoView) {
+      row.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    }
+    $$('#baselineBody .bas-ev.is-flash').forEach(function (el) { el.classList.remove('is-flash'); });
+    row.classList.add('is-flash');
+    setTimeout(function () { row.classList.remove('is-flash'); }, 1600);
+  }
+
   // ---------- 设置 ----------
 
   function currentSettings() {
     if (state.settings) return state.settings;
     if (state.snapshot && state.snapshot.settings) return state.snapshot.settings;
-    return { refresh_interval: 2, collect: { sensors: true, containers: true, smart: true, history: true } };
+    return {
+      refresh_interval: 2,
+      collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
+      watchlist: [], aliases: {}
+    };
   }
 
   function renderSettingsState() {
@@ -8828,7 +12259,9 @@
     }
     $$('.switch[data-collect]').forEach(function (sw) {
       var key = sw.dataset.collect;
-      var on = !(s.collect && s.collect[key] === false);
+      var on = key === 'wake_hdd'
+        ? !!(s.collect && s.collect.wake_hdd)
+        : !(s.collect && s.collect[key] === false);
       if (sw.classList.contains('on') !== on) sw.classList.toggle('on', on);
       sw.setAttribute('aria-checked', on ? 'true' : 'false');
       sw.title = state.admin === false ? '需要管理员权限才能修改' : '';
@@ -8838,7 +12271,23 @@
       btn.disabled = !local && state.admin === false;
       btn.title = (!local && state.admin === false) ? '需要管理员权限' : '';
     });
+    var prof = s.alert_profile === 'standard' ? 'standard' : 'quiet';
+    var profGroup = byId('setProfile');
+    if (profGroup) {
+      $$('.seg', profGroup).forEach(function (b) {
+        var on = (b.dataset.profile || 'quiet') === prof;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.disabled = state.admin === false;
+        b.title = state.admin === false ? '需要管理员权限才能修改' : '';
+      });
+      if (profileLens) {
+        var profActive = $('.seg.on', profGroup);
+        if (profActive && profileLens.current() !== profActive) profileLens.set(profActive, false);
+      }
+    }
     renderRuleEditor();
+    if (state.settingsPane === 'notify' && state.notify) renderNotify();
   }
 
   // ---------- 设置 · 数据占用（统计） ----------
@@ -8981,11 +12430,23 @@
       if (gh.bytes != null) note2 += '（分类合计 ' + fmtBytes(gh.bytes) + '）';
       return note2 + '。';
     }
+    if (scope === 'events') {
+      var se = dataStatsTable('events', 'system_events');
+      if (!se) return '';
+      return '当前有 ' + fmtRowCount(se.rows) + ' 条系统事件。';
+    }
+    if (scope === 'notify') {
+      var nl = dataStatsTable('notify', 'notify_log');
+      var nj = dataStatsTable('notify', 'notify_jobs');
+      if (!nl && !nj) return '';
+      return '当前有 ' + fmtRowCount(nl ? nl.rows : 0) + ' 条通知发送记录与 ' +
+        fmtRowCount(nj ? nj.rows : 0) + ' 条通知任务。';
+    }
     return '';
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.1.35');
+    setText('aboutVersion', ctx.snap.version || '0.6.4');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -8994,7 +12455,7 @@
     setText('aboutOsVal', osDisplayName(ctx.host));
     var osSub = ctx.host.fnos_version
       ? ('fnOS ' + ctx.host.fnos_version + ' · 底层 ' + (ctx.host.os_name || '—'))
-      : ('系统 ' + (ctx.host.os_name || '—'));
+      : '未读取到 fnOS 版本号';
     setText('aboutOs', osSub);
   }
 
@@ -9083,8 +12544,18 @@
     },
     history: {
       title: '清空历史采样', confirm: '清空历史采样', danger: true,
-      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零并从头开始。</p>' +
+      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史、进程历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零，进程历史曲线从头开始。</p>' +
         '<p>实时读数不受影响；执行后无法恢复。</p>'
+    },
+    events: {
+      title: '清空系统事件', confirm: '清空系统事件', danger: true,
+      html: '<p>将删除告警触发 / 恢复、系统重启与阵列状态变化的事件记录，「最近变化」会一并清空。</p>' +
+        '<p>不影响告警记录与历史采样；执行后无法恢复。</p>'
+    },
+    notify: {
+      title: '清空通知记录', confirm: '清空通知记录', danger: true,
+      html: '<p>将删除本机全部通知发送记录与待发送 / 已完成的通知任务（待发送任务被删除后不会再推送）。</p>' +
+        '<p>不影响告警记录、系统事件与已保存的渠道设置；执行后无法恢复。</p>'
     },
     reads: {
       title: '全部标为未读', confirm: '标为未读', danger: false,
@@ -9097,7 +12568,7 @@
     },
     defaults: {
       title: '恢复默认设置', confirm: '恢复默认', danger: false,
-      html: '<p>刷新频率恢复为每 2 秒，采集项全部开启，告警规则（阈值、持续、严重程度与启停）恢复默认值。</p>' +
+      html: '<p>刷新频率恢复为每 2 秒，提醒档位回到安静，采集项全部开启，关注列表与别名清空，告警规则（阈值、持续、严重程度、打扰方式与启停）恢复默认值。</p>' +
         '<p>告警记录与历史采样不会被删除。</p>'
     }
   };
@@ -9168,7 +12639,7 @@
         state.unreadCount = 0;
         state.unreadAt = Date.now();
         state.notifs = { items: [], total: 0, unread_count: 0, has_more: false };
-        clearHTMLCache(['alertRows', 'alertRules', 'worthRows']);
+        clearHTMLCache(['alertRows', 'alertRules']);
         if (state.snapshot && state.snapshot.alerts) {
           state.snapshot.alerts.attention = [];
           state.snapshot.alerts.worth = [];
@@ -9198,6 +12669,23 @@
         loadHistory(state.historyRange);
         nudgeSnapshot();
         showFlash('历史采样已清空，趋势图重新开始积累');
+      } else if (scope === 'events') {
+        if (state.snapshot && state.snapshot.judgment) state.snapshot.judgment.recent_changes = [];
+        nudgeSnapshot();
+        showFlash('系统事件已清空');
+      } else if (scope === 'notify') {
+        state.notifyLog = null;
+        state.notifyLogAt = 0;
+        state.notifyLogError = '';
+        if (state.notify) {
+          state.notify.pending_jobs = 0;
+          state.notify.total_jobs = 0;
+        }
+        if (settingsOpen && state.settingsPane === 'notify') {
+          renderNotify();
+          loadNotifyLog(true);
+        }
+        showFlash('通知记录已清空');
       } else if (scope === 'reads') {
         var un = (res && res.result && res.result.unread_count != null) ? Number(res.result.unread_count) : 0;
         state.unreadCount = Math.max(0, un);
@@ -9242,7 +12730,10 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         refresh_interval: 2,
-        collect: { sensors: true, containers: true, smart: true, history: true },
+        alert_profile: 'quiet',
+        collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
+        watchlist: [],
+        aliases: {},
         rule_overrides: {}
       })
     }).then(function (res) {
@@ -9260,6 +12751,834 @@
       if (err && err.status === 403) state.admin = false;
       renderSettingsState();
       showFlash((err && err.message) || '恢复默认失败');
+    });
+  }
+
+  // ---------- 设置 · 通知（外部渠道，0.3.0） ----------
+
+  function notifyChannelLabel(ch) {
+    var labels = (state.notify && state.notify.labels && state.notify.labels.channels) || null;
+    if (labels && labels[ch]) return labels[ch];
+    if (ch === 'feishu') return '飞书机器人';
+    if (ch === 'email') return '邮件';
+    if (ch === 'webhook') return '通用 Webhook';
+    return ch || '';
+  }
+
+  function notifyBaseDraft() {
+    var n = state.notify || {};
+    var ch = n.channels || {};
+    var fe = ch.feishu || {};
+    var em = ch.email || {};
+    var wh = ch.webhook || {};
+    return {
+      min_severity: n.min_severity || 'severe',
+      recovered: n.recovered !== false,
+      channels: {
+        feishu: { enabled: !!fe.enabled },
+        email: {
+          enabled: !!em.enabled,
+          host: em.host || '',
+          port: em.port || 465,
+          security: em.security === 'starttls' ? 'starttls' : 'ssl',
+          sender: em.sender || '',
+          recipients: em.recipients || ''
+        },
+        webhook: { enabled: !!wh.enabled }
+      },
+      secrets: {
+        feishu: { webhook_url: '', secret: '' },
+        email: { username: '', password: '' },
+        webhook: { url: '', secret: '' }
+      }
+    };
+  }
+
+  function notifyDraft() {
+    if (!state.notifyDraft) state.notifyDraft = notifyBaseDraft();
+    return state.notifyDraft;
+  }
+
+  // 常用邮箱 SMTP 预设：只负责填入服务器 / 端口 / 加密方式，账号与密码仍需用户填写
+  var EMAIL_PRESETS = {
+    qq: { label: 'QQ 邮箱', host: 'smtp.qq.com', port: 465, security: 'ssl' },
+    '163': { label: '网易 163 邮箱', host: 'smtp.163.com', port: 465, security: 'ssl' },
+    '126': { label: '网易 126 邮箱', host: 'smtp.126.com', port: 465, security: 'ssl' },
+    gmail: { label: 'Gmail', host: 'smtp.gmail.com', port: 587, security: 'starttls' },
+    icloud: { label: 'iCloud 邮箱', host: 'smtp.mail.me.com', port: 587, security: 'starttls' },
+    outlook: { label: 'Outlook / Microsoft 365', host: 'smtp.office365.com', port: 587, security: 'starttls' },
+    exmail: { label: '腾讯企业邮箱', host: 'smtp.exmail.qq.com', port: 465, security: 'ssl' },
+    aliyun: { label: '阿里企业邮箱', host: 'smtp.qiye.aliyun.com', port: 465, security: 'ssl' }
+  };
+  var EMAIL_PRESET_ORDER = ['custom', 'qq', '163', '126', 'gmail', 'icloud', 'outlook', 'exmail', 'aliyun'];
+
+  function emailPresetKey(host) {
+    var h = String(host || '').trim().toLowerCase();
+    if (!h) return 'custom';
+    for (var k in EMAIL_PRESETS) {
+      if (Object.prototype.hasOwnProperty.call(EMAIL_PRESETS, k) && EMAIL_PRESETS[k].host === h) return k;
+    }
+    return 'custom';
+  }
+
+  function applyEmailPreset(key) {
+    applyFormToDraft();
+    var d = notifyDraft();
+    if (!d.channels.email) d.channels.email = {};
+    if (key === 'custom') {
+      // 其他邮箱：原本就是手动填写的服务器时不覆盖；从预设切过来时清空服务器回到手动填写
+      if (emailPresetKey(d.channels.email.host) === 'custom') return;
+      d.channels.email.host = '';
+      d.channels.email.port = 465;
+      d.channels.email.security = 'ssl';
+    } else if (EMAIL_PRESETS[key]) {
+      d.channels.email.host = EMAIL_PRESETS[key].host;
+      d.channels.email.port = EMAIL_PRESETS[key].port;
+      d.channels.email.security = EMAIL_PRESETS[key].security;
+    } else {
+      return;
+    }
+    markNotifyDirty();
+    renderNotify(true);
+    saveNotify();
+  }
+
+  function applyFormToDraft() {
+    var d = notifyDraft();
+    var host = byId('notifyBody');
+    if (!host) return d;
+    var sev = $('#notifySev .rseg-btn.on', host);
+    if (sev && sev.dataset.notifySev) d.min_severity = sev.dataset.notifySev;
+    var rec = $('[data-notify-recovered]', host);
+    if (rec) d.recovered = rec.classList.contains('on');
+    $$('[data-notify-enabled]', host).forEach(function (sw) {
+      var k = sw.dataset.notifyEnabled;
+      if (d.channels[k]) d.channels[k].enabled = sw.classList.contains('on');
+    });
+    $$('[data-notify-input]', host).forEach(function (el) {
+      var path = el.dataset.notifyInput || '';
+      var parts = path.split('.');
+      if (parts.length !== 3) return;
+      var grp = parts[0], ch = parts[1], fld = parts[2];
+      if (grp === 'channels' && d.channels[ch]) {
+        if (fld === 'port') d.channels[ch].port = Number(el.value) || 0;
+        else d.channels[ch][fld] = el.value;
+      } else if (grp === 'secrets' && d.secrets[ch]) {
+        d.secrets[ch][fld] = el.value;
+      }
+    });
+    return d;
+  }
+
+  function setNotifyState(text, isErr) {
+    var el = byId('notifyState');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('is-err', !!isErr);
+  }
+
+  function markNotifyDirty() {
+    state.notifyDirty = true;
+    notifySaveRev++;
+    setNotifyState('修改后自动保存', false);
+  }
+
+  function notifyFlushWaiters(ok, err) {
+    var waiters = notifySaveWaiters;
+    notifySaveWaiters = [];
+    waiters.forEach(function (w) {
+      if (ok) w.resolve();
+      else w.reject(err || new Error('保存失败'));
+    });
+  }
+
+  function ensureNotifySaved() {
+    if (state.admin === false) return Promise.resolve();
+    if (!state.notifyDirty && !notifySaveBusy && !notifySaveQueued) return Promise.resolve();
+    return new Promise(function (resolve, reject) {
+      notifySaveWaiters.push({ resolve: resolve, reject: reject });
+      applyFormToDraft();
+      if (!notifySaveBusy) saveNotify();
+      else notifySaveQueued = true;
+    });
+  }
+
+  function loadNotify(force) {
+    if (!force && state.notify && !state.notifyError && (Date.now() - state.notifyAt) < 15000) {
+      renderNotify();
+      return;
+    }
+    if (state.notifyLoading) return;
+    state.notifyLoading = true;
+    state.notifyError = '';
+    if (!state.notify) renderNotify();
+    api('api/notify').then(function (res) {
+      state.notifyLoading = false;
+      state.notify = res;
+      state.notifyAt = Date.now();
+      state.notifyError = '';
+      if (res && res.admin === false) state.admin = false;
+      if (!state.notifyDirty) state.notifyDraft = null;
+      renderNotify();
+      if (res && res.admin) loadNotifyLog(force);
+    }).catch(function (err) {
+      state.notifyLoading = false;
+      state.notifyError = (err && err.message) || '请求失败';
+      renderNotify();
+    });
+  }
+
+  var NOTIFY_LOG_PAGE = 20;
+
+  function loadNotifyLog(force, append) {
+    if (state.notifyLogLoading) return;
+    var prev = state.notifyLog;
+    if (!append && !force && prev && (Date.now() - state.notifyLogAt) < 10000) {
+      renderNotifyLog();
+      return;
+    }
+    var offset = append && prev ? (prev.items || []).length : 0;
+    state.notifyLogLoading = true;
+    state.notifyLogLoadingMore = !!append;
+    state.notifyLogError = '';
+    renderNotifyLog();
+    api('api/notify/log?limit=' + NOTIFY_LOG_PAGE + '&offset=' + offset).then(function (res) {
+      state.notifyLogLoading = false;
+      state.notifyLogLoadingMore = false;
+      if (append && prev) {
+        var merged = (prev.items || []).slice();
+        ((res && res.items) || []).forEach(function (it) { merged.push(it); });
+        var total = (res && res.total != null) ? Number(res.total) : merged.length;
+        state.notifyLog = {
+          items: merged,
+          total: total,
+          offset: 0,
+          limit: NOTIFY_LOG_PAGE,
+          has_more: merged.length < total,
+          retention_days: res && res.retention_days,
+          max_rows: res && res.max_rows
+        };
+      } else {
+        state.notifyLog = res;
+      }
+      state.notifyLogAt = Date.now();
+      state.notifyLogError = '';
+      renderNotifyLog();
+    }).catch(function (err) {
+      state.notifyLogLoading = false;
+      state.notifyLogLoadingMore = false;
+      state.notifyLogError = (err && err.message) || '请求失败';
+      renderNotifyLog();
+    });
+  }
+
+  function renderNotifyLog() {
+    var host = byId('notifyLog');
+    if (!host) return;
+    var html = '';
+    var lg = state.notifyLog;
+    var totalEl = byId('notifyLogTotal');
+    if (totalEl) totalEl.textContent = (lg && lg.total != null) ? ('共 ' + Number(lg.total) + ' 条') : '';
+    if (!lg) {
+      if (state.notifyLogError) {
+        html = '<div class="data-err"><span>读取发送记录失败：' + esc(state.notifyLogError) + '</span>' +
+          '<button type="button" class="sbtn" data-notify-log-refresh="1">重试</button></div>';
+      } else {
+        html = '<div class="gh-empty">正在读取发送记录…</div>';
+      }
+    } else {
+      if (state.notifyLogError) {
+        html += '<div class="data-err"><span>更新失败：' + esc(state.notifyLogError) + '，显示的是上一次结果</span>' +
+          '<button type="button" class="sbtn" data-notify-log-refresh="1">重试</button></div>';
+      }
+      var items = lg.items || [];
+      if (!items.length) {
+        html += '<div class="gh-empty">暂无发送记录。</div>';
+      } else {
+        items.forEach(function (it) {
+          var head = (it.channel_label || notifyChannelLabel(it.channel)) + ' · ' +
+            (it.action_label || it.action || '') + ' · ' + (it.title || '');
+          var sub = it.kind === 'test'
+            ? ((it.subject || '') + (it.error ? (it.subject ? ' · ' : '') + it.error : ''))
+            : ((it.kind_label || '告警') + (it.subject ? ' · ' + it.subject : '') +
+              (it.error ? ' · ' + it.error : ''));
+          html += '<div class="nlog-row">' +
+            '<span class="' + (it.ok ? 'nlog-ok' : 'nlog-fail') + '">' + (it.ok ? '成功' : '失败') + '</span>' +
+            '<div class="nlog-main"><b>' + esc(head) + '</b><span>' + esc(sub) + '</span></div>' +
+            '<span class="nlog-time">' + esc(fmtDateTime(it.ts)) + '</span>' +
+            '</div>';
+        });
+        var total = lg.total != null ? Number(lg.total) : items.length;
+        if (items.length < total) {
+          var left = total - items.length;
+          html += '<button type="button" class="sbtn nlog-more" data-notify-log-more="1"' +
+            (state.notifyLogLoadingMore ? ' disabled' : '') + '>' +
+            (state.notifyLogLoadingMore ? '正在加载…' : '加载更多（还有 ' + left + ' 条）') + '</button>';
+        }
+      }
+    }
+    if (host._html !== html) {
+      host._html = html;
+      host.innerHTML = html;
+    }
+  }
+
+  function renderNotify(force) {
+    var host = byId('notifyBody');
+    if (!host) return;
+    // 正在编辑时绝不整块重建表单，避免 2 秒轮询吞掉输入与焦点
+    if (!force && state.notifyDirty && host._built) {
+      renderNotifyLog();
+      return;
+    }
+    var html = '';
+    if (!state.notify) {
+      if (state.notifyError) {
+        html = '<div class="data-err"><span>读取通知设置失败：' + esc(state.notifyError) + '</span>' +
+          '<button type="button" class="sbtn" data-notify-retry="1">重试</button></div>';
+      } else {
+        html = '<div class="gh-empty">正在读取通知设置…</div>';
+      }
+      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      return;
+    }
+    if (!state.notify.admin) {
+      html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道。</div>';
+      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      return;
+    }
+    var n = state.notify;
+    var d = notifyDraft();
+    var chans = n.channels || {};
+    var fe = chans.feishu || {};
+    var em = chans.email || {};
+    var wh = chans.webhook || {};
+    if (state.notifyError) {
+      html += '<div class="data-err"><span>读取通知设置失败：' + esc(state.notifyError) + '</span>' +
+        '<button type="button" class="sbtn" data-notify-retry="1">重试</button></div>';
+    }
+    var sevLabels = { critical: '仅故障', severe: '故障与严重', warning: '全部告警' };
+    var sevBtns = ['critical', 'severe', 'warning'].map(function (k) {
+      var on = (d.min_severity || 'severe') === k;
+      return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" role="radio" aria-checked="' +
+        (on ? 'true' : 'false') + '" data-notify-sev="' + k + '">' + esc(sevLabels[k]) + '</button>';
+    }).join('');
+    function sw(attr, on, label) {
+      return '<button type="button" class="switch' + (on ? ' on' : '') + '" role="switch" aria-checked="' +
+        (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '" ' + attr + '></button>';
+    }
+    function field(label, inputHtml, wide) {
+      return '<label class="nfield' + (wide ? ' nwide' : '') + '"><span>' + esc(label) + '</span>' +
+        inputHtml + '</label>';
+    }
+    function inputBox(type, path, val, ph, extra) {
+      return '<span class="rinput"><input type="' + type + '" data-notify-input="' + path + '" value="' +
+        esc(val == null ? '' : String(val)) + '" placeholder="' + esc(ph || '') + '" ' +
+        (extra || '') + '></span>';
+    }
+    function pill(configured) {
+      return '<span class="pill ' + (configured ? 'ok' : 'no') + '"><i></i>' +
+        (configured ? '已配置' : '未配置') + '</span>';
+    }
+    html += '<div class="nblock">' +
+      '<div class="nrow rseg-row">' +
+        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）；只记录模式的告警不会推送。</span></div>' +
+        '<div class="rseg" id="notifySev" role="radiogroup" aria-label="推送级别">' + sevBtns + '</div>' +
+      '</div>' +
+      '<div class="nrow">' +
+        '<div class="st"><b>恢复时通知</b><span>告警恢复时也向已开启的渠道发送一条恢复通知。</span></div>' +
+        sw('data-notify-recovered="1"', d.recovered !== false, '恢复时通知') +
+      '</div>' +
+      '</div>';
+    // 飞书机器人：一键授权连接为主，群机器人 Webhook 收进折叠区（默认收起）
+    var fa = state.feishuAuth || null;
+    var feConnected = !!fe.app_set;
+    var feAuthActive = !!(fa && (fa.status === 'starting' || fa.status === 'pending'));
+    var feAuthFailed = !!(fa && (fa.status === 'denied' || fa.status === 'expired' || fa.status === 'error'));
+    var feAuthHtml = '';
+    if (fa && fa.status === 'starting') {
+      feAuthHtml = '<div class="fauth is-wait" role="status"><div class="fauth-head">' +
+        '<span class="fauth-spin" aria-hidden="true"></span><b>正在生成授权链接…</b></div></div>';
+    } else if (fa && fa.status === 'pending') {
+      var authUrl = fa.verification_uri_complete || '';
+      var mins = fa.expires_in ? Math.max(1, Math.ceil(Number(fa.expires_in) / 60)) : 5;
+      feAuthHtml = '<div class="fauth is-wait" role="status">' +
+        '<div class="fauth-head"><span class="fauth-spin" aria-hidden="true"></span><b>等待在飞书中确认授权…</b></div>' +
+        '<div class="fauth-urlbox">' +
+          '<input type="text" class="fauth-url" readonly value="' + esc(authUrl) + '" aria-label="飞书授权链接" data-feishu-auth-url="1">' +
+          '<button type="button" class="sbtn primary" data-feishu-auth-copy="1">复制链接</button>' +
+        '</div>' +
+        '<div class="fauth-link">' +
+          '<a class="sbtn fauth-open" href="' + esc(authUrl) + '" target="_blank" rel="noopener noreferrer" data-feishu-auth-open="1">打开飞书授权页</a>' +
+          '<button type="button" class="sbtn" data-feishu-auth-cancel="1">取消</button>' +
+        '</div>' +
+        '<span class="fauth-hint">推荐在电脑直接打开；NAS 上不方便打开时，复制上面的链接发到手机或另一台电脑打开，在飞书里确认后会自动完成绑定，无需手动填写 App ID / Secret。链接约 ' +
+        mins + ' 分钟内有效' + (fa.error ? ' · ' + esc(fa.error) : '') + '。</span>' +
+        '</div>';
+    } else if (feAuthFailed) {
+      feAuthHtml = '<div class="fauth is-err" role="alert">' +
+        '<span>' + esc(fa.error || '飞书授权未完成') + '</span>' +
+        '<button type="button" class="sbtn" data-feishu-auth-start="1">重新发起授权</button></div>';
+    }
+    var feIntro = '';
+    if (feConnected) {
+      feIntro = '<div class="fauth is-ok"><span class="pill ok"><i></i>已授权</span>' +
+        '<span>已通过飞书一键授权连接' + (fe.brand === 'lark' ? '（Lark 国际版）' : '') +
+        '，通知会发送到授权账号的飞书私聊。</span>' +
+        '<button type="button" class="sbtn" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>重新授权</button>' +
+        '</div>';
+    } else if (!feAuthActive && !feAuthFailed) {
+      feIntro = '<div class="fauth-intro">' +
+        '<span>点一下生成飞书授权链接，在飞书里确认后自动创建应用机器人并连接；可复制链接到手机或另一台设备打开，无需填写 App ID / Secret。</span>' +
+        '<button type="button" class="sbtn primary" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>' +
+        (state.feishuBusy ? '正在生成链接…' : '一键授权飞书') + '</button></div>';
+    }
+    html += '<div class="ncard' + (d.channels.feishu.enabled ? '' : ' is-off') + '">' +
+      '<div class="ncard-head">' +
+        '<div class="ncard-title"><b>飞书机器人</b><span>' +
+        (feConnected ? '已通过飞书一键授权连接，通知发送到授权账号的飞书私聊；也可以用群机器人 Webhook 发送到群聊。'
+          : '通过飞书一键授权连接，通知发送到你的飞书私聊；也可以用群机器人 Webhook 发送到群聊。') + '</span></div>' +
+        pill(!!fe.configured) +
+        '<span class="ncard-sw">启用' + sw('data-notify-enabled="feishu"', !!d.channels.feishu.enabled, '启用飞书机器人') + '</span>' +
+      '</div>' +
+      feIntro + feAuthHtml +
+      '<details class="nadv"' + (fe.webhook_url_set ? ' open' : '') + '>' +
+        '<summary>群机器人 Webhook 接入</summary>' +
+        '<ol class="nguide">' +
+          '<li>在飞书群聊右上角打开「设置 → 群机器人 → 添加机器人」，选择「自定义机器人」并加入群聊。</li>' +
+          '<li>复制生成的 Webhook 地址；如果开启了签名校验，同时复制签名密钥（用关键词校验时，关键词可填「脉搏」或「Maibo」）。</li>' +
+          '<li>粘贴到下方并保存，点「发送测试」确认群里收到消息。</li>' +
+        '</ol>' +
+        '<p class="ndoc"><a href="https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot" target="_blank" rel="noopener noreferrer">飞书官方文档：自定义机器人使用指南</a></p>' +
+        '<div class="nfields">' +
+          field('Webhook 地址', inputBox('url', 'secrets.feishu.webhook_url', d.secrets.feishu.webhook_url,
+            (fe.webhook_url_set ? '已保存，留空保持不变' : 'https://open.feishu.cn/open-apis/bot/v2/hook/…'),
+            'autocomplete="off" spellcheck="false"'), true) +
+          field('签名密钥（可选）', inputBox('password', 'secrets.feishu.secret', d.secrets.feishu.secret,
+            (fe.secret_set ? '已保存，留空保持不变' : '未设置签名校验'), 'autocomplete="new-password"'), true) +
+        '</div>' +
+      '</details>' +
+      '<div class="nfoot"><span class="nhint">已一键授权时通过飞书私聊发送到授权账号；清除凭据后改用群机器人 Webhook 发送到群聊。保存后地址与密钥不再回显。</span>' +
+        '<button type="button" class="sbtn" data-notify-test="feishu"' + (fe.configured ? '' : ' disabled') + '>发送测试</button>' +
+        '<button type="button" class="sbtn" data-notify-clear-secret="feishu"' + ((fe.webhook_url_set || fe.secret_set || fe.app_set) ? '' : ' disabled') + '>清除凭据</button>' +
+      '</div>' +
+      '</div>';
+    // 邮件 SMTP：常用邮箱预设 + 手动填写（其他邮箱）
+    var sec = d.channels.email.security === 'starttls' ? 'starttls' : 'ssl';
+    var secSelect = '<span class="rinput"><select data-notify-input="channels.email.security">' +
+      '<option value="ssl"' + (sec === 'ssl' ? ' selected' : '') + '>SSL/TLS</option>' +
+      '<option value="starttls"' + (sec === 'starttls' ? ' selected' : '') + '>STARTTLS</option>' +
+      '</select></span>';
+    var presetKey = emailPresetKey(d.channels.email.host);
+    var presetOpts = EMAIL_PRESET_ORDER.map(function (k) {
+      var label = k === 'custom' ? '其他邮箱（手动填写）' : EMAIL_PRESETS[k].label;
+      return '<option value="' + esc(k) + '"' + (presetKey === k ? ' selected' : '') + '>' + esc(label) + '</option>';
+    }).join('');
+    var presetSelect = '<span class="rinput"><select data-notify-email-preset="1" aria-label="常用邮箱">' +
+      presetOpts + '</select></span>';
+    html += '<div class="ncard' + (d.channels.email.enabled ? '' : ' is-off') + '">' +
+      '<div class="ncard-head">' +
+        '<div class="ncard-title"><b>邮件</b><span>通过 SMTP 发送到指定收件人；邮件带 HTML 排版与纯文本版本，不加载外部图片。先选常用邮箱自动填入服务器，或选「其他邮箱」手动填写。</span></div>' +
+        pill(!!em.configured) +
+        '<span class="ncard-sw">启用' + sw('data-notify-enabled="email"', !!d.channels.email.enabled, '启用邮件通知') + '</span>' +
+      '</div>' +
+      '<div class="nfields">' +
+        field('常用邮箱', presetSelect) +
+        field('加密方式', secSelect) +
+        field('SMTP 服务器', inputBox('text', 'channels.email.host', d.channels.email.host, '如 smtp.example.com', 'autocomplete="off" spellcheck="false"')) +
+        field('端口', inputBox('number', 'channels.email.port', d.channels.email.port, '465', 'min="1" max="65535" inputmode="numeric"')) +
+        field('发件人', inputBox('email', 'channels.email.sender', d.channels.email.sender, 'from@example.com', 'autocomplete="off" spellcheck="false"')) +
+        field('收件人', inputBox('text', 'channels.email.recipients', d.channels.email.recipients, '多个地址用逗号分隔，最多 10 个', 'autocomplete="off" spellcheck="false"')) +
+        field('SMTP 账号（可选）', inputBox('text', 'secrets.email.username', d.secrets.email.username,
+          (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="off" spellcheck="false"')) +
+        field('SMTP 密码 / 授权码（可选）', inputBox('password', 'secrets.email.password', d.secrets.email.password,
+          (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="new-password"')) +
+        '<p class="nnote">选择常用邮箱只会填入服务器、端口与加密方式，可按需修改；QQ / 163 / 126 等通常填写授权码而不是登录密码，Gmail / iCloud 需应用专用密码。</p>' +
+      '</div>' +
+      '<div class="nfoot"><span class="nhint">SSL/TLS 通常为 465 端口，STARTTLS 通常为 587；账号与密码需同时填写或同时留空。</span>' +
+        '<button type="button" class="sbtn" data-notify-test="email"' + (em.configured ? '' : ' disabled') + '>发送测试</button>' +
+        '<button type="button" class="sbtn" data-notify-clear-secret="email"' + (em.auth_set ? '' : ' disabled') + '>清除账号密码</button>' +
+      '</div>' +
+      '</div>';
+    // 通用 Webhook
+    html += '<div class="ncard' + (d.channels.webhook.enabled ? '' : ' is-off') + '">' +
+      '<div class="ncard-head">' +
+        '<div class="ncard-title"><b>通用 Webhook</b><span>向指定地址 POST JSON；使用通用 JSON 事件格式，不绑定具体平台，可加 HMAC-SHA256 签名（X-Maibo-Signature）。</span></div>' +
+        pill(!!wh.configured) +
+        '<span class="ncard-sw">启用' + sw('data-notify-enabled="webhook"', !!d.channels.webhook.enabled, '启用通用 Webhook') + '</span>' +
+      '</div>' +
+      '<div class="nfields">' +
+        field('Webhook 地址', inputBox('url', 'secrets.webhook.url', d.secrets.webhook.url,
+          (wh.url_set ? '已保存，留空保持不变' : 'https://example.com/hook'), 'autocomplete="off" spellcheck="false"'), true) +
+        field('签名密钥（可选）', inputBox('password', 'secrets.webhook.secret', d.secrets.webhook.secret,
+          (wh.secret_set ? '已保存，留空保持不变' : '设置后请求带 X-Maibo-Signature'), 'autocomplete="new-password"'), true) +
+      '</div>' +
+      '<details class="nadv"' + (wh.url_set ? ' open' : '') + '>' +
+        '<summary>接入说明与请求示例</summary>' +
+        '<ol class="nguide">' +
+          '<li>接收端提供一个可公开访问的 HTTPS 地址并接受 <code>POST</code>，请求头 <code>Content-Type: application/json</code>。</li>' +
+          '<li>返回任意 <code>2xx</code> 即视为成功；失败或超时（10 秒）最多尝试 3 次，退避 60 秒 / 5 分钟。</li>' +
+          '<li>填写签名密钥后，每个请求带 <code>X-Maibo-Signature: sha256=&lt;HMAC-SHA256(密钥, 原始请求体)&gt;</code>，接收端可用同一密钥按原始请求体计算比对。</li>' +
+          '<li>请求头还带 <code>X-Maibo-Event</code>（如 <code>alert_trigger</code> / <code>alert_recover</code> / <code>test</code>）；保存后点「发送测试」可立即验证。</li>' +
+          '<li>请求体为通用 JSON 事件；如果目标平台需要专属消息格式（例如企业微信 Markdown），在接收端自行转换即可。</li>' +
+        '</ol>' +
+        '<pre class="ncode">' +
+        '{\n' +
+        '  "source": "maibo",\n' +
+        '  "version": "0.6.4",\n' +
+        '  "event": "alert_trigger",\n' +
+        '  "event_label": "告警触发",\n' +
+        '  "kind": "alert",\n' +
+        '  "kind_label": "告警",\n' +
+        '  "event_id": 128,\n' +
+        '  "severity": "critical",\n' +
+        '  "severity_label": "故障",\n' +
+        '  "title": "CPU 温度过高",\n' +
+        '  "subject": "CPU 温度",\n' +
+        '  "detail": "当前 86°C，连续 3 次超过 85°C",\n' +
+        '  "triggered_at": 1760000000,\n' +
+        '  "sent_at": 1760000001,\n' +
+        '  "text": "【脉搏 Maibo】告警触发\\nCPU 温度过高\\n对象：CPU 温度\\n…"\n' +
+        '}' +
+        '</pre>' +
+      '</details>' +
+      '<div class="nfoot"><span class="nhint">请求体包含来源、版本、事件类型与中文标签、严重程度、标题、对象、详情与纯文本摘要。</span>' +
+        '<button type="button" class="sbtn" data-notify-test="webhook"' + (wh.configured ? '' : ' disabled') + '>发送测试</button>' +
+        '<button type="button" class="sbtn" data-notify-clear-secret="webhook"' + ((wh.url_set || wh.secret_set) ? '' : ' disabled') + '>清除凭据</button>' +
+      '</div>' +
+      '</div>';
+    html += '<div class="notify-actions">' +
+      '<span class="rulehint" id="notifyState" role="status" aria-live="polite">' +
+      (state.notifySaving ? '正在保存…' : '修改后自动保存') + '</span>' +
+      '</div>';
+    html += '<div class="nlogsec">' +
+      '<div class="nlog-head"><h3 class="ssh">最近发送记录 <span class="nlog-total" id="notifyLogTotal"></span></h3>' +
+      '<button type="button" class="sbtn" data-notify-log-refresh="1">刷新</button></div>' +
+      '<div id="notifyLog" class="nlog"></div>' +
+      '<p class="datanote">发送记录保留近 1 年、最多 1000 条，每次加载 20 条；已完成任务保留 30 天；发送失败最多尝试 ' +
+      Number(n.max_attempts || 3) + ' 次（退避 60 秒 / 5 分钟）。当前待发送 ' +
+      Number(n.pending_jobs || 0) + ' 条；告警详情里也能看到该条告警的外发记录。</p>' +
+      '</div>';
+    if (!force && host._built && host._html === html) {
+      renderNotifyLog();
+      return;
+    }
+    host._html = html;
+    host._built = true;
+    host.innerHTML = html;
+    renderNotifyLog();
+  }
+
+  function saveNotify(opts) {
+    opts = opts || {};
+    if (state.admin === false) {
+      showFlash('需要管理员权限才能配置通知');
+      return;
+    }
+    if (notifySaveBusy) {
+      notifySaveQueued = true;
+      if (opts.rollback) notifySaveRollback = true;
+      return;
+    }
+    var d = notifyDraft();
+    var port = Number(d.channels.email.port);
+    if (!port || port < 1 || port > 65535) {
+      var portMsg = '邮件端口需在 1–65535 之间';
+      if (opts.rollback) {
+        state.notifyDraft = null;
+        state.notifyDirty = false;
+        notifySaveRev++;
+        renderNotify(true);
+      }
+      setNotifyState(portMsg, true);
+      showFlash(portMsg);
+      notifyFlushWaiters(false, new Error(portMsg));
+      return;
+    }
+    var payload = {
+      config: {
+        min_severity: d.min_severity || 'severe',
+        recovered: d.recovered !== false,
+        channels: {
+          feishu: { enabled: !!d.channels.feishu.enabled },
+          email: {
+            enabled: !!d.channels.email.enabled,
+            host: d.channels.email.host || '',
+            port: port,
+            security: d.channels.email.security === 'starttls' ? 'starttls' : 'ssl',
+            sender: d.channels.email.sender || '',
+            recipients: d.channels.email.recipients || ''
+          },
+          webhook: { enabled: !!d.channels.webhook.enabled }
+        }
+      },
+      secrets: {
+        feishu: {
+          webhook_url: d.secrets.feishu.webhook_url || '',
+          secret: d.secrets.feishu.secret || ''
+        },
+        email: {
+          username: d.secrets.email.username || '',
+          password: d.secrets.email.password || ''
+        },
+        webhook: {
+          url: d.secrets.webhook.url || '',
+          secret: d.secrets.webhook.secret || ''
+        }
+      }
+    };
+    notifySaveBusy = true;
+    state.notifySaving = true;
+    notifySaveQueued = false;
+    if (opts.rollback) notifySaveRollback = true;
+    var rollbackThis = notifySaveRollback;
+    notifySaveRollback = false;
+    var rev = notifySaveRev;
+    setNotifyState('正在保存…', false);
+    api('api/notify', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      notifySaveBusy = false;
+      state.notifySaving = false;
+      state.notify = res || state.notify;
+      state.notifyAt = Date.now();
+      state.notifyError = '';
+      if (res && res.admin !== undefined) state.admin = !!res.admin;
+      if (notifySaveQueued) {
+        notifySaveQueued = false;
+        state.notifyDirty = true;
+        saveNotify();
+        return;
+      }
+      if (rev !== notifySaveRev) {
+        // 保存期间继续输入：保留草稿，等失焦 / 回车再保存，不打断输入
+        setNotifyState('修改后自动保存', false);
+        return;
+      }
+      state.notifyDirty = false;
+      state.notifyDraft = null;
+      renderNotify(true);
+      setNotifyState('已保存', false);
+      notifyFlushWaiters(true);
+      loadNotifyLog(true);
+      showFlash('通知设置已保存');
+    }).catch(function (err) {
+      notifySaveBusy = false;
+      state.notifySaving = false;
+      notifySaveQueued = false;
+      var msg = (err && err.message) || '保存失败';
+      if (err && err.status === 403) state.admin = false;
+      if (rollbackThis) {
+        state.notifyDraft = null;
+        state.notifyDirty = false;
+        notifySaveRev++;
+        renderNotify(true);
+        setNotifyState(msg, true);
+      } else {
+        setNotifyState('保存失败：' + msg, true);
+      }
+      notifyFlushWaiters(false, err || new Error(msg));
+      showFlash(msg);
+    });
+  }
+
+  function testNotify(btn, channel) {
+    if (state.admin === false) {
+      showFlash('需要管理员权限才能配置通知');
+      return;
+    }
+    if (btn.disabled) return;
+    if (state.notifyDirty || notifySaveBusy || notifySaveQueued) {
+      var waitOld = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+      ensureNotifySaved().then(function () {
+        var live = $('#notifyBody [data-notify-test="' + channel + '"]');
+        if (live && live !== btn) {
+          btn = live;
+        } else {
+          btn.disabled = false;
+          btn.textContent = waitOld;
+        }
+        if (!btn.disabled) testNotify(btn, channel);
+      }).catch(function () {
+        var live = $('#notifyBody [data-notify-test="' + channel + '"]');
+        if (live && live !== btn) return;
+        btn.disabled = false;
+        btn.textContent = waitOld;
+      });
+      return;
+    }
+    btn.disabled = true;
+    var old = btn.textContent;
+    btn.textContent = '发送中…';
+    api('api/notify/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: channel }),
+      timeout: 30000
+    }).then(function (res) {
+      btn.disabled = false;
+      btn.textContent = old;
+      if (res && res.ok) {
+        doneMark(btn, '已发送');
+        showFlash('测试消息已发送到' + notifyChannelLabel(channel));
+      } else {
+        showFlash('测试发送失败：' + ((res && res.error) || '未知错误'));
+      }
+      loadNotifyLog(true);
+    }).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = old;
+      if (err && err.status === 403) state.admin = false;
+      showFlash((err && err.message) || '测试发送失败');
+    });
+  }
+
+  // ---------- 飞书一键授权（设备流；前端只与本机服务通信） ----------
+
+  function stopFeishuPolling() {
+    feishuPollToken++;
+    if (feishuPollTimer) { clearTimeout(feishuPollTimer); feishuPollTimer = 0; }
+  }
+
+  function startFeishuAuth() {
+    if (state.admin === false) { showFlash('需要管理员权限才能配置通知'); return; }
+    if (state.feishuBusy) return;
+    if (state.notifyDirty || notifySaveBusy || notifySaveQueued) {
+      ensureNotifySaved().then(function () { startFeishuAuth(); }).catch(function () {});
+      return;
+    }
+    state.feishuBusy = true;
+    state.feishuAuth = { status: 'starting' };
+    renderNotify(true);
+    api('api/notify/feishu/auth/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      timeout: 30000
+    }).then(function (res) {
+      state.feishuBusy = false;
+      state.feishuAuth = {
+        status: 'pending',
+        verification_uri_complete: res.verification_uri_complete || '',
+        user_code: res.user_code || '',
+        expires_in: res.expires_in || 300,
+        interval: res.interval || 5
+      };
+      renderNotify(true);
+      startFeishuPolling();
+    }).catch(function (err) {
+      state.feishuBusy = false;
+      state.feishuAuth = { status: 'error', error: (err && err.message) || '发起授权失败' };
+      renderNotify(true);
+    });
+  }
+
+  function startFeishuPolling() {
+    stopFeishuPolling();
+    var token = feishuPollToken;
+    function schedule(ms) {
+      if (token !== feishuPollToken) return;
+      feishuPollTimer = setTimeout(tick, Math.max(1500, ms || 5000));
+    }
+    function tick() {
+      if (token !== feishuPollToken) return;
+      if (!state.feishuAuth || state.feishuAuth.status !== 'pending') return;
+      api('api/notify/feishu/auth/status', { timeout: 20000 }).then(function (res) {
+        if (token !== feishuPollToken) return;
+        if (!state.feishuAuth || state.feishuAuth.status !== 'pending') return;
+        var st = res && res.status;
+        if (st === 'success') {
+          stopFeishuPolling();
+          state.feishuAuth = null;
+          state.feishuBusy = false;
+          showFlash('飞书已授权并开启通知');
+          loadNotify(true);
+          return;
+        }
+        if (st === 'pending') {
+          if (res.error && !state.notifyDirty) {
+            state.feishuAuth.error = res.error;
+            renderNotify(true);
+          }
+          schedule(Math.max(2000, Number(res.interval || 5) * 1000));
+          return;
+        }
+        if (st === 'denied' || st === 'expired' || st === 'error' || st === 'idle') {
+          stopFeishuPolling();
+          state.feishuAuth = {
+            status: st === 'idle' ? 'error' : st,
+            error: (res && res.error) || (st === 'idle' ? '授权会话已失效，请重新发起' : '飞书授权未完成')
+          };
+          renderNotify(true);
+          return;
+        }
+        schedule(5000);
+      }).catch(function (err) {
+        if (token !== feishuPollToken) return;
+        if (!state.feishuAuth || state.feishuAuth.status !== 'pending') return;
+        if (!state.notifyDirty) {
+          state.feishuAuth.error = (err && err.message) || '查询授权状态失败，正在重试';
+          renderNotify(true);
+        }
+        schedule(5000);
+      });
+    }
+    var first = Math.max(2, Number((state.feishuAuth && state.feishuAuth.interval) || 5)) * 1000;
+    schedule(first);
+  }
+
+  function cancelFeishuAuth() {
+    stopFeishuPolling();
+    state.feishuAuth = null;
+    state.feishuBusy = false;
+    renderNotify(true);
+  }
+
+  function clearNotifySecret(channel) {
+    if (state.admin === false) {
+      showFlash('需要管理员权限才能配置通知');
+      return;
+    }
+    if (notifySaveBusy) {
+      showFlash('正在保存通知设置，请稍候再试');
+      return;
+    }
+    var label = notifyChannelLabel(channel);
+    var isEmail = channel === 'email';
+    var isFeishu = channel === 'feishu';
+    openDialog({
+      title: isEmail ? '清除邮箱账号密码' : ('清除' + label + '凭据'),
+      html: '<p>将删除本机保存的' + (isEmail ? ' SMTP 账号与密码'
+        : (isFeishu ? '飞书一键授权凭据与 Webhook 地址、签名密钥' : '凭据（地址与签名密钥）')) +
+        '，并自动关闭「' + esc(label) + '」渠道。</p>' +
+        '<p>已发送的通知记录不受影响；清除后无法恢复。</p>',
+      confirmLabel: isEmail ? '清除账号密码' : '清除凭据',
+      danger: true,
+      onConfirm: function () {
+        api('api/notify', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clear_secrets: [channel] })
+        }).then(function (res) {
+          state.notify = res;
+          state.notifyAt = Date.now();
+          state.notifyError = '';
+          state.notifyDirty = false;
+          state.notifyDraft = null;
+          state.feishuAuth = null;
+          stopFeishuPolling();
+          renderNotify(true);
+          loadNotifyLog(true);
+          showFlash('已清除凭据并关闭渠道');
+        }).catch(function (err) {
+          if (err && err.status === 403) state.admin = false;
+          showFlash((err && err.message) || '清除失败');
+        });
+      }
     });
   }
 
@@ -9472,6 +13791,146 @@
     openTour(0);
   }
 
+  // ---------- 30 秒首启卡（替代默认 7 步导览；导览保留在 设置 → 通用 → 使用引导） ----------
+
+  function buildFirstRunBody(ctx) {
+    var j = ctx.judgment || {};
+    var rules = currentRules().filter(function (r) { return r && r.enabled !== false; });
+    var profile = (state.settings && state.settings.alert_profile) ||
+      (ctx.settings && ctx.settings.alert_profile) || 'quiet';
+    var watchNames = rules.map(function (r) { return r.name || r.id; });
+    if (ctx.boxes && ctx.boxes.available && !ctx.boxes.disabled) watchNames.push('容器状态');
+    if (ctx.services && ctx.services.available && !ctx.services.disabled) watchNames.push('系统服务失败');
+    if (!watchNames.length) watchNames = ['CPU、内存、存储、网络与温度'];
+    var recRules = [];
+    rules.forEach(function (r) {
+      var m = r.mode || (profile === 'quiet' && (r.id === 'net_io' || r.id === 'disk_write') ? 'record' : 'call');
+      if (m === 'record') recRules.push(r.name || r.id);
+    });
+    var whenText = profile === 'quiet'
+      ? '当前是「安静」档（默认）：只有故障级（严重）告警会主动叫你；警告只留在告警页与首屏，不弹框、不响铃。'
+      : '当前是「标准」档：每条规则按自己的打扰方式执行（叫我 / 只记录 / 关闭）。';
+    if (recRules.length) whenText += '目前只记录、不打扰：' + recRules.join('、') + '。';
+    whenText += '可在 设置 → 通用 切换档位，或在告警规则里逐条修改。';
+    var blind = j.blind_spots || [];
+    var blindHtml = blind.length
+      ? '<ul>' + blind.map(function (b) {
+        return '<li>' + esc(b.label || b.key) + (b.reason ? '：' + esc(b.reason) : '') + '</li>';
+      }).join('') + '</ul>'
+      : '<p>当前接入的项目都能读到；之后如果有项目读不到（例如硬盘 SMART 需要系统权限），会在这里列出，不会写成「一切正常」。</p>';
+    var verdictHtml = j.label
+      ? '<div class="fr-verdict" data-level="' + esc(j.level || 'ok') + '"><i aria-hidden="true"></i><span>' +
+        esc(j.label) + ' · ' + esc(j.statement || '') + '</span></div>'
+      : '<p>体检结论会在采集完成后显示。</p>';
+    var histText;
+    if (!j.first_sample_ts) {
+      histText = '历史采样还没开始：开始后约 10 分钟可估算容量趋势，48 小时后有完整的两天趋势；7 天 / 30 天趋势需要持续运行慢慢积累。';
+    } else if ((Number(j.monitored_seconds) || 0) < 86400) {
+      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；24 小时后 1 小时 / 24 小时趋势与今日统计才完整，更长时间范围需要继续积累。';
+    } else {
+      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；可在各页切换 1 小时 / 24 小时 / 7 天 / 30 天查看趋势。';
+    }
+    return '<div class="fr-sec"><h3>正在盯什么</h3><p>' + esc(watchNames.join('、')) + '</p></div>' +
+      '<div class="fr-sec"><h3>什么时候叫你</h3><p>' + esc(whenText) + '</p></div>' +
+      '<div class="fr-sec"><h3>当前体检</h3>' + verdictHtml + '</div>' +
+      '<div class="fr-sec"><h3>哪些看不到</h3>' + blindHtml + '</div>' +
+      '<div class="fr-sec"><h3>历史何时可用</h3><p>' + esc(histText) + '</p></div>';
+  }
+
+  function openFirstRun() {
+    firstRunEl = firstRunEl || byId('firstRun');
+    if (!firstRunEl || state.firstRunOpen) return;
+    var ctx = snapCtx(state.snapshot);
+    var body = byId('firstRunBody');
+    var sub = byId('firstRunSub');
+    if (body) body.innerHTML = buildFirstRunBody(ctx);
+    if (sub) sub.textContent = '3 秒知道有没有事 · 看完可随时在 设置 → 通用 → 使用引导 重看导览';
+    state.firstRunOpen = true;
+    rememberFocus('firstRun');
+    firstRunEl.hidden = false;
+    requestAnimationFrame(function () { if (state.firstRunOpen && firstRunEl) firstRunEl.classList.add('on'); });
+    var ok = byId('firstRunOk');
+    if (ok) { try { ok.focus({ preventScroll: true }); } catch (e) { try { ok.focus(); } catch (e2) {} } }
+  }
+
+  function closeFirstRun() {
+    if (!state.firstRunOpen || !firstRunEl) return;
+    state.firstRunOpen = false;
+    state.onboardingSeen = true;
+    try { localStorage.setItem(ONBOARD_KEY, '1'); } catch (e) {}
+    firstRunEl.classList.remove('on');
+    setTimeout(function () { if (!state.firstRunOpen && firstRunEl) firstRunEl.hidden = true; }, 280);
+    restoreFocus('firstRun');
+    setTimeout(function () {
+      if (!state.firstRunOpen && state.snapshot && state.snapshot.alerts) maybeShowAlertModal(state.snapshot.alerts);
+    }, 320);
+  }
+
+  // 首启卡：只在从未看过导览 / 首启卡的设备出现一次；已有用户（ONBOARD_KEY=1）不打扰
+  function maybeShowFirstRun() {
+    if (state.onboardingSeen || state.firstRunOpen) return;
+    if (state.dialogOpen || state.alertModalOpen || state.tourOpen) return;
+    if (settingsOpen || paletteOpen || drawerOpen || state.notifOpen || state.shareOpen || state.moreOpen || state.conclOpen) return;
+    if (!state.snapshot || state.snapshot.loading || !state.snapshot.judgment) return;
+    openFirstRun();
+  }
+
+  // ---------- 移动端「更多」页面网格 ----------
+
+  var MORE_PAGE_ICONS = {
+    overview: 'i-pulse', cpu: 'i-cpu', memory: 'i-mem', storage: 'i-disk', network: 'i-net',
+    gpu: 'i-gpu', npu: 'i-npu', sensors: 'i-temp', containers: 'i-box', alerts: 'i-alert'
+  };
+
+  function buildMoreGrid() {
+    var grid = byId('moreGrid');
+    if (!grid) return;
+    var snap = state.snapshot || {};
+    var items = [];
+    PAGES.forEach(function (id) {
+      if (id === 'containers' && containersHidden(snap)) return;
+      items.push({ page: id, label: PAGE_TITLES[id] || id, icon: MORE_PAGE_ICONS[id] || 'i-pulse' });
+    });
+    items.push({ act: 'health', label: '一键体检', icon: 'i-shield' });
+    items.push({ act: 'settings', label: '设置', icon: 'i-gear' });
+    items.push({ act: 'palette', label: '搜索', icon: 'i-search' });
+    var html = items.map(function (it) {
+      var cur = it.page && it.page === state.currentPage;
+      return '<button type="button" class="more-item' + (cur ? ' is-current' : '') + '"' +
+        (it.page ? ' data-more-page="' + esc(it.page) + '"' : ' data-more-act="' + esc(it.act) + '"') +
+        (cur ? ' aria-current="page"' : '') + '>' +
+        '<svg class="ic" aria-hidden="true"><use href="#' + esc(it.icon) + '"/></svg>' +
+        '<span>' + esc(it.label) + '</span></button>';
+    }).join('');
+    if (grid._html !== html) { grid._html = html; grid.innerHTML = html; }
+  }
+
+  function openMoreSheet() {
+    moreEl = moreEl || byId('moreSheet');
+    if (!moreEl) return;
+    if (state.dialogOpen) closeDialog();
+    if (state.alertModalOpen) closeAlertModal();
+    if (state.shareOpen) closeShare();
+    if (state.healthOpen) closeHealthCheck();
+    if (state.conclOpen) closeConclModal();
+    if (state.firstRunOpen) closeFirstRun();
+    if (state.notifOpen) closeNotifPanel();
+    buildMoreGrid();
+    state.moreOpen = true;
+    rememberFocus('more');
+    moreEl.hidden = false;
+    requestAnimationFrame(function () { if (state.moreOpen && moreEl) moreEl.classList.add('on'); });
+    focusInto(moreEl);
+  }
+
+  function closeMoreSheet() {
+    if (!state.moreOpen || !moreEl) return;
+    state.moreOpen = false;
+    moreEl.classList.remove('on');
+    setTimeout(function () { if (!state.moreOpen && moreEl) moreEl.hidden = true; }, 280);
+    restoreFocus('more');
+  }
+
   // ---------- GPU / NPU ----------
 
   function renderAccel(kind, ctx) {
@@ -9637,9 +14096,10 @@
       case 'overview':
       default:
         renderOverview(ctx);
-        renderWorth(ctx);
         renderNow(ctx);
         renderOvTrend(ctx);
+        renderBaseline();
+        ensureBaselineData(false);
         break;
     }
   }
@@ -9661,16 +14121,25 @@
       drawHeroCharts();
     }
     if (state.tourOpen) scheduleTourGeometry();
-    else maybeShowTour();
+    else maybeShowFirstRun();
   }
 
   // ---------- 抽屉详情 ----------
 
   function setDrawerHead(cls, iconId, title, sub) {
     var chip = byId('drawerChip');
-    if (chip) chip.className = 'chip ' + cls;
-    var icon = byId('drawerIcon');
-    if (icon) icon.setAttribute('href', '#' + iconId);
+    if (chip) {
+      var brand = entityBrandByIcon(iconId);
+      chip.className = 'chip ' + cls + (brand ? ' is-brand' : '');
+      if (brand) {
+        chip.style.setProperty('--brand-l', brand.color);
+        chip.style.setProperty('--brand-d', brand.dark || brand.color);
+      } else {
+        chip.style.removeProperty('--brand-l');
+        chip.style.removeProperty('--brand-d');
+      }
+      chip.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#' + esc(iconId) + '"/></svg>';
+    }
     setText('drawerTitle', title);
     setText('drawerSub', sub);
   }
@@ -9687,20 +14156,140 @@
       return '<div class="dmrow' + cls + '"><span>' + esc(p[0]) + info + '</span><b>' + esc(v) + '</b></div>';
     }).join('');
   }
-  var PROC_HUES = ['c-cpu', 'c-mem', 'c-disk', 'c-net', 'c-temp', 'c-sys', 'c-gpu', 'c-npu', 'c-box'];
-  function procHueClass(name) {
-    var s = String(name || '');
-    var h = 0;
-    for (var i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0;
-    return PROC_HUES[h % PROC_HUES.length];
+  // 共享图标库（0.6.1）：图标只表达对象身份——命中品牌用官方主色单色图形，
+  // 没有品牌的 fnOS 系统服务用中性角色图形，未知对象回退中性类型图标。
+  var ENTITY_BRANDS = [
+    { key: 'docker', icon: 'i-b-docker', color: '#2490E3', dark: '#2496ED', re: /(^|-)docker(-|$)|^dockerd$/ },
+    { key: 'mariadb', icon: 'i-b-mariadb', color: '#003545', dark: '#62828C', re: /(^|-)mariadb(-|$)|^mariadbd$/ },
+    { key: 'mysql', icon: 'i-b-mysql', color: '#4479A1', dark: '#4D7FA5', re: /(^|-)mysql(-|$)|^mysqld$/ },
+    { key: 'postgresql', icon: 'i-b-postgresql', color: '#4169E1', dark: '#5377E3', re: /(^|-)postgres(ql)?(-|$)|^pgsql$/ },
+    { key: 'redis', icon: 'i-b-redis', color: '#FF4438', dark: '#FF4438', re: /(^|-)redis(-|$)/ },
+    { key: 'mongodb', icon: 'i-b-mongodb', color: '#459B46', dark: '#47A248', re: /(^|-)mongo(db)?(-|$)|^mongod$/ },
+    { key: 'nginx', icon: 'i-b-nginx', color: '#009639', dark: '#009639', re: /(^|-)nginx(-|$)|^openresty$/ },
+    { key: 'apache', icon: 'i-b-apache', color: '#7C297D', dark: '#A066A2', re: /(^|-)apache(-|$)|^httpd$/ },
+    { key: 'caddy', icon: 'i-b-caddy', color: '#1F88C0', dark: '#1F88C0', re: /(^|-)caddy(-|$)/ },
+    { key: 'homeassistant', icon: 'i-b-homeassistant', color: '#1994BD', dark: '#18BCF2', re: /home-?assistant|^hass$/ },
+    { key: 'jellyfin', icon: 'i-b-jellyfin', color: '#0490C0', dark: '#00A4DC', re: /jellyfin/ },
+    { key: 'qbittorrent', icon: 'i-b-qbittorrent', color: '#2F67BA', dark: '#4D7CC3', re: /qbit/ },
+    { key: 'tailscale', icon: 'i-b-tailscale', color: '#242424', dark: '#828283', re: /tailscale/ },
+    { key: 'nextcloud', icon: 'i-b-nextcloud', color: '#0082C9', dark: '#0082C9', re: /nextcloud/ },
+    { key: 'plex', icon: 'i-b-plex', color: '#AD8309', dark: '#EBAF00', re: /(^|-)plex(-|$)|^plexmediaserver$/ },
+    { key: 'prometheus', icon: 'i-b-prometheus', color: '#E6522C', dark: '#E6522C', re: /prometheus/ },
+    { key: 'portainer', icon: 'i-b-portainer', color: '#1596C2', dark: '#13BEF9', re: /portainer/ },
+    { key: 'syncthing', icon: 'i-b-syncthing', color: '#0891D1', dark: '#0891D1', re: /syncthing/ },
+    { key: 'transmission', icon: 'i-b-transmission', color: '#D70008', dark: '#DE3D44', re: /transmission/ },
+    { key: 'emby', icon: 'i-b-emby', color: '#479642', dark: '#52B54B', re: /(^|-)emby(-|$)/ },
+    { key: 'immich', icon: 'i-b-immich', color: '#4250AF', dark: '#6F79C1', re: /immich/ },
+    { key: 'zerotier', icon: 'i-b-zerotier', color: '#B07F35', dark: '#FFB441', re: /zerotier/ }
+  ];
+  var ENTITY_GLYPHS = [
+    { key: 'appcenter', icon: 'i-role-appcenter', re: /^trim-app-?center$/ },
+    { key: 'gateway', icon: 'i-role-gateway', re: /^trim-http-cgi$/ },
+    { key: 'media', icon: 'i-role-media', re: /^trim-media(-server)?$/ },
+    { key: 'photos', icon: 'i-role-photos', re: /^trim-photos$/ },
+    { key: 'filemon', icon: 'i-role-file', re: /^trim-file(-monitor|-manager)?$/ },
+    { key: 'resmon', icon: 'i-pulse', re: /^resmon-service$/ },
+    { key: 'tfa', icon: 'i-shield', re: /^trim-tfa$/ },
+    { key: 'containerd', icon: 'i-box', re: /^containerd$/ },
+    { key: 'samba', icon: 'i-share', re: /(^|-)samba(-|$)|^smbd$|^nmbd$/ },
+    { key: 'ssh', icon: 'i-key', re: /^sshd$|^openssh$|^ssh$/ },
+    { key: 'cron', icon: 'i-clock', re: /^cron(d)?$/ },
+    { key: 'avahi', icon: 'i-broadcast', re: /^avahi(-daemon)?$/ }
+  ];
+  var ENTITY_BRAND_BY_ICON = {};
+  ENTITY_BRANDS.forEach(function (b) { ENTITY_BRAND_BY_ICON[b.icon] = b; });
+  var ENTITY_BRAND_EXCL = /(^|-)(exporter|cli|client|test|tests)(-|$)/;
+  function entityNorm(s) {
+    var t = String(s || '').toLowerCase().trim();
+    if (t.length > 8 && t.slice(-8) === '.service') t = t.slice(0, -8);
+    t = t.split('/').pop();
+    return t.replace(/[_ .]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
   }
-  function procInitial(name) {
-    var s = String(name || '').trim();
-    return (s ? s.charAt(0) : '?').toUpperCase();
+  function procMatchText(name, image) {
+    var n = entityNorm(name);
+    var rawImg = String(image || '').toLowerCase().trim().split('@')[0];
+    rawImg = rawImg.split('/').pop().split(':')[0];
+    var img = entityNorm(rawImg);
+    return { name: n, img: img, all: (n + ' ' + img).trim() };
   }
-  function procAvatarHtml(name, isContainer) {
-    if (isContainer) return '<span class="tavatar c-box"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg></span>';
-    return '<span class="tavatar ' + procHueClass(name) + '">' + esc(procInitial(name)) + '</span>';
+  function entityTokens(m) {
+    if (!m.name) return m.img ? [m.img] : [];
+    if (!m.img || m.img === m.name) return [m.name];
+    return [m.name, m.img];
+  }
+  function entityBrandByIcon(iconId) {
+    var k = String(iconId || '');
+    return Object.prototype.hasOwnProperty.call(ENTITY_BRAND_BY_ICON, k) ? ENTITY_BRAND_BY_ICON[k] : null;
+  }
+  function procBrandOf(name, image) {
+    var m = procMatchText(name, image);
+    if (!m.name && !m.img) return null;
+    if ((m.name && ENTITY_BRAND_EXCL.test(m.name)) || (m.img && ENTITY_BRAND_EXCL.test(m.img))) return null;
+    var tokens = entityTokens(m);
+    for (var i = 0; i < ENTITY_BRANDS.length; i++) {
+      var b = ENTITY_BRANDS[i];
+      for (var j = 0; j < tokens.length; j++) {
+        if (b.re.test(tokens[j])) {
+          return { key: b.key, icon: b.icon, brand: true, color: b.color, dark: b.dark || b.color };
+        }
+      }
+    }
+    return null;
+  }
+  function entityGlyphOf(name, image) {
+    var m = procMatchText(name, image);
+    var tokens = entityTokens(m);
+    for (var i = 0; i < ENTITY_GLYPHS.length; i++) {
+      for (var j = 0; j < tokens.length; j++) {
+        if (ENTITY_GLYPHS[i].re.test(tokens[j])) return ENTITY_GLYPHS[i];
+      }
+    }
+    return null;
+  }
+  function procKindFallback(kind) {
+    if (kind === 'container') return 'i-box';
+    if (kind === 'service') return 'i-gear';
+    if (kind === 'app') return 'i-app';
+    if (kind === 'kernel') return 'i-cpu';
+    if (kind === 'disk') return 'i-disk';
+    if (kind === 'net') return 'i-net';
+    if (kind === 'gpu') return 'i-gpu';
+    if (kind === 'npu') return 'i-npu';
+    return 'i-proc';
+  }
+  function procIconInfo(name, kind, image) {
+    kind = kind || 'process';
+    if (kind === 'kernel') return { icon: 'i-cpu', brand: false };
+    var b = procBrandOf(name, image);
+    if (b) return b;
+    var g = entityGlyphOf(name, image);
+    if (g) return { key: g.key, icon: g.icon, brand: false };
+    return { icon: procKindFallback(kind), brand: false };
+  }
+  function procAvatarHtml(name, kindOrIsContainer, image) {
+    var kind = kindOrIsContainer === true ? 'container'
+      : (kindOrIsContainer === false || !kindOrIsContainer ? 'process' : String(kindOrIsContainer));
+    var info = procIconInfo(name, kind, image);
+    var style = info.brand && info.color
+      ? ' style="--brand-l:' + esc(info.color) + ';--brand-d:' + esc(info.dark || info.color) + '"'
+      : '';
+    return '<span class="tavatar is-entity' + (info.brand ? ' is-brand' : '') + '"' + style +
+      ' aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#' + esc(info.icon) + '"/></svg></span>';
+  }
+  function containerByRef(ref) {
+    var items = (state.snapshot && state.snapshot.containers && state.snapshot.containers.items) || [];
+    var target = String(ref || '');
+    if (!target) return null;
+    for (var i = 0; i < items.length; i++) {
+      var c = items[i] || {};
+      if (c.name === target || c.short_id === target || c.id === target ||
+          (c.id && String(c.id).slice(0, 12) === target)) return c;
+    }
+    return null;
+  }
+  function containerImageOf(ref) {
+    var c = containerByRef(ref);
+    return c ? (c.image || '') : '';
   }
   function setDrawerBlock(id, html) {
     var el = byId(id);
@@ -9713,6 +14302,7 @@
     setDrawerTiles('');
     setDrawerBlock('drawerHero', '');
     setDrawerBlock('drawerMini', '');
+    setDrawerBlock('drawerGroup', '');
     setHTML('drawerCharts', '');
     setHTML('drawerMeta', '');
     setDrawerActions('');
@@ -9726,11 +14316,15 @@
       (hasBar ? '<div class="dh-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' : '') +
       '<span class="dh-sub">' + esc(sub) + '</span></div>';
   }
-  function dminiHtml(iconId, cls, label, value, unit, sub, extraCls) {
+  function dminiHtml(iconId, cls, label, value, unit, sub, extraCls, subHtml) {
+    var brand = entityBrandByIcon(iconId);
+    var brandStyle = brand
+      ? ' style="--brand-l:' + esc(brand.color) + ';--brand-d:' + esc(brand.dark || brand.color) + '"'
+      : '';
     return '<div class="dmini-card ' + cls + (extraCls ? ' ' + extraCls : '') + '">' +
-      '<div class="dm-top"><span class="dm-ic"><svg class="ic" aria-hidden="true"><use href="#' + iconId + '"/></svg></span><em>' + esc(label) + '</em></div>' +
+      '<div class="dm-top"><span class="dm-ic' + (brand ? ' is-brand' : '') + '"' + brandStyle + '><svg class="ic" aria-hidden="true"><use href="#' + esc(iconId) + '"/></svg></span><em>' + esc(label) + '</em></div>' +
       '<b>' + esc(value) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</b>' +
-      (sub ? '<span class="dm-sub">' + esc(sub) + '</span>' : '') + '</div>';
+      (subHtml ? '<span class="dm-sub">' + subHtml + '</span>' : (sub ? '<span class="dm-sub">' + esc(sub) + '</span>' : '')) + '</div>';
   }
   function dsecHtml(title, extra) {
     return '<div class="dsec"><span>' + esc(title) + '</span>' + (extra ? '<em>' + esc(extra) + '</em>' : '') + '</div>';
@@ -9807,6 +14401,90 @@
       '</div><div class="dch-y"><span>' + esc(fmt(yMax)) + '</span><span>' + esc(fmt(yMin)) + '</span></div></div>' +
       '<div class="dch-x"><span>' + esc(timeLabel('1h', t0)) + '</span><span>' + esc(timeLabel('1h', tm)) + '</span><span>' + esc(timeLabel('1h', t1)) + '</span></div></div>';
   }
+  function dchartTsHtml(title, cls, points, valIdx, fmt, mode, startTs, endTs) {
+    var raw = [];
+    (points || []).forEach(function (p) {
+      if (!p || p.length <= valIdx) return;
+      var ts = Number(p[0]);
+      if (!isFinite(ts)) return;
+      var v = p[valIdx];
+      raw.push({ ts: ts, v: (v == null || isNaN(v)) ? null : Number(v) });
+    });
+    var valid = raw.filter(function (p) { return p.v != null; });
+    if (valid.length < 2) {
+      return '<div class="dchart ' + cls + '">' +
+        '<div class="dch-head"><div class="dch-name"><i></i>' + esc(title) + '</div></div>' +
+        '<span class="dch-empty">' + (state.historyError ? '历史数据读取失败' : '进程历史积累中…') + '</span></div>';
+    }
+    var minV = Infinity, maxV = -Infinity, sum = 0;
+    valid.forEach(function (p) { if (p.v < minV) minV = p.v; if (p.v > maxV) maxV = p.v; sum += p.v; });
+    var stats = (mode === 'zero')
+      ? ('平均 ' + fmt(sum / valid.length) + ' · 峰值 ' + fmt(maxV))
+      : ('最低 ' + fmt(minV) + ' · 峰值 ' + fmt(maxV));
+    var yMin, yMax;
+    if (mode === 'zero') {
+      yMin = 0;
+      yMax = niceMax(Math.max(10, maxV * 1.15));
+    } else if (maxV === minV) {
+      var pad0 = Math.max(1, Math.abs(maxV) * 0.05);
+      yMin = Math.max(0, minV - pad0);
+      yMax = maxV + pad0;
+    } else {
+      var pad = (maxV - minV) * 0.18;
+      yMin = Math.max(0, minV - pad);
+      yMax = maxV + pad;
+    }
+    var t0 = Number(startTs), t1 = Number(endTs);
+    if (!isFinite(t0) || !t0) t0 = raw.length ? raw[0].ts : (isFinite(t1) ? t1 - 86400 : 0);
+    if (!isFinite(t1) || !t1) t1 = raw.length ? raw[raw.length - 1].ts : t0 + 86400;
+    if (t1 <= t0) t1 = t0 + 1;
+    var span = t1 - t0;
+    function px(ts) { return clamp((ts - t0) / span * 300, 0, 300).toFixed(1); }
+    function py(v) { return (60 - (v - yMin) / (yMax - yMin) * 54).toFixed(1); }
+    // 超过 30 分钟视为缺测，断开不连线（与后端每 30 秒记录一次的口径一致）
+    var segs = [], cur = [], prevTs = null;
+    raw.forEach(function (p) {
+      if (p.v == null) {
+        if (cur.length) { segs.push(cur); cur = []; }
+        prevTs = null;
+        return;
+      }
+      if (prevTs != null && p.ts - prevTs > 1800) {
+        if (cur.length) { segs.push(cur); cur = []; }
+      }
+      cur.push(p);
+      prevTs = p.ts;
+    });
+    if (cur.length) segs.push(cur);
+    var gid = 'dch-g-' + (++dchartSeq);
+    var body = '';
+    segs.forEach(function (sg) {
+      if (sg.length === 1) {
+        body += '<circle class="dch-dot" cx="' + px(sg[0].ts) + '" cy="' + py(sg[0].v) + '" r="1.8"/>';
+        return;
+      }
+      var d = sg.map(function (p, idx) { return (idx ? 'L' : 'M') + px(p.ts) + ' ' + py(p.v); }).join(' ');
+      body += '<path class="dch-area" fill="url(#' + gid + ')" d="' + d +
+        ' L' + px(sg[sg.length - 1].ts) + ' 60 L' + px(sg[0].ts) + ' 60 Z"/>' +
+        '<path class="dch-line" d="' + d + '"/>';
+    });
+    var tm = (t0 + t1) / 2;
+    var alt = title + ' 近 24 小时走势，最低 ' + fmt(minV) + '，峰值 ' + fmt(maxV);
+    return '<div class="dchart ' + cls + '"><div class="dch-head"><div class="dch-name"><i></i>' + esc(title) + '</div>' +
+      '<div class="dch-stats">' + esc(stats) + '</div></div>' +
+      '<div class="dch-body"><div class="dch-plot">' +
+      '<svg viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label="' + esc(alt) + '">' +
+      '<title>' + esc(alt) + '</title>' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop class="dch-grad-top" offset="0"/>' +
+      '<stop class="dch-grad-bot" offset="1"/></linearGradient></defs>' +
+      '<line class="dch-grid" x1="0" y1="6" x2="300" y2="6"/>' +
+      '<line class="dch-grid" x1="0" y1="33" x2="300" y2="33"/>' +
+      '<line class="dch-grid" x1="0" y1="60" x2="300" y2="60"/>' +
+      body + '</svg>' +
+      '</div><div class="dch-y"><span>' + esc(fmt(yMax)) + '</span><span>' + esc(fmt(yMin)) + '</span></div></div>' +
+      '<div class="dch-x"><span>' + esc(timeLabel('24h', t0)) + '</span><span>' + esc(timeLabel('24h', tm)) + '</span><span>' + esc(timeLabel('24h', t1)) + '</span></div></div>';
+  }
   function snapshotSizes() {
     var snap = state.snapshot || {};
     var host = snap.host || {};
@@ -9829,12 +14507,72 @@
     var memVals = data.spark_mem || [];
     var hasCpu = cpuVals.some(function (v) { return v != null; });
     var hasMem = memVals.some(function (v) { return v != null; });
-    if (!hasCpu && !hasMem) { el.innerHTML = ''; return; }
+    var hist = (kind === 'process' && data.history) ? data.history : null;
+    var hp = (hist && hist.points) || [];
+    var hasHist = hp.length > 0;
+    if (!hasCpu && !hasMem && !hasHist) { el.innerHTML = ''; return; }
     var now = data.now != null ? Number(data.now) : ((state.snapshot && state.snapshot.ts) || Math.floor(Date.now() / 1000));
     var pctFmt = function (v) { return fmtNum(v, 1) + '%'; };
-    el.innerHTML = dsecHtml('历史记录', '近 1 小时') +
-      dchartHtml('内存', 'c-mem', memVals, fmtBytes, 'auto', now) +
-      dchartHtml('CPU', 'c-cpu', cpuVals, pctFmt, 'zero', now);
+    var html = '';
+    if (hasCpu || hasMem) {
+      html += dsecHtml('历史记录', '近 1 小时') +
+        dchartHtml('内存', 'c-mem', memVals, fmtBytes, 'auto', now) +
+        dchartHtml('CPU', 'c-cpu', cpuVals, pctFmt, 'zero', now);
+    }
+    if (kind === 'process') {
+      var hrs = (hist && hist.hours) || 24;
+      var hEnd = now;
+      var hStart = hEnd - hrs * 3600;
+      html += dsecHtml('24 小时进程历史', hasHist ? (hp.length + ' 个采样点 · 保留 7 天') : '积累中') +
+        dchartTsHtml('内存', 'c-mem', hp, 2, fmtBytes, 'auto', hStart, hEnd) +
+        dchartTsHtml('CPU', 'c-cpu', hp, 1, pctFmt, 'zero', hStart, hEnd);
+    }
+    el.innerHTML = html;
+  }
+
+  function containerLogsHtml(cl) {
+    if (!cl) return '';
+    var bits = [];
+    if (cl.count != null) bits.push(cl.count + ' 行');
+    if (cl.masked) bits.push(cl.masked + ' 行已掩码');
+    if (cl.truncated) bits.push('仅显示最近部分');
+    var head = dsecHtml('最近日志', bits.join(' · '));
+    if (cl.available === false || cl.error) {
+      return head + '<div class="dlogs-empty">' + esc(cl.error || '日志读取失败') + '</div>';
+    }
+    var lines = cl.lines || [];
+    if (!lines.length) return head + '<div class="dlogs-empty">最近没有日志输出。</div>';
+    return head + '<div class="dlogs" role="log" aria-label="最近日志">' + lines.map(function (ln) {
+      return '<div class="dlog-line">' + esc(String(ln == null ? '' : ln)) + '</div>';
+    }).join('') + '</div>';
+  }
+  function loadContainerLogs(id, tail) {
+    var cid = String(id || '');
+    if (!cid) return;
+    if (state.admin === false) { showFlash('仅管理员可以查看容器日志'); return; }
+    var wantTail = Number(tail) || 100;
+    state.containerLogsId = cid;
+    state.containerLogsLoading = true;
+    if (drawerOpen && lastDrawerData && lastDrawerData.kind === 'container') renderDrawer(lastDrawerData);
+    api('api/container/logs?id=' + encodeURIComponent(cid) + '&tail=' + encodeURIComponent(String(wantTail)), { timeout: 20000 })
+      .then(function (res) {
+        if (state.containerLogsId !== cid) return;
+        res = res || {};
+        res._cid = cid;
+        state.containerLogs = res;
+        state.containerLogsLoading = false;
+        if (drawerOpen && lastDrawerData && lastDrawerData.kind === 'container') renderDrawer(lastDrawerData);
+      }).catch(function (err) {
+        if (state.containerLogsId !== cid) return;
+        state.containerLogsLoading = false;
+        if (err && err.status === 403) {
+          state.admin = false;
+          showFlash('仅管理员可以查看容器日志');
+        } else {
+          showFlash((err && err.message) || '读取容器日志失败');
+        }
+        if (drawerOpen && lastDrawerData && lastDrawerData.kind === 'container') renderDrawer(lastDrawerData);
+      });
   }
 
   function setDrawerActions(html) {
@@ -9883,7 +14621,10 @@
     if (kind === 'container') {
       var it = data.item || {};
       var st = containerState(it.state);
-      setDrawerHead('c-box', 'i-box', it.name || '容器', '容器 · ' + st);
+      var cLabel = entityLabelOf('container', it.id, it.name || '容器');
+      var cAlias = entityAliasOf('container', it.id);
+      var cIconInfo = procIconInfo(it.name || cLabel, 'container', it.image || '');
+      setDrawerHead('c-gray', cIconInfo.icon, cLabel, '容器 · ' + st + (cAlias ? ' · 原名 ' + (it.name || '') : ''));
       var pubPorts = [], privPorts = [];
       (it.ports || []).forEach(function (p) {
         if (p.public && pubPorts.indexOf(p.public) === -1) pubPorts.push(p.public);
@@ -9912,16 +14653,29 @@
       var cSec = toEpochSec(it.created_at);
       var createdTxt = cSec != null ? timeAgo(cSec, sn.now) : '—';
       setDrawerBlock('drawerMini',
-        dminiHtml('i-rings', 'c-sys', '线程', it.threads != null ? String(it.threads) : '—') +
-        dminiHtml('i-sliders', 'c-disk', '端口', portMini) +
-        dminiHtml('i-net', 'c-net', '累计流量', netSum != null ? fmtBytes(netSum) : '—') +
-        dminiHtml('i-pulse', 'c-temp', '创建于', createdTxt));
+        dminiHtml('i-rings', 'c-cpu', '线程', it.threads != null ? String(it.threads) : '—') +
+        dminiHtml('i-sliders', 'c-gray', '端口', portMini) +
+        dminiHtml('i-net', 'c-net', '累计流量', netSum != null ? fmtBytes(netSum) : '—', '',
+          '↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx), '',
+          (it.net_rx != null || it.net_tx != null)
+            ? '<span class="dm-dir dl">↓ ' + esc(fmtBytes(it.net_rx)) + '</span> · <span class="dm-dir ul">↑ ' + esc(fmtBytes(it.net_tx)) + '</span>'
+            : '') +
+        dminiHtml('i-pulse', 'c-gray', '创建于', createdTxt));
       renderDrawerCharts(data);
-      setHTML('drawerMeta', dsecHtml('详细信息') + metaRows([
+      var cInsp = data.inspect || null;
+      var cMeta = dsecHtml('详细信息') + metaRows([
         ['类型', 'Docker 容器'],
         ['镜像', it.image || '—'],
         ['端口', portsText],
         ['状态', containerStatusLabel(it.status, it.state)],
+        ['健康检查', containerHealthLabel(it.health)],
+        ['重启次数', it.restart_count != null ? String(it.restart_count) : '—'],
+        ['最近启动', it.started_at ? fmtDateValue(it.started_at) : '—'],
+        ['退出码', it.exit_code != null ? String(it.exit_code) : '—'],
+        ['OOM 终止', it.oom_killed == null ? '—' : (it.oom_killed ? '是' : '否')],
+        ['重启策略', it.restart_policy
+          ? (it.restart_policy + (it.restart_max_retries ? ' · 最多 ' + it.restart_max_retries + ' 次' : ''))
+          : '—'],
         ['创建时间', it.created_at ? fmtDateValue(it.created_at) : '—'],
         ['累计网络', (it.net_rx != null || it.net_tx != null)
           ? ('↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx))
@@ -9935,13 +14689,95 @@
           : '—'],
         ['容器 ID', it.short_id || (it.id ? String(it.id).slice(0, 12) : '—')],
         ['采样来源', '容器引擎']
-      ]));
+      ]);
+      if (cInsp) {
+        var cfgRows = [];
+        if (cInsp.platform) cfgRows.push(['平台', cInsp.platform]);
+        if (cInsp.image_name) cfgRows.push(['镜像名称', cInsp.image_name]);
+        if (cInsp.network_mode) cfgRows.push(['网络模式', cInsp.network_mode]);
+        if (cInsp.memory_limit_bytes) cfgRows.push(['内存上限', fmtBytes(cInsp.memory_limit_bytes)]);
+        if (cInsp.cpu_limit) {
+          cfgRows.push(['CPU 上限', trimZeros(String(cInsp.cpu_limit)) + ' 核' +
+            (cInsp.cpuset_cpus ? '（绑核 ' + cInsp.cpuset_cpus + '）' : '')]);
+        } else if (cInsp.cpuset_cpus) {
+          cfgRows.push(['CPU 绑核', cInsp.cpuset_cpus]);
+        }
+        if (cInsp.pids_limit) cfgRows.push(['PIDs 上限', String(cInsp.pids_limit)]);
+        if (cInsp.readonly_rootfs != null) {
+          cfgRows.push(['根文件系统', cInsp.readonly_rootfs ? '不可写（受限）' : '可写']);
+        }
+        if (cInsp.privileged != null) cfgRows.push(['特权模式', cInsp.privileged ? '已开启' : '未开启']);
+        if (cInsp.mounts_count != null) cfgRows.push(['挂载数', String(cInsp.mounts_count)]);
+        if (cInsp.networks_count != null) cfgRows.push(['网络数', String(cInsp.networks_count)]);
+        if (cInsp.compose && (cInsp.compose.project || cInsp.compose.service)) {
+          cfgRows.push(['Compose 项目', cInsp.compose.project || '—']);
+          cfgRows.push(['Compose 服务', cInsp.compose.service || '—']);
+        }
+        if (cInsp.created) cfgRows.push(['引擎创建时间', fmtDateValue(cInsp.created)]);
+        if (cfgRows.length) cMeta += dsecHtml('容器配置') + metaRows(cfgRows);
+        var envRows = cInsp.env || [];
+        if (envRows.length) {
+          cMeta += dsecHtml('环境变量', envRows.length + ' 项' +
+            (cInsp.env_masked_count ? ' · ' + cInsp.env_masked_count + ' 项已掩码' : ''));
+          cMeta += '<div class="denv">' + envRows.slice(0, 40).map(function (e) {
+            var ev = (e && e.value != null && e.value !== '') ? String(e.value) : '—';
+            return '<div class="denv-row' + (e && e.masked ? ' is-masked' : '') + '"><span>' +
+              esc((e && e.key) || '') + '</span><b>' + esc(ev) + '</b></div>';
+          }).join('');
+          if (envRows.length > 40) {
+            cMeta += '<div class="denv-row is-rest"><span>…</span><b>仅显示前 40 项，共 ' + envRows.length + ' 项</b></div>';
+          }
+          cMeta += '</div>';
+        }
+        var cMounts = cInsp.mounts || [];
+        if (cMounts.length) {
+          cMeta += dsecHtml('挂载', cMounts.length + ' 项');
+          cMeta += '<div class="dinspect-list">' + cMounts.map(function (m) {
+            var modeTxt = (m.rw ? '可写' : '不可写') + (m.mode ? ' · ' + m.mode : '');
+            return '<div class="dinspect-row"><em>' + esc(m.type || 'bind') + '</em>' +
+              '<span>' + esc(m.source || '—') + ' → ' + esc(m.destination || '—') + '</span>' +
+              '<b>' + esc(modeTxt) + '</b></div>';
+          }).join('') + '</div>';
+        }
+        var cNets = cInsp.networks || [];
+        if (cNets.length) {
+          cMeta += dsecHtml('网络', cNets.length + ' 个');
+          cMeta += '<div class="dinspect-list">' + cNets.map(function (n) {
+            return '<div class="dinspect-row"><em>' + esc(n.name || '') + '</em>' +
+              '<span>' + esc(n.ip_address || '未分配 IP') + '</span>' +
+              '<b>' + esc(n.gateway || '—') + '</b></div>';
+          }).join('') + '</div>';
+        }
+      } else if (state.admin === false) {
+        cMeta += '<p class="dnote">容器详细配置与最近日志仅管理员可见。</p>';
+      }
+      if (state.containerLogsLoading && String(state.containerLogsId) === String(it.id)) {
+        cMeta += dsecHtml('最近日志') + '<div class="dlogs-empty">正在读取最近日志…</div>';
+      } else if (state.containerLogs && String(state.containerLogs._cid) === String(it.id)) {
+        cMeta += containerLogsHtml(state.containerLogs);
+      }
+      setHTML('drawerMeta', cMeta);
+      var logLoaded = !!(state.containerLogs && String(state.containerLogs._cid) === String(it.id));
+      var cActs = '';
+      if (state.admin === false) {
+        cActs += '<button type="button" class="dbtn" disabled title="仅管理员可以查看容器日志">查看最近日志</button>';
+      } else {
+        cActs += '<button type="button" class="dbtn' + (logLoaded ? '' : ' primary') + '" data-container-logs="' +
+          esc(String(it.id)) + '">' + (logLoaded ? '刷新最近日志' : '查看最近日志') + '</button>';
+      }
+      cActs += entityManageButtons('container', it.id);
+      setDrawerActions(cActs);
       return;
     }
     if (kind === 'process') {
       var p = data.process || {};
       var pState = procStateLabel(p.state || p.status);
-      setDrawerHead(procHueClass(p.name), 'i-server', p.name || ('PID ' + (p.pid || '')), '进程 · ' + pState);
+      var pKeyId = p.pid != null ? String(p.pid) : '';
+      var pLabel = entityLabelOf('process', pKeyId, p.name || ('PID ' + (p.pid || '')));
+      var pAlias = entityAliasOf('process', pKeyId);
+      var pIconInfo = procIconInfo(p.name || pLabel, 'process');
+      setDrawerHead('c-gray', pIconInfo.icon, pLabel,
+        '进程 · ' + pState + (pAlias ? ' · 原名 ' + (p.name || '') : ''));
       var pms = splitBytes(p.mem_bytes);
       var ps = snapshotSizes();
       var pMemPct = (ps.memTotal > 0 && p.mem_bytes != null) ? (p.mem_bytes / ps.memTotal * 100) : null;
@@ -9952,40 +14788,119 @@
           pMemPct != null ? ('占总内存 ' + fmtPct1(pMemPct)) : '常驻内存（RSS）') +
         dheroHtml('CPU', 'i-cpu', 'c-cpu', p.cpu_pct != null ? fmtNum(p.cpu_pct, 1) : '—', p.cpu_pct != null ? '%' : '',
           cpuBarPct(p.cpu_pct, ps.cores), coreUseText(p.cpu_pct, ps.cores)));
+      var pHasParent = p.ppid != null && Number(p.ppid) > 0 && Number(p.ppid) !== Number(p.pid);
+      var pParent = pHasParent
+        ? ((p.parent_name ? p.parent_name + '（PID ' + p.ppid + '）' : 'PID ' + p.ppid))
+        : '无';
+      var pKids = p.children || [];
+      var pKidCount = p.children_count != null ? Number(p.children_count) : pKids.length;
+      var pKidTxt = '无';
+      if (pKidCount > 0) {
+        var kidNames = pKids.slice(0, 6).map(function (c) {
+          return (c.name || '进程') + '（PID ' + c.pid + '）';
+        });
+        pKidTxt = pKidCount + ' 个：' + kidNames.join('、') + (pKidCount > kidNames.length ? ' 等' : '');
+      }
+      var pGroupTxt = procGroupLabelText(p);
       setDrawerBlock('drawerMini',
-        dminiHtml('i-rings', 'c-sys', '线程', p.threads != null ? String(p.threads) : '—') +
-        dminiHtml('i-pin', 'c-temp', 'PID', p.pid != null ? String(p.pid) : '—') +
-        dminiHtml('i-server', 'c-box', '父进程', p.ppid != null ? 'PID ' + p.ppid : '—') +
-        dminiHtml('i-pulse', 'c-net', '运行时长', runTxt));
+        dminiHtml('i-rings', 'c-cpu', '线程', p.threads != null ? String(p.threads) : '—') +
+        dminiHtml('i-pin', 'c-gray', 'PID', p.pid != null ? String(p.pid) : '—') +
+        dminiHtml('i-server', 'c-gray', '父进程', pHasParent ? (p.parent_name || ('PID ' + p.ppid)) : '—',
+          '', pHasParent ? ('PID ' + p.ppid) : '无父进程') +
+        dminiHtml('i-pulse', 'c-gray', '运行时长', runTxt));
+      var pGrpRes = data.group_resources || null;
+      var pGrpCount = pGrpRes && pGrpRes.processes != null ? Number(pGrpRes.processes) : 0;
+      var pGrpHtml = '';
+      if (pGrpRes && pGrpCount > 1) {
+        var pgrMem = splitBytes(pGrpRes.mem_bytes);
+        var pgrPct = (ps.memTotal > 0 && pGrpRes.mem_bytes != null)
+          ? (pGrpRes.mem_bytes / ps.memTotal * 100) : null;
+        var pgrCountTxt = pGrpCount + ' 个进程' + (pGrpRes.threads != null ? ' · ' + pGrpRes.threads + ' 线程' : '');
+        pGrpHtml =
+          '<div class="dsec"><span>分组资源</span><em>' + esc(pgrCountTxt) + '</em></div>' +
+          '<div class="dmini">' +
+          dminiHtml('i-mem', 'c-mem', '分组内存', pgrMem.num, pgrMem.unit,
+            pgrPct != null ? ('占总内存 ' + fmtPct1(pgrPct)) : '分组内进程合计') +
+          dminiHtml('i-cpu', 'c-cpu', '分组 CPU', pGrpRes.cpu_pct != null ? fmtNum(pGrpRes.cpu_pct, 1) : '—',
+            pGrpRes.cpu_pct != null ? '%' : '',
+            pGrpRes.cpu_pct != null ? coreUseText(pGrpRes.cpu_pct, ps.cores) : '分组内进程合计') +
+          '</div>';
+      }
+      setDrawerBlock('drawerGroup', pGrpHtml);
       renderDrawerCharts(data);
       setHTML('drawerMeta', dsecHtml('详细信息') + metaRows([
         ['类型', '进程'],
         ['状态', pState],
-        ['父进程', p.ppid != null ? 'PID ' + p.ppid : '—'],
+        ['所属分组', pGroupTxt],
+        ['父进程', pParent],
+        ['子进程', pKidTxt],
         ['用户 UID', p.uid != null ? String(p.uid) : '—'],
         ['启动时间', p.started_at ? fmtDateTime(p.started_at) : '—'],
         ['命令行', (p.cmdline || '—') + (p.cmdline_restricted ? '（启动参数仅管理员可见）' : '')],
         ['采样来源', '系统进程信息']
       ]));
+      var procActs = '';
+      if (pHasParent) {
+        procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
+          esc(ent('process', p.ppid)) + '">查看父进程 ' + esc(p.parent_name || ('PID ' + p.ppid)) +
+          ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+      }
+      pKids.slice(0, 6).forEach(function (c) {
+        procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
+          esc(ent('process', c.pid)) + '">子进程 ' + esc(c.name || '') + '（' + esc(c.pid) +
+          '） <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+      });
+      setDrawerActions(procActs + entityManageButtons('process', pKeyId));
       return;
     }
     if (kind === 'service') {
       var sv = data.service || {};
-      setDrawerHead('c-sys', 'i-server', sv.name || '系统服务', '系统服务 · ' + (sv.state === 'active' ? '运行中' : (sv.state || '—')));
+      var svId = data.id != null ? String(data.id) : (sv.name || sv.unit || '');
+      var svLabel = entityLabelOf('service', svId, sv.name || '系统服务');
+      var svAlias = entityAliasOf('service', svId);
+      var svFailed = sv.state === 'failed';
+      var svIconInfo = procIconInfo(sv.name || svId, 'service');
+      setDrawerHead('c-gray', svIconInfo.icon, svLabel,
+        '系统服务 · ' + serviceStateLabel(sv.state) +
+        (svAlias ? ' · 原名 ' + (sv.name || svId) : ''));
       var svActive = sv.state === 'active';
+      var svRes = data.resources || null;
+      var svSizes = snapshotSizes();
+      var svMem = splitBytes(svRes ? svRes.mem_bytes : null);
+      var svMemPct = (svSizes.memTotal > 0 && svRes && svRes.mem_bytes != null)
+        ? (svRes.mem_bytes / svSizes.memTotal * 100) : null;
+      var svHasCpu = !!(svRes && svRes.cpu_pct != null);
+      var svResEmpty = '未读到分组占用';
       setDrawerBlock('drawerHero',
-        dheroHtml('状态', 'i-pulse', svActive ? 'c-sys' : 'c-gray', svActive ? '运行中' : (sv.state || '—'), '', null, '系统服务运行状态') +
-        dheroHtml('单元', 'i-sliders', 'c-box', sv.unit || '—', '', null, 'systemd 单元'));
+        dheroHtml('内存', 'i-mem', 'c-mem', svMem.num, svMem.unit, svMemPct,
+          svMemPct != null ? ('占总内存 ' + fmtPct1(svMemPct)) : svResEmpty) +
+        dheroHtml('CPU', 'i-cpu', 'c-cpu', svHasCpu ? fmtNum(svRes.cpu_pct, 1) : '—', svHasCpu ? '%' : '',
+          svHasCpu ? cpuBarPct(svRes.cpu_pct, svSizes.cores) : null,
+          svHasCpu ? coreUseText(svRes.cpu_pct, svSizes.cores) : svResEmpty));
       setDrawerBlock('drawerMini',
-        dminiHtml('i-rings', 'c-gray', '子状态', sv.sub || '—', '', '系统服务子状态') +
-        dminiHtml('i-server', 'c-sys', '类型', '服务', '', '系统服务'));
-      setHTML('drawerMeta', metaRows([
+        dminiHtml('i-pulse', svFailed ? 'c-red' : (svActive ? 'c-ok' : 'c-gray'), '状态',
+          serviceStateLabel(sv.state), '', '系统服务运行状态') +
+        dminiHtml('i-proc', 'c-gray', '进程',
+          svRes && svRes.processes != null ? String(svRes.processes) : '—',
+          svRes && svRes.processes != null ? '个' : '', '服务单元进程组') +
+        dminiHtml('i-rings', 'c-gray', '线程',
+          svRes && svRes.threads != null ? String(svRes.threads) : '—',
+          svRes && svRes.threads != null ? '个' : '', '组内线程合计') +
+        dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务'));
+      var svStateTxt = serviceStateLabel(sv.state);
+      var svSubTxt = serviceSubLabel(sv.sub);
+      var svStateLine = sv.state
+        ? (svStateTxt + (sv.sub && svSubTxt !== svStateTxt ? ' / ' + svSubTxt : ''))
+        : '—';
+      var svMeta = [
         ['名称', sv.name || '—'],
         ['单元', sv.unit || '—'],
         ['描述', sv.desc || '—'],
-        ['状态', sv.state ? sv.state + (sv.sub ? ' / ' + sv.sub : '') : '—'],
+        ['状态', svStateLine],
         ['采样来源', '系统服务信息']
-      ]));
+      ];
+      setHTML('drawerMeta', metaRows(svMeta));
+      setDrawerActions(entityManageButtons('service', svId));
       return;
     }
     if (kind === 'disk') {
@@ -10004,12 +14919,18 @@
       var volTxt = vols.length ? vols.map(function (v) {
         return (v.kind === 'system' ? '系统盘' : (v.label || v.mount)) + (v.mount ? '（' + v.mount + '）' : '');
       }).join('、') : '—';
-      setDrawerHead('c-disk', 'i-disk', d.name || '磁盘', '硬盘 · ' + (d.model || '—') + (d.system ? ' · 系统盘' : ''));
+      var dLabel = entityLabelOf('disk', d.name, d.name || '磁盘');
+      var dAlias = entityAliasOf('disk', d.name);
+      setDrawerHead('c-gray', 'i-disk', dLabel,
+        '硬盘 · ' + (d.model || '—') + (d.system ? ' · 系统盘' : '') +
+        (dAlias ? ' · 原名 ' + (d.name || '') : ''));
       var cap = splitBytes(d.size_bytes);
       var smart = data.smart || null;
       var sg = data.smart_global || {};
       var smartOk = !!(smart && smart.ok);
       var isNvme = /nvme/i.test(String(d.name || '') + ' ' + String(d.type || ''));
+      var dAsleep = diskAsleep(d);
+      var dSkipped = diskTempSkipped(d);
       var smartHealth = '—';
       var smartSummary = '—';
       if (smartOk) {
@@ -10023,6 +14944,12 @@
         if (smart.media_errors != null) ss.push('介质错误 ' + smart.media_errors);
         if (smart.critical_warning != null) ss.push('严重警告 ' + smart.critical_warning);
         smartSummary = ss.join(' · ') || '—';
+      } else if (dAsleep) {
+        smartHealth = '已休眠';
+        smartSummary = '已休眠，未主动读取 SMART';
+      } else if (dSkipped) {
+        smartHealth = '未读取';
+        smartSummary = '为防止唤醒，未读取 SMART';
       } else if (smart && smart.ok === false) {
         smartHealth = '— · ' + (smart.error || '需要系统权限');
         smartSummary = '— · ' + (smart.error || '需要系统权限');
@@ -10039,9 +14966,11 @@
         smartHealth = '— · 等待探测结果';
         smartSummary = '—';
       }
-      var smartWhy = (smart && smart.error) ? smart.error
-        : (sg.disabled ? '已在设置中关闭'
-          : (sg.pending ? '正在探测' : (sg.reason || '尚未读取')));
+      var smartWhy = dAsleep ? '磁盘已休眠，未主动读取 SMART'
+        : (dSkipped ? '为防止唤醒，未读取 SMART'
+          : ((smart && smart.error) ? smart.error
+            : (sg.disabled ? '已在设置中关闭'
+              : (sg.pending ? '正在探测' : (sg.reason || '尚未读取')))));
       var smRows = [];
       smRows.push(['通电时长', smartOk && smart.power_on_hours != null ? fmtPowerHours(smart.power_on_hours) : '—', 'power_on', 'pro-only']);
       if (isNvme) {
@@ -10071,24 +15000,26 @@
       var wrV = d.write_mbps != null ? fmtRateNum(d.write_mbps) : '—';
       var busyV = d.busy_pct != null ? fmtNum(d.busy_pct, 1) : '—';
       var discTier = diskTempTier(d);
-      var discSub = d.temp_c == null ? '未读到温度'
-        : (discTier ? (diskTempNote(d) + ' · 非 SMART') : '系统温度传感器');
+      var discSub = d.temp_c != null
+        ? (discTier ? (diskTempNote(d) + ' · 非 SMART') : '系统温度传感器')
+        : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '未读取（防止唤醒）' : '未读到温度'));
+      var discVal = d.temp_c != null ? fmtNum(d.temp_c, 1) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
+      var discUnit = d.temp_c != null ? '°C' : '';
       var discTh = diskTempThresholds(d);
       var discBarPct = (d.temp_c != null && discTh.crit > 0)
         ? clamp(Number(d.temp_c) / discTh.crit * 100, 0, 100) : null;
       var discStCls = dst.cls === 'bad' ? 'c-red'
-        : (dst.cls === 'warn' ? 'c-temp' : (dst.cls === 'ok' ? 'c-net' : (dst.cls === 'info' ? 'c-sys' : 'c-gray')));
+        : (dst.cls === 'warn' ? 'c-temp' : (dst.cls === 'ok' ? 'c-ok' : 'c-gray'));
       var discStIcon = dst.cls === 'bad' ? 'i-alert' : 'i-shield';
       setDrawerBlock('drawerHero',
         dheroHtml('容量', 'i-disk', 'c-disk', cap.num, cap.unit, null,
           d.system ? '系统盘' : (d.type || '磁盘')) +
         dheroHtml('温度', 'i-temp', 'c-temp' + (discTier ? ' is-hot' : ''),
-          d.temp_c != null ? fmtNum(d.temp_c, 1) : '—', d.temp_c != null ? '°C' : '',
-          discBarPct, discSub));
+          discVal, discUnit, discBarPct, discSub));
       setDrawerBlock('drawerMini',
-        dminiHtml('i-down', 'c-cpu', '读取', rdV, rdV !== '—' ? 'MB/s' : '', '当前速率') +
-        dminiHtml('i-up', 'c-disk', '写入', wrV, wrV !== '—' ? 'MB/s' : '', '当前速率') +
-        dminiHtml('i-sliders', 'c-sys', '繁忙度', busyV, d.busy_pct != null ? '%' : '', '读写请求时间占比', 'pro-only') +
+        dminiHtml('i-down', 'c-rx', '读取', rdV, rdV !== '—' ? 'MB/s' : '', '当前速率') +
+        dminiHtml('i-up', 'c-tx', '写入', wrV, wrV !== '—' ? 'MB/s' : '', '当前速率') +
+        dminiHtml('i-sliders', 'c-disk', '繁忙度', busyV, d.busy_pct != null ? '%' : '', '读写请求时间占比', 'pro-only') +
         dminiHtml(discStIcon, discStCls, '状态', dst.label, '',
           d.spare ? '热备盘' : (d.slot != null ? '阵列槽位 ' + d.slot : '磁盘状态')));
       setHTML('drawerMeta', metaRows([
@@ -10102,12 +15033,15 @@
         ['成员错误', d.member_errors != null ? String(d.member_errors) : '—', 'member_errors', 'pro-only'],
         ['SMART 健康', smartHealth, 'smart_health'],
         ['SMART 摘要', smartSummary]
-      ].concat(smRows).concat([
+      ].concat(dAlias ? [['磁盘名称', d.name || '—']] : []).concat(smRows).concat([
         ['采样来源', '系统设备信息与硬盘健康工具']
       ])));
+      var dActs = '';
       if (!smartOk) {
-        setDrawerActions('<button type="button" class="dbtn" data-perm-info="1">如何获取 SMART 数据</button>');
+        dActs += '<button type="button" class="dbtn" data-perm-info="1">如何获取 SMART 数据</button>';
       }
+      dActs += entityManageButtons('disk', d.name);
+      setDrawerActions(dActs);
       return;
     }
     if (kind === 'alert') {
@@ -10125,18 +15059,18 @@
         ? clamp(Number(ev.peak) / Number(ev.threshold) * 100, 0, 100) : null;
       setDrawerBlock('drawerHero',
         dheroHtml('峰值', v.icon, v.cls + (sev === 'critical' ? ' is-hot' : ''), fmtRuleVal(ev.peak, ev.unit), '', peakPct, ruleNameById(ev.rule)) +
-        dheroHtml('阈值', 'i-sliders', 'c-sys', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值'));
+        dheroHtml('阈值', 'i-sliders', 'c-gray', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值'));
       var lastMini = ongoing
-        ? dminiHtml('i-shield', disp === 'handled' ? 'c-net' : (disp === 'watching' ? 'c-temp' : 'c-sys'), '处置', dispLabel, '',
+        ? dminiHtml('i-shield', disp === 'handled' ? 'c-ok' : (disp === 'watching' ? 'c-temp' : 'c-gray'), '处置', dispLabel, '',
           disp === 'pending' ? '还没人处理'
             : (disp === 'watching' ? '留在待办里'
               : (disp === 'handled' ? '不再打扰' : '条件已消失')))
         : dminiHtml('i-shield', 'c-gray', '结束', ev.ended_at ? timeAgo(ev.ended_at, aNow) : '—', '', '条件已消失');
       setDrawerBlock('drawerMini',
-        dminiHtml('i-pulse', 'c-sys', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +
+        dminiHtml('i-pulse', 'c-gray', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +
         lastMini +
         dminiHtml('i-alert', (sev === 'critical' || sev === 'severe') ? 'c-red' : 'c-temp', '严重程度', sevLabel(sev), '', '告警等级') +
-        dminiHtml('i-gear', 'c-box', '规则', ruleNameById(ev.rule), '', '触发规则'));
+        dminiHtml('i-gear', 'c-gray', '规则', ruleNameById(ev.rule), '', '触发规则'));
       var metaPairs = [
         ['规则', ruleNameById(ev.rule)],
         ['严重程度', sevLabel(sev)],
@@ -10153,23 +15087,55 @@
         ['采样来源', '告警规则与记录']
       );
       setHTML('drawerMeta', metaRows(metaPairs));
+      var ntf = data.notify || null;
+      var ntfHtml = '';
+      if (ntf && ((ntf.items && ntf.items.length) || (ntf.pending && ntf.pending.length))) {
+        var ntfItems = ntf.items || [];
+        var ntfPend = ntf.pending || [];
+        var ntfOk = 0;
+        ntfItems.forEach(function (x) { if (x.ok) ntfOk += 1; });
+        var ntfFail = ntfItems.length - ntfOk;
+        var ntfBits = [];
+        if (ntfItems.length) ntfBits.push('已发送 ' + ntfOk + ' 条' + (ntfFail ? ' · 失败 ' + ntfFail + ' 次' : ''));
+        if (ntfPend.length) ntfBits.push('等待发送 ' + ntfPend.length + ' 条');
+        ntfHtml = '<div class="dsec"><span>外部通知</span><em>' + esc(ntfBits.join(' · ')) + '</em></div>' +
+          '<div class="dnotif">' + ntfItems.map(function (n) {
+            return '<div class="dnotif-row">' +
+              '<span class="dnotif-st ' + (n.ok ? 'is-ok' : 'is-fail') + '">' + (n.ok ? '已发送' : '发送失败') + '</span>' +
+              '<div class="dnotif-main"><b>' + esc(n.channel_label || notifyChannelLabel(n.channel)) +
+              (n.action_label ? ' · ' + esc(n.action_label) : '') + '</b>' +
+              (n.error ? '<span>' + esc(n.error) + '</span>' : '') + '</div>' +
+              '<span class="dnotif-time">' + esc(fmtDateTime(n.ts)) + '</span>' +
+              '</div>';
+          }).join('') + ntfPend.map(function (j) {
+            var when = j.next_attempt_at ? ('下次 ' + fmtDateTime(j.next_attempt_at)) : '排队中';
+            return '<div class="dnotif-row">' +
+              '<span class="dnotif-st is-wait">等待发送</span>' +
+              '<div class="dnotif-main"><b>' + esc(j.action_label || '通知') + '</b>' +
+              (j.last_error ? '<span>' + esc(j.last_error) + '</span>' : '') + '</div>' +
+              '<span class="dnotif-time">' + esc(when) + '</span>' +
+              '</div>';
+          }).join('') + '</div>';
+      }
+      setDrawerBlock('drawerGroup', ntfHtml);
       renderAlertDrawerContext(ev);
       var related = rulePage(ev.rule);
       var actions = '';
+      var ackLock = state.admin === false ? ' disabled title="只有管理员可以处置告警"' : '';
       if (ev.id != null && ongoing) {
         // 四态处置：标记已处理 / 持续关注 / 恢复提醒；稍后提醒不改变状态
         if (disp === 'handled') {
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '">恢复提醒</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>恢复提醒</button>';
         } else if (disp === 'watching') {
-          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '">标记已处理</button>';
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '">取消长期关注</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消长期关注</button>';
         } else {
-          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '">标记已处理</button>';
-          actions += '<button type="button" class="dbtn" data-alert-state="watching" data-alert-id="' + esc(ev.id) + '">长期关注</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="watching" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>长期关注</button>';
         }
-        actions += '<button type="button" class="dbtn" data-alert-snooze="30" data-alert-id="' + esc(ev.id) + '">稍后提醒 30 分钟</button>';
+        actions += '<button type="button" class="dbtn" data-alert-snooze="30" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>稍后提醒 30 分钟</button>';
         if (isSnoozed(ev)) {
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '">取消稍后提醒</button>';
+          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消稍后提醒</button>';
         }
       }
       if (state.currentPage !== 'alerts') {
@@ -10204,16 +15170,20 @@
       else if (pOwner.kind === 'user') pProcSub = '系统账号 ' + pOwner.name + ' 的监听（应用账号无权查看进程名）';
       else pProcSub = '应用账号无权查看占用进程';
       if (pUsage === PORT_USAGE_UNKNOWN && pOwner.kind === 'none') pUsage = '未收录的端口，归属需查看占用进程';
-      setDrawerHead('c-net', 'i-net', '端口 ' + pt.port, pProto + ' · ' + pCat.label + ' · ' + pOwnerHead);
+      setDrawerHead('c-gray', 'i-net', '端口 ' + pt.port, pProto + ' · ' + pCat.label + ' · ' + pOwnerHead);
       var pAddrSum = pAddrs.length
         ? (pAddrs.length > 1 ? (pAddrs[0] + ' 等 ' + pAddrs.length + ' 个地址') : pAddrs[0])
         : '未读到地址';
+      var pOwnerIcon = 'i-server';
+      if (pOwner.kind === 'container') pOwnerIcon = procIconInfo(pOwner.name, 'container', containerImageOf(pOwner.name)).icon;
+      else if (pOwner.kind === 'unit' || pOwner.kind === 'user') pOwnerIcon = procIconInfo(pt.unit || pOwner.name, 'service').icon;
+      else if (pOwner.kind === 'process') pOwnerIcon = procIconInfo(pt.process || pOwner.name || '', 'process').icon;
       setDrawerBlock('drawerHero',
         dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +
-        dheroHtml('监听地址', 'i-pin', 'c-sys', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum));
+        dheroHtml('监听地址', 'i-pin', 'c-gray', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum));
       setDrawerBlock('drawerMini',
-        dminiHtml('i-server', 'c-box', '归属', pOwnerHead, '', pOwnerSub) +
-        dminiHtml('i-shield', 'c-sys', '系统账号', pt.user || (pt.uid != null ? 'UID ' + pt.uid : '—'), '',
+        dminiHtml(pOwnerIcon, 'c-gray', '归属', pOwnerHead, '', pOwnerSub) +
+        dminiHtml('i-shield', 'c-gray', '系统账号', pt.user || (pt.uid != null ? 'UID ' + pt.uid : '—'), '',
           pt.uid != null ? ('UID ' + pt.uid) : '未读到账号') +
         dminiHtml('i-cpu', 'c-cpu', '使用进程', pt.process || (pOwner.kind === 'container' ? '容器端口映射'
           : (pOwner.kind === 'unit' ? '系统服务端口映射' : '—')), '', pProcSub) +
@@ -10259,7 +15229,7 @@
       var roleTxt = ifc.aggregate === false
         ? ('从属 · ' + (ifc.master || '聚合接口'))
         : ((ifc.slaves && ifc.slaves.length) ? ('聚合 · ' + ifc.slaves.length + ' 个成员') : '独立接口');
-      setDrawerHead('c-net', 'i-net', ifc.name || '网卡', '网卡 · ' + (connected ? '已连接' : '未连接') + ' · ' + roleTxt);
+      setDrawerHead('c-gray', 'i-net', ifc.name || '网卡', '网卡 · ' + (connected ? '已连接' : '未连接') + ' · ' + roleTxt);
       var rxV = ifc.rx_mbps != null ? fmtRateNum(ifc.rx_mbps) : '—';
       var txV = ifc.tx_mbps != null ? fmtRateNum(ifc.tx_mbps) : '—';
       var errR = ifc.rx_errors != null ? ifc.rx_errors : null;
@@ -10275,14 +15245,14 @@
         ? clamp(Number(ifc.tx_mbps) / linkMBps * 100, 0, 100) : null;
       var rxSub = rxPct != null ? ('占链路带宽 ' + fmtPct1(rxPct)) : (connected ? '当前速率' : '未连接');
       var txSub = txPct != null ? ('占链路带宽 ' + fmtPct1(txPct)) : (connected ? '当前速率' : '未连接');
-      var errCls = (errSum != null && errSum > 0) ? 'c-red' : (errSum == null ? 'c-gray' : 'c-sys');
-      var dropCls = (dropSum != null && dropSum > 0) ? 'c-red' : (dropSum == null ? 'c-gray' : 'c-sys');
+      var errCls = (errSum != null && errSum > 0) ? 'c-red' : (errSum == null ? 'c-gray' : 'c-ok');
+      var dropCls = (dropSum != null && dropSum > 0) ? 'c-red' : (dropSum == null ? 'c-gray' : 'c-ok');
       setDrawerBlock('drawerHero',
-        dheroHtml('下载', 'i-down', 'c-net', rxV, rxV !== '—' ? 'MB/s' : '', rxPct, rxSub) +
-        dheroHtml('上传', 'i-up', 'c-cpu', txV, txV !== '—' ? 'MB/s' : '', txPct, txSub));
+        dheroHtml('下载', 'i-down', 'c-rx', rxV, rxV !== '—' ? 'MB/s' : '', rxPct, rxSub) +
+        dheroHtml('上传', 'i-up', 'c-tx', txV, txV !== '—' ? 'MB/s' : '', txPct, txSub));
       setDrawerBlock('drawerMini',
-        dminiHtml('i-down', 'c-net', '自开机接收', ifc.rx_bytes != null ? fmtBytes(ifc.rx_bytes) : '—', '', '开机以来累计') +
-        dminiHtml('i-up', 'c-cpu', '自开机发送', ifc.tx_bytes != null ? fmtBytes(ifc.tx_bytes) : '—', '', '开机以来累计') +
+        dminiHtml('i-down', 'c-rx', '自开机接收', ifc.rx_bytes != null ? fmtBytes(ifc.rx_bytes) : '—', '', '开机以来累计') +
+        dminiHtml('i-up', 'c-tx', '自开机发送', ifc.tx_bytes != null ? fmtBytes(ifc.tx_bytes) : '—', '', '开机以来累计') +
         dminiHtml('i-alert', errCls, '错误', errSum != null ? String(errSum) : '—', '',
           '接收 ' + (errR != null ? errR : '—') + ' · 发送 ' + (errT != null ? errT : '—')) +
         dminiHtml('i-x', dropCls, '丢包', dropSum != null ? String(dropSum) : '—', '',
@@ -10312,7 +15282,7 @@
       var lbl = isGpuDr ? 'GPU' : 'NPU';
       var subBits = [lbl + ' 设备', '#' + (item.index != null ? item.index : '—')];
       if (item.pci) subBits.push(item.pci);
-      setDrawerHead(isGpuDr ? 'c-gpu' : 'c-npu', isGpuDr ? 'i-gpu' : 'i-npu', item.model || lbl, subBits.join(' · '));
+      setDrawerHead('c-gray', isGpuDr ? 'i-gpu' : 'i-npu', item.model || lbl, subBits.join(' · '));
       var busy = item.busy;
       var metricTxt = item.busy_metric ? (ACCEL_METRICS[item.busy_metric] || '驱动上报') : '驱动未提供读数';
       if (item.busy_estimated) metricTxt += '（估算）';
@@ -10336,7 +15306,7 @@
       var ramPct = (ramI.used != null && ramI.total != null && Number(ramI.total) > 0)
         ? clamp(Number(ramI.used) / Number(ramI.total) * 100, 0, 100) : null;
       var ramHero = splitBytes(ramI.used != null ? ramI.used : ramI.total);
-      var pwrCls = /活跃|自动/.test(pwrTxt) ? 'c-net' : (/休眠|低功耗/.test(pwrTxt) ? 'c-temp' : 'c-gray');
+      var pwrCls = /活跃|自动/.test(pwrTxt) ? 'c-ok' : (/休眠|低功耗/.test(pwrTxt) ? 'c-temp' : 'c-gray');
       var accelCls = isGpuDr ? 'c-gpu' : 'c-npu';
       setDrawerBlock('drawerHero',
         dheroHtml('利用率', isGpuDr ? 'i-gpu' : 'i-npu', accelCls, busy != null ? fmtNum(busy, 1) : '—', busy != null ? '%' : '',
@@ -10349,7 +15319,7 @@
             : '未读到温度',
           coreTempOver(item.temp_c) ? 'is-hot' : '') +
         dminiHtml('i-cpu', 'c-cpu', '频率', freqTxt, freqTxt !== '—' ? 'MHz' : '', freqSub) +
-        dminiHtml('i-box', 'c-sys', '设备数', String(acc.count != null ? acc.count : '—'), '', lbl) +
+        dminiHtml('i-box', 'c-gray', '设备数', String(acc.count != null ? acc.count : '—'), '', lbl) +
         dminiHtml('i-shield', pwrCls, '状态', pwrTxt, '', '设备电源状态'));
       setHTML('drawerMeta', metaRows([
         ['类型', lbl + ' 设备'],
@@ -10492,12 +15462,19 @@
   function openDrawer(kind, id) {
     if (!kind || !id || !drawerEl) return;
     var wasOpen = drawerOpen;
+    if (state.conclOpen) closeConclModal();
     if (kind === 'alert') {
       if (state.notifOpen) closeNotifPanel();
       if (state.unreadCount > 0) markNotificationsRead([/^\d+$/.test(String(id)) ? Number(id) : id]);
     }
     if (!wasOpen) rememberFocus('drawer');
     var token = ++drawerToken;
+    var sameDrawer = !!(drawerKey && String(drawerKey.kind) === String(kind) && String(drawerKey.id) === String(id));
+    if (!sameDrawer) {
+      state.containerLogs = null;
+      state.containerLogsId = '';
+      state.containerLogsLoading = false;
+    }
     drawerOpen = true;
     drawerKey = { kind: kind, id: String(id) };
     drawerGone = false;
@@ -10561,13 +15538,20 @@
   // ---------- 页面切换 ----------
 
   function syncRangeVisibility(id) {
+    var statBtn = byId('ovStatBtn');
+    if (statBtn) statBtn.hidden = (id !== 'overview');
     var rangeEl = byId('rangeSeg');
-    if (!rangeEl) return;
+    var actions = document.querySelector('.status-actions');
+    if (!rangeEl) {
+      if (actions) actions.hidden = true;
+      return;
+    }
     var hide = (id === 'alerts' || id === 'overview');
     if (id === 'gpu' || id === 'npu') {
       var acc = state.snapshot && state.snapshot[id];
       hide = !(acc && acc.available);
     }
+    if (actions) actions.hidden = hide;
     var changed = rangeEl.hidden !== hide;
     rangeEl.hidden = hide;
     if (changed && rangeLens) {
@@ -10610,9 +15594,13 @@
     updatePageHeader(ctx);
     var navBtn = $('.seg[data-page="' + id + '"]', byId('mainNav'));
     if (navLens && navBtn) navLens.set(navBtn, true);
+    var mobilePrimary = (id === 'overview' || id === 'cpu' || id === 'storage' || id === 'alerts');
     $$('.mtab').forEach(function (t) {
-      t.classList.toggle('on', t.dataset.page === id);
-      if (t.dataset.page === id) t.setAttribute('aria-current', 'page');
+      var on = false;
+      if (t.dataset.page) on = t.dataset.page === id;
+      else if (t.dataset.goto === 'more') on = !mobilePrimary;
+      t.classList.toggle('on', on);
+      if (on) t.setAttribute('aria-current', 'page');
       else t.removeAttribute('aria-current');
     });
     // 当前页在导航上明确标记（读屏用户能知道自己在哪一页）
@@ -10626,6 +15614,7 @@
       if (sc) sc.scrollTop = 0; else window.scrollTo(0, 0);
     }
     if (changed && ctx) renderPage(ctx, id);
+    if (id === 'overview' && prev !== 'overview') noteOverviewViewed();
     requestAnimationFrame(function () {
       allLenses.forEach(function (l) { if (l && l !== navLens) l.refresh(); });
     });
@@ -10634,6 +15623,7 @@
       maybeLoadAlerts(false);
       maybeLoadHeatmap(false);
     }
+    if (id === 'containers') loadCatalog(false);
     if (changed && drawerOpen) closeDrawer();
     updateAlertBlink();
   }
@@ -10665,12 +15655,12 @@
     var ents = [];
     if (snap.containers && snap.containers.available) {
       (snap.containers.items || []).filter(function (c) { return c.state === 'running'; }).slice(0, 8).forEach(function (c) {
-        ents.push({ icon: 'i-box', label: c.name, desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers' });
+        ents.push({ icon: 'i-box', label: entityLabelOf('container', c.id, c.name), desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers' });
       });
     }
     if (snap.services && snap.services.available) {
       (snap.services.items || []).slice(0, 5).forEach(function (s) {
-        ents.push({ icon: 'i-server', label: s.name, desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers' });
+        ents.push({ icon: 'i-server', label: entityLabelOf('service', s.name, s.name), desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers' });
       });
     }
     if (ents.length) groups.push({ group: '容器与服务', items: ents });
@@ -10680,7 +15670,7 @@
         var bits = ['硬盘', fmtBytes(d.size_bytes), d.type || '磁盘'];
         if (d.temp_c != null) bits.push(fmtTemp(d.temp_c));
         return {
-          icon: 'i-disk', label: d.name,
+          icon: 'i-disk', label: entityLabelOf('disk', d.name, d.name),
           desc: bits.join(' · '),
           entity: ent('disk', d.name), goFirst: 'storage'
         };
@@ -10691,6 +15681,7 @@
     groups.push({
       group: '操作',
       items: [
+        { icon: 'i-shield', label: '一键体检', desc: '体检结论与分享卡', act: 'health' },
         { icon: 'i-gear', label: '设置', desc: '通用 · 规则 · 采集', act: 'settings' },
         { icon: 'i-moon', label: '切换深色 / 浅色模式', desc: '外观', act: 'theme' },
         { icon: 'i-bell', label: '通知中心', desc: unread > 0 ? unread + ' 条未读' : '暂无未读', act: 'notifs' }
@@ -10735,6 +15726,8 @@
       openEntity(it.entity);
     } else if (it.act === 'settings') {
       openSettings('general');
+    } else if (it.act === 'health') {
+      openHealthCheck();
     } else if (it.act === 'theme') {
       if (themeBtn) themeBtn.click();
     } else if (it.act === 'notifs') {
@@ -10778,7 +15771,12 @@
       if (!empty) {
         empty = document.createElement('div');
         empty.className = 'pempty';
-        empty.textContent = '没有匹配的结果';
+        empty.innerHTML = '<span>没有匹配的结果</span>' +
+          '<span class="pempty-acts">' +
+            '<button type="button" class="btn" data-palette-go="overview">回概览</button>' +
+            '<button type="button" class="btn" data-palette-go="alerts">打开告警</button>' +
+            '<button type="button" class="btn" data-palette-settings="1">打开设置</button>' +
+          '</span>';
         list.appendChild(empty);
       }
     } else if (empty) {
@@ -10792,6 +15790,8 @@
     var input = byId('paletteInput');
     if (!palette || !input) return;
     if (state.notifOpen) closeNotifPanel();
+    if (state.healthOpen) closeHealthCheck();
+    if (state.conclOpen) closeConclModal();
     rememberFocus('palette');
     paletteOpen = true;
     palette.hidden = false;
@@ -10815,11 +15815,22 @@
 
   // ---------- 设置面板 ----------
 
+  function flushSettingsSaves() {
+    if (state.admin === false) return;
+    if (rulesSaveTimer) flushRuleSaveTimer();
+    else if (state.rulesDirty && !rulesSaving) autoSaveRules();
+    if (state.notifyDirty || notifySaveBusy || notifySaveQueued) {
+      ensureNotifySaved().catch(function () {});
+    }
+  }
+
   function setSettingsPane(name) {
+    if (name !== 'notify') stopFeishuPolling();
+    if (state.settingsPane && state.settingsPane !== name) flushSettingsSaves();
     state.settingsPane = name;
     $$('.snav').forEach(function (b) { b.classList.toggle('on', b.dataset.spane === name); });
     $$('.spane').forEach(function (p) { p.hidden = p.dataset.sbody !== name; });
-    var titles = { general: '通用', rules: '告警规则', collect: '采集', caps: '传感支持', data: '数据', about: '关于' };
+    var titles = { general: '通用', rules: '告警规则', notify: '通知', collect: '采集', caps: '传感支持', data: '数据', about: '关于' };
     var titleEl = byId('settingsTitle');
     if (titleEl) titleEl.textContent = titles[name] || '设置';
     var head = byId('settingsHead');
@@ -10829,6 +15840,9 @@
     if (name === 'rules') {
       if (!state.rulesDirty) renderRuleEditor(true);
       loadRulesMeta();
+    } else if (name === 'notify') {
+      loadNotify();
+      if (state.feishuAuth && state.feishuAuth.status === 'pending') startFeishuPolling();
     } else if (name === 'data') {
       loadDataStats();
     }
@@ -10837,6 +15851,8 @@
     if (!settingsEl) return;
     if (state.notifOpen) closeNotifPanel();
     if (paletteOpen) closePalette();
+    if (state.healthOpen) closeHealthCheck();
+    if (state.conclOpen) closeConclModal();
     if (!settingsOpen) rememberFocus('settings');
     state.settingsFocusRule = focusRule || null;
     setSettingsPane(pane || 'general');
@@ -10851,25 +15867,16 @@
   }
   function closeSettings(force) {
     if (!settingsOpen || !settingsEl) return;
-    if (force !== true && state.rulesDirty) {
-      openDialog({
-        title: '有未保存的规则修改',
-        html: '<p>关闭设置会丢弃尚未保存的告警规则修改。</p>' +
-          '<p>可先回到「告警规则」点「保存规则」，或放弃本次修改。</p>',
-        confirmLabel: '放弃修改',
-        cancelLabel: '继续编辑',
-        danger: true,
-        onConfirm: function () { closeSettings(true); }
-      });
-      return;
+    flushSettingsSaves();
+    if (!rulesSaving && state.rulesDirty && $$('#settingsRules .rulecard.has-err').length) {
+      state.rulesDirty = false;
+      renderRuleEditor(true);
+      setRulesState('修改后自动保存并立即生效', false);
     }
     settingsOpen = false;
-    if (state.rulesDirty) {
-      state.rulesDirty = false;
-      var dot = $('.snav[data-spane="rules"] .snav-dirty');
-      if (dot) dot.hidden = true;
-      setRulesState('', false);
-    }
+    stopFeishuPolling();
+    state.feishuAuth = null;
+    state.feishuBusy = false;
     settingsEl.classList.remove('on');
     setTimeout(function () { if (!settingsOpen) settingsEl.hidden = true; }, 300);
     restoreFocus('settings');
@@ -10892,6 +15899,27 @@
 
   function initStaticInteractions() {
     initInfoPopover();
+    var ansReasonsBtn = byId('answerReasonsBtn');
+    if (ansReasonsBtn) ansReasonsBtn.addEventListener('click', function () {
+      state.answerOpen = !state.answerOpen;
+      ansReasonsBtn.setAttribute('aria-expanded', state.answerOpen ? 'true' : 'false');
+      var box = byId('answerReasons');
+      // 面板折叠时 renderAnswer 只隐藏不写入依据 HTML；首次点开时按当前快照立即补渲染，
+      // 不等到下一轮刷新（loading 快照没有 judgment，此时保持空态等快照到达）
+      if (box && state.answerOpen && state.snapshot && state.snapshot.judgment) {
+        renderAnswer(snapCtx(state.snapshot));
+        box = byId('answerReasons');
+      }
+      if (box) box.hidden = !(state.answerOpen && box.innerHTML);
+    });
+    var ovStatBtn = byId('ovStatBtn');
+    if (ovStatBtn) ovStatBtn.addEventListener('click', openConclModal);
+    var conclClose = byId('conclClose');
+    if (conclClose) conclClose.addEventListener('click', closeConclModal);
+    var conclScrim = byId('conclScrim');
+    if (conclScrim) conclScrim.addEventListener('click', closeConclModal);
+    var undoBtn = byId('undoBtn');
+    if (undoBtn) undoBtn.addEventListener('click', runUndo);
     navLens = initLens(byId('mainNav'), function (btn) { showPage(btn.dataset.page); });
     rangeLens = initLens(byId('rangeSeg'), function (btn) { selectRange(btn.dataset.range); });
     trendTabsLens = initLens(byId('trendTabs'), function (btn) { applyOvTrend(btn.dataset.ovtrend); });
@@ -10900,6 +15928,9 @@
     // 类别筛选与时间范围共用同一套分段胶囊（同一指示块与同一时长）
     alertCatLens = initLens(byId('alertFilterCats'), function (btn) { setAlertFilter({ cat: btn.dataset.afCat || '' }); });
     boxLens = initLens(byId('boxTabs'), function (btn) { switchBoxTab(btn.dataset.box); });
+    baselineLens = initLens(byId('baselineTabs'), function (btn) { setBaselineTab(btn.dataset.baseline); });
+    procSortLens = initLens(byId('procSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
+    memProcSortLens = initLens(byId('memProcSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
     var storageModeSeg = byId('storageModeSeg');
     if (storageModeSeg) {
       var sml = initLens(storageModeSeg, function (btn) { setStorageMode(btn.dataset.smode); });
@@ -10910,7 +15941,151 @@
       var sml2 = initLens(settingsModeSeg, function (btn) { setStorageMode(btn.dataset.smode); });
       if (sml2) storageModeLenses.setStorageMode = sml2;
     }
-    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, storageModeLenses.storageModeSeg, storageModeLenses.setStorageMode].filter(Boolean);
+    // 截图与分享：统一入口 + 状态图 / 页面截图页签 + 隐藏敏感信息开关
+    shareEl = byId('shareModal');
+    shareLens = initLens(byId('shareTabs'), function (btn) { setShareTab(btn.dataset.share); });
+    var shareBtn = byId('shareBtn');
+    if (shareBtn) shareBtn.addEventListener('click', openShare);
+    var shareCloseEl = byId('shareClose');
+    if (shareCloseEl) shareCloseEl.addEventListener('click', closeShare);
+    var shareScrimEl = byId('shareScrim');
+    if (shareScrimEl) shareScrimEl.addEventListener('click', closeShare);
+    var shareHideEl = byId('shareHide');
+    if (shareHideEl) shareHideEl.addEventListener('click', toggleShareHide);
+    var shareDownloadEl = byId('shareDownload');
+    if (shareDownloadEl) shareDownloadEl.addEventListener('click', function () {
+      getShareBlob(function (blob, filename) {
+        if (!blob) return;
+        downloadBlob(blob, filename);
+        doneMark(shareDownloadEl, '已开始下载');
+      });
+    });
+    var shareCopyImgEl = byId('shareCopyImg');
+    if (shareCopyImgEl) shareCopyImgEl.addEventListener('click', function () {
+      if (!navigator.clipboard || !window.ClipboardItem) {
+        showFlash('当前浏览器不支持复制图片，可下载 PNG 或复制摘要');
+        return;
+      }
+      getShareBlob(function (blob) {
+        if (!blob) return;
+        var item = new window.ClipboardItem({ 'image/png': blob });
+        navigator.clipboard.write([item]).then(function () {
+          doneMark(shareCopyImgEl, '已复制图片');
+        }).catch(function () {
+          showFlash('宿主页面不允许写入剪贴板，请改用下载 PNG 或复制摘要');
+        });
+      });
+    });
+    var shareCopySummaryEl = byId('shareCopySummary');
+    if (shareCopySummaryEl) shareCopySummaryEl.addEventListener('click', function () {
+      copySummaryWith(shareCopySummaryEl);
+    });
+    // 一键体检弹层（0.4.0）
+    healthEl = byId('healthModal');
+    var healthBtnEl = byId('healthBtn');
+    if (healthBtnEl) healthBtnEl.addEventListener('click', openHealthCheck);
+    var healthCloseEl = byId('healthClose');
+    if (healthCloseEl) healthCloseEl.addEventListener('click', closeHealthCheck);
+    var healthScrimEl = byId('healthScrim');
+    if (healthScrimEl) healthScrimEl.addEventListener('click', closeHealthCheck);
+    var healthDownloadEl = byId('healthDownload');
+    if (healthDownloadEl) healthDownloadEl.addEventListener('click', function () {
+      healthCanvasBlob(function (blob) {
+        if (!blob) { showFlash('当前浏览器无法导出体检卡，请改用复制摘要'); return; }
+        downloadBlob(blob, 'maibo-healthcheck-' + shareFileStamp() + '.png');
+        doneMark(healthDownloadEl, '已开始下载');
+      });
+    });
+    var healthCopyImgEl = byId('healthCopyImg');
+    if (healthCopyImgEl) healthCopyImgEl.addEventListener('click', function () {
+      if (!navigator.clipboard || !window.ClipboardItem) {
+        showFlash('当前浏览器不支持复制图片，可下载 PNG 或复制摘要');
+        return;
+      }
+      healthCanvasBlob(function (blob) {
+        if (!blob) { showFlash('当前浏览器无法导出体检卡，请改用复制摘要'); return; }
+        var item = new window.ClipboardItem({ 'image/png': blob });
+        navigator.clipboard.write([item]).then(function () {
+          doneMark(healthCopyImgEl, '已复制图片');
+        }).catch(function () {
+          showFlash('宿主页面不允许写入剪贴板，请改用下载 PNG 或复制摘要');
+        });
+      });
+    });
+    var healthCopySummaryEl = byId('healthCopySummary');
+    if (healthCopySummaryEl) healthCopySummaryEl.addEventListener('click', function () {
+      var txt = (state.health && state.health.share_text) || '';
+      if (!txt) { showFlash('体检摘要还没生成'); return; }
+      copyText(txt).then(function () {
+        doneMark(healthCopySummaryEl, '已复制摘要');
+      }).catch(function () {
+        showFlash('复制失败，请长按或手动选择文本');
+      });
+    });
+    var copySummaryBtn = byId('copySummaryBtn');
+    if (copySummaryBtn) copySummaryBtn.addEventListener('click', function () {
+      copySummaryWith(copySummaryBtn);
+    });
+    var issuesLink = byId('issuesLink');
+    if (issuesLink) issuesLink.addEventListener('click', function (e) {
+      e.preventDefault();
+      var href = issuesLink.href || issuesLink.getAttribute('href') || '';
+      if (!href) return;
+      var win = null;
+      try { win = window.open(href, '_blank', 'noopener'); } catch (err) { win = null; }
+      if (win) {
+        try { win.opener = null; } catch (err2) {}
+        return;
+      }
+      copyText(href).then(function () {
+        showFlash('新窗口被拦截，已复制 Issues 链接');
+      }).catch(function () {
+        showFlash('新窗口被拦截，请手动访问：' + href);
+      });
+    });
+    // 移动端「更多」页面网格
+    moreEl = byId('moreSheet');
+    var moreCloseEl = byId('moreClose');
+    if (moreCloseEl) moreCloseEl.addEventListener('click', closeMoreSheet);
+    var moreScrimEl = byId('moreScrim');
+    if (moreScrimEl) moreScrimEl.addEventListener('click', closeMoreSheet);
+    var moreGridEl = byId('moreGrid');
+    if (moreGridEl) moreGridEl.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var pageBtn = t.closest('[data-more-page]');
+      if (pageBtn) {
+        var pid = pageBtn.dataset.morePage;
+        closeMoreSheet();
+        if (PAGES.indexOf(pid) !== -1) showPage(pid);
+        return;
+      }
+      var actBtn = t.closest('[data-more-act]');
+      if (actBtn) {
+        var act = actBtn.dataset.moreAct;
+        closeMoreSheet();
+        if (act === 'settings') openSettings('general');
+        else if (act === 'palette') { buildPalette(); openPalette(); }
+        else if (act === 'health') openHealthCheck();
+      }
+    });
+    // 提醒档位：安静（默认）/ 标准
+    profileLens = initLens(byId('setProfile'), function (btn) {
+      var p = btn.dataset.profile === 'standard' ? 'standard' : 'quiet';
+      if (state.admin === false) {
+        showFlash('需要管理员权限才能修改设置');
+        renderSettingsState();
+        return;
+      }
+      if ((currentSettings().alert_profile || 'quiet') === p) return;
+      putSettings({ alert_profile: p }).then(function () {
+        showFlash(p === 'quiet' ? '已切换到安静档：只有故障级告警会主动叫你' : '已切换到标准档：按每条规则的打扰方式执行');
+        loadRulesMeta();
+      }).catch(function (err) {
+        showFlash((err && err.message) || '保存失败');
+      });
+    });
+    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, storageModeLenses.setStorageMode, shareLens, profileLens].filter(Boolean);
     syncRangeControls(false);
     if (alertRangeLens) {
       var arActive = $('.seg.on', byId('alertRangeSeg'));
@@ -11255,6 +16430,61 @@
         }
       });
     }
+    var alertOnlyBtn = byId('alertOnlyCall');
+    if (alertOnlyBtn) alertOnlyBtn.addEventListener('click', function () {
+      state.alertOnlyCall = !state.alertOnlyCall;
+      alertOnlyBtn.setAttribute('aria-pressed', state.alertOnlyCall ? 'true' : 'false');
+      alertOnlyBtn.classList.toggle('on', state.alertOnlyCall);
+      state.alertPage = 1;
+      state.alertsAt = 0;
+      alertsToken++;
+      state.alertsLoading = false;
+      renderAlertFilters();
+      renderAlertRecords();
+      loadAlerts({ page: 1, limit: state.alertPageSize });
+    });
+    var alertExportBtn = byId('alertExportBtn');
+    if (alertExportBtn) alertExportBtn.addEventListener('click', function () {
+      if (alertExportBtn.disabled) return;
+      var url = 'api/alerts/export?days=' + encodeURIComponent(state.alertRange);
+      var f = state.alertFilter || { cat: '', year: '', month: '' };
+      if (f.month) url += '&month=' + encodeURIComponent(f.month);
+      else if (f.year) url += '&year=' + encodeURIComponent(f.year);
+      var fRules = alertFilterRules(f.cat);
+      if (fRules.length) url += '&rule=' + encodeURIComponent(fRules.join(','));
+      if (state.alertOnlyCall) url += '&call=1';
+      alertExportBtn.disabled = true;
+      fetchCsv(url).then(function (res) {
+        alertExportBtn.disabled = false;
+        downloadBlob(res.blob, res.filename);
+        doneMark(alertExportBtn, '已导出');
+        showFlash(res.truncated ? ('已导出前 ' + res.rows + ' 条（达到上限）')
+          : ('已导出 ' + res.rows + ' 条告警记录（含范围、条数与时区）'));
+      }).catch(function (err) {
+        alertExportBtn.disabled = false;
+        if (err && err.status === 403) state.admin = false;
+        showFlash((err && err.message) || '导出失败');
+      });
+    });
+    // 设置 → 数据：导出历史聚合（分钟 / 小时 / 日）
+    $$('[data-export-history]').forEach(function (hbtn) {
+      hbtn.addEventListener('click', function () {
+        if (hbtn.disabled) return;
+        var g = hbtn.dataset.exportHistory;
+        var gLabel = g === 'minute' ? '分钟聚合' : (g === 'day' ? '日聚合' : '小时聚合');
+        hbtn.disabled = true;
+        fetchCsv('api/history/export?granularity=' + encodeURIComponent(g)).then(function (res) {
+          hbtn.disabled = false;
+          downloadBlob(res.blob, res.filename);
+          doneMark(hbtn, '已导出');
+          showFlash(res.truncated ? ('已导出前 ' + res.rows + ' 行（达到上限）')
+            : ('已导出 ' + res.rows + ' 行' + gLabel));
+        }).catch(function (err) {
+          hbtn.disabled = false;
+          showFlash((err && err.message) || '导出失败');
+        });
+      });
+    });
 
     // 通知中心
     notifEl = byId('notifPanel');
@@ -11283,6 +16513,21 @@
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (!t || !t.closest) return;
+      var palGo = t.closest('[data-palette-go]');
+      if (palGo) {
+        e.preventDefault();
+        closePalette();
+        var palPage = palGo.dataset.paletteGo;
+        if (PAGES.indexOf(palPage) !== -1) showPage(palPage);
+        return;
+      }
+      var palSet = t.closest('[data-palette-settings]');
+      if (palSet) {
+        e.preventDefault();
+        closePalette();
+        openSettings('general');
+        return;
+      }
       var infoEl = t.closest(POP_SELECTOR);
       if (infoEl) {
         e.preventDefault();
@@ -11325,12 +16570,14 @@
       var alertStateEl = t.closest('[data-alert-state]');
       if (alertStateEl) {
         e.preventDefault();
+        if (alertStateEl.disabled) return;
         setAlertState(Number(alertStateEl.dataset.alertId), alertStateEl.dataset.alertState);
         return;
       }
       var alertSnoozeEl = t.closest('[data-alert-snooze]');
       if (alertSnoozeEl) {
         e.preventDefault();
+        if (alertSnoozeEl.disabled) return;
         setAlertState(Number(alertSnoozeEl.dataset.alertId), 'snoozed',
           { minutes: Number(alertSnoozeEl.dataset.alertSnooze) || 30 });
         return;
@@ -11365,19 +16612,137 @@
           return;
         }
         var on = !ruleSwitch.classList.contains('on');
-        ruleSwitch.classList.toggle('on', on);
-        ruleSwitch.setAttribute('aria-checked', on ? 'true' : 'false');
         var rcard = ruleSwitch.closest('.rulecard');
-        if (rcard) rcard.classList.toggle('is-off', !on);
         var rrule = rcard ? ruleById(rcard.dataset.rule) : null;
-        if (rrule) refreshRuleCard(rrule, rcard);
+        setRuleSwitchState(rcard, on);
+        if (rrule && rcard) {
+          if (!on) {
+            // 关闭规则与打扰方式「关闭」是同一状态，保持两个控件一致
+            setRuleEnumSelection(rcard, 'mode', 'off');
+          } else {
+            var modeGrp = $('[data-rule-enum="mode"]', rcard);
+            var modeOn = modeGrp ? modeGrp.querySelector('.rseg-btn.on') : null;
+            if (modeOn && modeOn.getAttribute('data-rule-enum-val') === 'off') {
+              var defMode = (rrule.defaults && rrule.defaults.mode) || 'call';
+              setRuleEnumSelection(rcard, 'mode', defMode);
+            }
+          }
+          refreshRuleCard(rrule, rcard);
+        }
         updateRulesStatus();
+        scheduleRulesSave(0);
         return;
       }
       var dataRetry = t.closest('[data-data-retry]');
       if (dataRetry) {
         e.preventDefault();
         loadDataStats(true);
+        return;
+      }
+      var notifyRetry = t.closest('[data-notify-retry]');
+      if (notifyRetry) {
+        e.preventDefault();
+        state.notify = null;
+        state.notifyError = '';
+        state.notifyDraft = null;
+        state.notifyDirty = false;
+        loadNotify(true);
+        return;
+      }
+      var notifySev = t.closest('[data-notify-sev]');
+      if (notifySev) {
+        e.preventDefault();
+        if (notifySev.disabled) return;
+        var ngrp = notifySev.closest('#notifySev');
+        if (ngrp) {
+          $$('.rseg-btn', ngrp).forEach(function (b) {
+            var on = b === notifySev;
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-checked', on ? 'true' : 'false');
+          });
+        }
+        applyFormToDraft();
+        markNotifyDirty();
+        saveNotify();
+        return;
+      }
+      var notifyEnabled = t.closest('[data-notify-enabled]');
+      if (notifyEnabled) {
+        e.preventDefault();
+        if (notifyEnabled.disabled) return;
+        var chOn = !notifyEnabled.classList.contains('on');
+        notifyEnabled.classList.toggle('on', chOn);
+        notifyEnabled.setAttribute('aria-checked', chOn ? 'true' : 'false');
+        var ncard = notifyEnabled.closest('.ncard');
+        if (ncard) ncard.classList.toggle('is-off', !chOn);
+        applyFormToDraft();
+        markNotifyDirty();
+        saveNotify({ rollback: true });
+        return;
+      }
+      var notifyRecovered = t.closest('[data-notify-recovered]');
+      if (notifyRecovered) {
+        e.preventDefault();
+        if (notifyRecovered.disabled) return;
+        var recOn = !notifyRecovered.classList.contains('on');
+        notifyRecovered.classList.toggle('on', recOn);
+        notifyRecovered.setAttribute('aria-checked', recOn ? 'true' : 'false');
+        applyFormToDraft();
+        markNotifyDirty();
+        saveNotify();
+        return;
+      }
+      var feishuAuthStart = t.closest('[data-feishu-auth-start]');
+      if (feishuAuthStart) {
+        e.preventDefault();
+        if (feishuAuthStart.disabled) return;
+        startFeishuAuth();
+        return;
+      }
+      var feishuAuthCopy = t.closest('[data-feishu-auth-copy]');
+      if (feishuAuthCopy) {
+        e.preventDefault();
+        var faCur = state.feishuAuth || {};
+        if (faCur.verification_uri_complete) {
+          copyText(faCur.verification_uri_complete).then(function () {
+            showFlash('授权链接已复制');
+          }).catch(function () {
+            showFlash('复制失败，请点「打开飞书授权页」或手动复制链接');
+          });
+        }
+        return;
+      }
+      var feishuAuthCancel = t.closest('[data-feishu-auth-cancel]');
+      if (feishuAuthCancel) {
+        e.preventDefault();
+        cancelFeishuAuth();
+        return;
+      }
+      var notifyTestBtn = t.closest('[data-notify-test]');
+      if (notifyTestBtn) {
+        e.preventDefault();
+        if (notifyTestBtn.disabled) return;
+        testNotify(notifyTestBtn, notifyTestBtn.dataset.notifyTest);
+        return;
+      }
+      var notifyClearBtn = t.closest('[data-notify-clear-secret]');
+      if (notifyClearBtn) {
+        e.preventDefault();
+        if (notifyClearBtn.disabled) return;
+        clearNotifySecret(notifyClearBtn.dataset.notifyClearSecret);
+        return;
+      }
+      var notifyLogBtn = t.closest('[data-notify-log-refresh]');
+      if (notifyLogBtn) {
+        e.preventDefault();
+        loadNotifyLog(true);
+        return;
+      }
+      var notifyLogMore = t.closest('[data-notify-log-more]');
+      if (notifyLogMore) {
+        e.preventDefault();
+        if (notifyLogMore.disabled) return;
+        loadNotifyLog(true, true);
         return;
       }
       var clearBtn = t.closest('[data-clear]');
@@ -11391,6 +16756,111 @@
       if (permBtn) {
         e.preventDefault();
         openPermInfo();
+        return;
+      }
+      var aliasEditEl = t.closest('[data-alias-edit]');
+      if (aliasEditEl) {
+        e.preventDefault();
+        if (aliasEditEl.disabled) return;
+        var ap = parseEntityKey(aliasEditEl.dataset.aliasEdit);
+        if (ap) openAliasDialog(ap.kind, ap.id, entityCurrentName(ap.kind, ap.id));
+        return;
+      }
+      var watchToggleEl = t.closest('[data-watch-toggle]');
+      if (watchToggleEl) {
+        e.preventDefault();
+        if (watchToggleEl.disabled) return;
+        var wp = parseEntityKey(watchToggleEl.dataset.watchToggle);
+        if (wp) toggleEntityWatch(wp.kind, wp.id);
+        return;
+      }
+      var containerLogsBtn = t.closest('[data-container-logs]');
+      if (containerLogsBtn) {
+        e.preventDefault();
+        if (containerLogsBtn.disabled) return;
+        loadContainerLogs(containerLogsBtn.dataset.containerLogs, 100);
+        return;
+      }
+      var catalogRetry = t.closest('[data-catalog-retry]');
+      if (catalogRetry) {
+        e.preventDefault();
+        loadCatalog(true);
+        return;
+      }
+      var replayRetry = t.closest('[data-replay-retry]');
+      if (replayRetry) {
+        e.preventDefault();
+        loadReplay(state.replayPeriod, true);
+        return;
+      }
+      var profileRetry = t.closest('[data-profile-retry]');
+      if (profileRetry) {
+        e.preventDefault();
+        loadProfile(true);
+        return;
+      }
+      var replayPeriodBtn = t.closest('[data-replay-period]');
+      if (replayPeriodBtn) {
+        e.preventDefault();
+        var rp = replayPeriodBtn.dataset.replayPeriod || 'last_night';
+        if (rp === state.replayPeriod) return;
+        state.replayPeriod = rp;
+        state.replayShowAll = false;
+        state.replay = null;
+        state.replayError = '';
+        renderBaseline();
+        loadReplay(rp, true);
+        return;
+      }
+      var baselineShowAll = t.closest('[data-baseline-showall]');
+      if (baselineShowAll) {
+        e.preventDefault();
+        state.replayShowAll = !state.replayShowAll;
+        renderBaseline();
+        var basBody = byId('baselineBody');
+        var basToggle = basBody ? basBody.querySelector('[data-baseline-showall]') : null;
+        if (basToggle) {
+          // 展开 / 收起后重新渲染会替换按钮节点，焦点落回新按钮避免键盘用户丢失位置
+          if (basToggle.scrollIntoView) basToggle.scrollIntoView({ block: 'nearest' });
+          basToggle.focus({ preventScroll: true });
+        }
+        return;
+      }
+      var baselineMetricBtn = t.closest('[data-baseline-metric]');
+      if (baselineMetricBtn) {
+        e.preventDefault();
+        var bm = baselineMetricBtn.dataset.baselineMetric || 'cpu';
+        if (bm === state.baselineMetric) return;
+        state.baselineMetric = bm;
+        renderBaseline();
+        return;
+      }
+      var baselineMark = t.closest('[data-baseline-ev]');
+      if (baselineMark) {
+        e.preventDefault();
+        focusBaselineEvent(baselineMark.dataset.baselineEv);
+        return;
+      }
+      var healthRetry = t.closest('[data-health-retry]');
+      if (healthRetry) {
+        e.preventDefault();
+        loadHealthCheck();
+        return;
+      }
+      var healthGo = t.closest('[data-health-go]');
+      if (healthGo) {
+        e.preventDefault();
+        var hPage = healthGo.dataset.healthGo;
+        closeHealthCheck();
+        if (PAGES.indexOf(hPage) !== -1) showPage(hPage);
+        return;
+      }
+      var healthSettings = t.closest('[data-health-settings]');
+      if (healthSettings) {
+        e.preventDefault();
+        var hPane = healthSettings.dataset.healthSettings;
+        closeHealthCheck();
+        openSettings(hPane || 'general');
         return;
       }
       var apBtn = t.closest('[data-alert-page]');
@@ -11421,10 +16891,56 @@
         jumpToPool(jumpEl.dataset.jumpPool);
         return;
       }
+      var ansGo = t.closest('[data-answer-go]');
+      if (ansGo) {
+        e.preventDefault();
+        var destPage = ansGo.dataset.answerGo;
+        if (state.conclOpen) closeConclModal();
+        if (PAGES.indexOf(destPage) !== -1) showPage(destPage);
+        if (ansGo.dataset.answerTab) switchBoxTab(ansGo.dataset.answerTab);
+        if (ansGo.dataset.answerAnchor) setTimeout(function () { scrollToId(ansGo.dataset.answerAnchor); }, 60);
+        return;
+      }
+      var ansSvc = t.closest('[data-answer-svc]');
+      if (ansSvc) {
+        e.preventDefault();
+        if (ansSvc.dataset.answerSvc) openEntity(ent('service', ansSvc.dataset.answerSvc));
+        return;
+      }
+      var netBoxToggle = t.closest('[data-netbox-toggle]');
+      if (netBoxToggle) {
+        e.preventDefault();
+        toggleNetBoxGroup(netBoxToggle.dataset.netboxToggle);
+        return;
+      }
+      var procToggle = t.closest('[data-proc-toggle]');
+      if (procToggle) {
+        e.preventDefault();
+        toggleProcGroup(procToggle.dataset.procToggle);
+        return;
+      }
+      var procRetry = t.closest('[data-proc-retry]');
+      if (procRetry) {
+        e.preventDefault();
+        loadProcesses(true);
+        return;
+      }
+      var procExpand = t.closest('[data-proc-expand]');
+      if (procExpand) {
+        e.preventDefault();
+        toggleProcExpandAll();
+        return;
+      }
       var entEl = t.closest('[data-entity]');
       if (entEl) {
         var v = entEl.dataset.entity;
-        if (v) { e.preventDefault(); openEntity(v); return; }
+        if (v) {
+          e.preventDefault();
+          if (state.healthOpen) closeHealthCheck();
+          if (state.conclOpen) closeConclModal();
+          openEntity(v);
+          return;
+        }
       }
       var portToggleEl = t.closest('[data-port-toggle]');
       if (portToggleEl) {
@@ -11478,6 +16994,7 @@
       if (goEl) {
         e.preventDefault();
         if (drawerOpen && drawerEl && drawerEl.contains(goEl)) closeDrawer();
+        if (state.conclOpen) closeConclModal();
         showPage(goEl.dataset.go);
         return;
       }
@@ -11489,6 +17006,17 @@
       }
     });
     document.addEventListener('change', function (e) {
+      var nt = e.target;
+      if (nt && nt.dataset && nt.dataset.notifyEmailPreset) {
+        applyEmailPreset(nt.value);
+        return;
+      }
+      if (nt && nt.dataset && nt.dataset.notifyInput) {
+        applyFormToDraft();
+        markNotifyDirty();
+        saveNotify();
+        return;
+      }
       var sel = e.target && e.target.id === 'alertPageSize' ? e.target : null;
       if (!sel) return;
       var size = alertPageSizeValue(sel.value);
@@ -11496,6 +17024,29 @@
       setAlertPageSize(size);
       state.alertPage = 1;
       loadAlerts({ page: 1, limit: size });
+    });
+    document.addEventListener('input', function (e) {
+      var nt = e.target;
+      if (nt && (nt.id === 'procSearch' || nt.id === 'memProcSearch')) {
+        var pkey = nt.id === 'memProcSearch' ? 'memory' : 'cpu';
+        procPanelState(pkey).query = nt.value || '';
+        renderProcPanel(pkey);
+        return;
+      }
+      if (!nt || !nt.dataset || !nt.dataset.notifyInput) return;
+      applyFormToDraft();
+      markNotifyDirty();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      var t = e.target;
+      if (!t || !t.dataset || !t.dataset.notifyInput) return;
+      if (t.tagName === 'SELECT') return;
+      e.preventDefault();
+      if (t.matches && t.matches('[data-notify-email-preset]')) { applyEmailPreset(t.value); return; }
+      applyFormToDraft();
+      markNotifyDirty();
+      saveNotify();
     });
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -11515,7 +17066,13 @@
       }
       if (t.dataset.entity && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
         e.preventDefault();
+        if (state.healthOpen) closeHealthCheck();
         openEntity(t.dataset.entity);
+        return;
+      }
+      if (t.dataset.answerSvc && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
+        e.preventDefault();
+        openEntity(ent('service', t.dataset.answerSvc));
         return;
       }
       if (t.dataset.alertEv && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
@@ -11535,7 +17092,7 @@
     // 移动底栏
     $$('.mtab').forEach(function (tab) {
       tab.addEventListener('click', function () {
-        if (tab.dataset.goto === 'palette') { buildPalette(); openPalette(); return; }
+        if (tab.dataset.goto === 'more') { openMoreSheet(); return; }
         if (tab.dataset.page) showPage(tab.dataset.page);
       });
     });
@@ -11587,6 +17144,11 @@
           if (modalEv && modalEv.id != null) setAlertState(modalEv.id, 'snoozed', { minutes: 30 });
           return;
         }
+        if (state.firstRunOpen) { e.preventDefault(); closeFirstRun(); return; }
+        if (state.shareOpen) { e.preventDefault(); closeShare(); return; }
+        if (state.healthOpen) { e.preventDefault(); closeHealthCheck(); return; }
+        if (state.conclOpen) { e.preventDefault(); closeConclModal(); return; }
+        if (state.moreOpen) { e.preventDefault(); closeMoreSheet(); return; }
         if (state.tourOpen) { e.preventDefault(); closeTour(true); return; }
         if (paletteOpen) { e.preventDefault(); closePalette(); return; }
         if (settingsOpen) { e.preventDefault(); closeSettings(); return; }
@@ -11651,7 +17213,8 @@
         var patch = { collect: {} };
         patch.collect[key] = nextOn;
         putSettings(patch).then(function () {
-          showFlash((nextOn ? '已开启：' : '已关闭：') + (COLLECT_LABELS[key] || key));
+          var extraLabels = { process_history: '记录进程历史' };
+          showFlash((nextOn ? '已开启：' : '已关闭：') + (COLLECT_LABELS[key] || extraLabels[key] || key));
           nudgeSnapshot();
         }).catch(function (err) {
           sw.classList.toggle('on', !nextOn);
@@ -11673,16 +17236,9 @@
     if (settingsClose) settingsClose.addEventListener('click', closeSettings);
     var reopenOnboard = byId('reopenOnboard');
     if (reopenOnboard) reopenOnboard.addEventListener('click', function () {
-      if (state.rulesDirty) {
-        showFlash('请先保存或放弃告警规则修改，再开始引导');
-        setSettingsPane('rules');
-        return;
-      }
       closeSettings(true);
       setTimeout(function () { openTour(0); }, 200);
     });
-    var rulesSave = byId('rulesSave');
-    if (rulesSave) rulesSave.addEventListener('click', saveRules);
     var rulesReset = byId('rulesReset');
     if (rulesReset) rulesReset.addEventListener('click', resetRules);
     var settingsRulesEl = byId('settingsRules');
@@ -11696,6 +17252,23 @@
         if (rule) refreshRuleCard(rule, card);
         updateRulesStatus();
       });
+      settingsRulesEl.addEventListener('change', function (e) {
+        var t = e.target;
+        if (!t || !t.matches || !t.matches('[data-rule-field]')) return;
+        if (state.admin === false) return;
+        var card = t.closest('.rulecard');
+        var rule = card ? ruleById(card.dataset.rule) : null;
+        if (rule) refreshRuleCard(rule, card);
+        updateRulesStatus();
+        scheduleRulesSave(0);
+      });
+      settingsRulesEl.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        var t = e.target;
+        if (!t || !t.matches || !t.matches('[data-rule-field]')) return;
+        e.preventDefault();
+        scheduleRulesSave(0);
+      });
       // 每卡恢复默认 / 枚举型字段（严重程度）分段选择
       settingsRulesEl.addEventListener('click', function (e) {
         var revert = e.target && e.target.closest ? e.target.closest('[data-rule-revert]') : null;
@@ -11706,6 +17279,7 @@
           if (rrule) {
             applyRuleDefaults(rrule, rcard);
             updateRulesStatus();
+            scheduleRulesSave(0);
           }
           return;
         }
@@ -11721,8 +17295,12 @@
         });
         var card = btn.closest('.rulecard');
         var rule = card ? ruleById(card.dataset.rule) : null;
+        if (rule && grp.dataset.ruleEnum === 'mode') {
+          setRuleSwitchState(card, btn.getAttribute('data-rule-enum-val') !== 'off');
+        }
         if (rule) refreshRuleCard(rule, card);
         updateRulesStatus();
+        scheduleRulesSave(0);
       });
     }
 
@@ -11775,6 +17353,13 @@
     var dialogClose = byId('dialogClose');
     if (dialogScrim) dialogScrim.addEventListener('click', closeDialog);
     if (dialogClose) dialogClose.addEventListener('click', closeDialog);
+
+    // 30 秒首启卡
+    firstRunEl = byId('firstRun');
+    var firstRunOk = byId('firstRunOk');
+    var firstRunScrim = byId('firstRunScrim');
+    if (firstRunOk) firstRunOk.addEventListener('click', closeFirstRun);
+    if (firstRunScrim) firstRunScrim.addEventListener('click', closeFirstRun);
 
     // 使用引导（页内分步聚焦）
     tourEl = byId('tour');
@@ -11851,6 +17436,8 @@
   function init() {
     state.hidden = !!document.hidden;
     try { state.onboardingSeen = localStorage.getItem(ONBOARD_KEY) === '1'; } catch (e) { state.onboardingSeen = false; }
+    state.ovLastView = readLastView();
+    markAnswerViewed(Date.now());
     initAlertRange();
     syncAlertRangeControls(true);
     initPlatformHints();

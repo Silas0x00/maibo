@@ -15,6 +15,7 @@
 - **实时读数**：CPU（合计与每核）、内存、存储空间与磁盘、网络接口、GPU / NPU、温度传感器、容器、systemd 系统服务与监听端口。
 - **可回看的历史**：1 秒采样写入本地 SQLite，并按分钟 / 小时 / 日聚合；支持 1 小时、24 小时、7 天、30 天视图，给出平均值与峰值。
 - **主动告警**：9 条内置规则（CPU 温度、CPU 占用、内存不足、磁盘写入量、网络流量、硬盘温度、存储空间容量、阵列降级、硬盘健康），阈值与持续时间可编辑，支持严重程度分级、待处理 / 长期关注 / 已处理 / 已恢复四态处置、稍后提醒、恢复回音与通知中心。
+- **可选的外部通知**：管理员可在 设置 → 通知 中把告警按严重程度推送到飞书机器人、邮件（SMTP）或通用 Webhook，支持恢复通知、测试发送、发送记录与失败重试；外部渠道默认关闭，凭据只保存在本机配置文件且不回显。
 - **详情抽屉**：每个容器、进程、磁盘、网卡、GPU / NPU、端口、系统服务与告警都可点开抽屉，集中查看关键读数与近期趋势。
 - **为 fnOS 而做**：以普通应用账号运行在 fnOS 统一网关之后，可从应用中心安装，所有数据都保存在应用自己的 `TRIM_*` 目录。
 - **用起来舒服**：中文界面、浅色 / 深色主题、存储页简约 / 专业双视图、键盘可操作、支持减弱动效，并内置页内使用引导。
@@ -50,11 +51,11 @@
 
 ## 权限与限制
 
-脉搏 Maibo 仅在本机运行，访问范围保持最小：
+脉搏 Maibo 默认仅在本机运行，访问范围保持最小：
 
 - 以普通应用账号运行（`run-as=package`），不使用 root，也不引入提权助手。
 - 只读取本机系统接口（`/proc`、`/sys`、`statfs`、本机 Docker Engine Socket），只写应用自己的配置、数据与临时目录（`TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`）。
-- 不需要账号，不接入云服务，不采集遥测。
+- 不需要账号，不接入云服务，不采集遥测；外部通知渠道默认关闭，只有管理员在设置中开启并保存渠道地址后，才会访问对应渠道（不开启时不主动访问外部网络）。
 - **硬盘 SMART 健康信息**（健康状态、寿命、通电时长、坏道计数）需要系统权限，普通应用账号无法读取；读不到时界面会如实标注，不猜测。
 - **风扇转速**由 fnOS 内部管理，不会通过 hwmon 暴露给应用；只有真正读到风扇时才显示风扇面板。
 - **端口归属**来自同账号进程的 `/proc/<pid>/fd`、Docker 端口映射与可选的只读 `systemctl list-sockets`；其它进程只显示系统账号或「未识别归属」。
@@ -71,6 +72,10 @@ python3 scripts/preflight.py
 node --check package/app/www/maibo.js
 
 # 回归测试
+python3 tests/test_0_2_backend.py
+python3 tests/test_0_2_frontend.py
+python3 tests/test_0_3_notify.py
+python3 tests/test_0_3_rework.py
 python3 tests/test_alert_disposition.py
 python3 tests/test_production_round.py
 python3 tests/test_parameter_iteration.py

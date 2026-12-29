@@ -16,6 +16,7 @@ GROUPS = [
     {"key": "history", "label": "历史采样"},
     {"key": "alerts", "label": "告警记录"},
     {"key": "events", "label": "系统事件"},
+    {"key": "notify", "label": "通知发送"},
 ]
 
 # ts 为该表用来计算时间跨度的列；None 表示不计算（如 meta）
@@ -34,6 +35,8 @@ TABLE_SPECS = [
      "retention": "保留 1 年", "ts": "ts", "clear": "history"},
     {"key": "meta", "group": "history", "label": "运行元数据",
      "retention": "清空历史时重置（重启基准保留）", "ts": None, "clear": "history"},
+    {"key": "process_history", "group": "history", "label": "进程历史",
+     "retention": "保留 7 天 · 最多 20000 条", "ts": "ts", "clear": "history"},
     {"key": "alert_events", "group": "alerts", "label": "告警记录",
      "retention": "保留近 1 年 · 最多 5000 条", "ts": "started_at", "clear": "alerts"},
     {"key": "alert_daily", "group": "alerts", "label": "每日告警计数",
@@ -46,6 +49,10 @@ TABLE_SPECS = [
      "retention": "随告警记录清理", "ts": "created_at", "clear": "alerts"},
     {"key": "system_events", "group": "events", "label": "系统事件",
      "retention": "保留近 1 年 · 最多 1000 条", "ts": "created_at", "clear": "events"},
+    {"key": "notify_log", "group": "notify", "label": "通知发送记录",
+     "retention": "保留近 1 年 · 最多 1000 条", "ts": "ts", "clear": "notify"},
+    {"key": "notify_jobs", "group": "notify", "label": "通知任务",
+     "retention": "已完成任务保留 30 天", "ts": "created_at", "clear": "notify"},
 ]
 
 

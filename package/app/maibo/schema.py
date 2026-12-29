@@ -10,8 +10,71 @@ import sqlite3
 
 log = logging.getLogger("maibo.schema")
 
-# v1：0.1.x 历史 + 告警基础表；v2：0.2.0 增加告警打扰方式列与系统事件表
-SCHEMA_VERSION = 2
+# v1：0.1.x 历史 + 告警基础表；v2：0.2.0 增加告警打扰方式列与系统事件表；
+# v3：0.3.0 增加通知任务与发送记录表；v4：0.4.0 增加进程历史表
+SCHEMA_VERSION = 4
+
+NOTIFY_DDL = (
+    """CREATE TABLE IF NOT EXISTS notify_jobs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_key TEXT NOT NULL UNIQUE,
+        event_id INTEGER,
+        action TEXT NOT NULL,
+        severity TEXT,
+        title TEXT NOT NULL,
+        subject TEXT,
+        detail TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL,
+        delivered TEXT NOT NULL DEFAULT '',
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        completed_at INTEGER
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_notify_jobs_status ON notify_jobs(status, next_attempt_at)",
+    """CREATE TABLE IF NOT EXISTS notify_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'alert',
+        channel TEXT NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 0,
+        event_id INTEGER,
+        action TEXT,
+        severity TEXT,
+        title TEXT,
+        subject TEXT,
+        detail TEXT,
+        error TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_notify_log_ts ON notify_log(ts)",
+)
+
+
+def ensure_notify_tables(conn):
+    """创建通知任务与发送记录表（幂等，旧库可直接升级）。"""
+    for stmt in NOTIFY_DDL:
+        conn.execute(stmt)
+
+
+PROCESS_HISTORY_DDL = (
+    """CREATE TABLE IF NOT EXISTS process_history(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        pid INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        cpu_pct REAL,
+        mem_bytes INTEGER
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_proc_hist_ts ON process_history(ts)",
+    "CREATE INDEX IF NOT EXISTS idx_proc_hist_pid ON process_history(pid, ts)",
+)
+
+
+def ensure_process_history_table(conn):
+    """创建进程历史表（幂等，旧库可直接升级）。"""
+    for stmt in PROCESS_HISTORY_DDL:
+        conn.execute(stmt)
 
 
 def current_version(conn):
@@ -45,9 +108,21 @@ def _table_names(conn):
         return set()
 
 
+def _migrate_v3(conn):
+    """0.2.0 → 0.3.0：增加通知任务与发送记录表。"""
+    ensure_notify_tables(conn)
+
+
+def _migrate_v4(conn):
+    """0.3.0 → 0.4.0：增加进程历史表。"""
+    ensure_process_history_table(conn)
+
+
 _MIGRATIONS = [
     (1, lambda conn: None),
     (2, _migrate_v2),
+    (3, _migrate_v3),
+    (4, _migrate_v4),
 ]
 
 

@@ -86,8 +86,9 @@ def test_data_consistency():
           and 'al-kpi-sub">持续中与近 24 小时' in (ROOT / "package" / "app" / "www" / "index.html").read_text(encoding="utf-8")
           and "card-health" not in JS and "id=\"health\"" not in (ROOT / "package" / "app" / "www" / "index.html").read_text(encoding="utf-8"),
           "D-02 值得关注口径文案统一为「持续中与近 24 小时」，系统健康卡已移除")
-    # D-03 今日网络收发合计，与周 / 月一致
-    check("fmtBytes((Number(net.today_rx_bytes) || 0) + (Number(net.today_tx_bytes) || 0))" in JS,
+    # D-03 今日网络收发合计，与周 / 月一致（0.5.0 起可计量指标按 0 口径，合计关系不变）
+    check("fmtBytes(num0(net.today_rx_bytes) + num0(net.today_tx_bytes))" in JS
+          or "fmtBytes((Number(net.today_rx_bytes) || 0) + (Number(net.today_tx_bytes) || 0))" in JS,
           "D-03 概览网络「今日」为收发合计")
     # D-04 容器抽屉内存占比用宿主总内存作分母
     check("var memPct = (sn.memTotal > 0 && it.mem_bytes != null) ? (it.mem_bytes / sn.memTotal * 100) : null;" in JS
@@ -195,19 +196,23 @@ def test_settings_consistency():
           and "重置本机显示偏好清 6 个 key" in SPEC,
           "S-05 重置本机显示偏好包含 6 个键并与文档一致")
     # S-06 恢复默认规则含严重程度
-    check("持续时间、严重程度与启停状态恢复为默认值" in JS
-          and "告警规则（阈值、持续、严重程度与启停）恢复默认" in HTML,
-          "S-06 恢复默认规则的确认文案补齐严重程度")
-    # S-07 设置关闭前拦截未保存规则改动
+    check("持续时间、严重程度、打扰方式与启停状态恢复为默认值" in JS
+          and "告警规则（阈值、持续、严重程度、打扰方式与启停）恢复默认" in HTML,
+          "S-06 恢复默认规则的确认文案补齐严重程度与打扰方式")
+    # S-07 设置改为即时保存：关闭时不拦截未保存规则改动
     check("function closeSettings(force)" in JS
-          and "title: '有未保存的规则修改'," in JS
-          and "放弃修改" in JS and "继续编辑" in JS,
-          "S-07 关闭设置时检测未保存规则改动并要求确认")
+          and "function scheduleRulesSave(delay)" in JS
+          and "function autoSaveRules()" in JS
+          and "function flushSettingsSaves()" in JS
+          and "有未保存的规则修改" not in JS
+          and "有未保存的通知修改" not in JS
+          and "放弃修改" not in JS and "继续编辑" not in JS,
+          "S-07 设置即时保存：规则与通知改动自动写入，关闭时刷新而未保存提交且不再弹拦截确认")
     # S-08 INFO 不引用不存在的旧文案
     check("写入突增" not in JS and "暂无足够聚合数据" not in JS,
           "S-08 INFO 不再引用已废弃的旧文案")
     # S-09 首次引导补全与措辞
-    check("先看导航、时间范围、指标卡、值得关注与通知、传感与硬盘温度、每块盘一行、开始使用" in HTML
+    check("先看导航、时间范围、指标卡、系统结论与体检、传感与硬盘温度、每块盘一行、开始使用" in HTML
           and "title: '开始使用'" in JS
           and "普通应用账号无法读取" in JS
           and "风扇转速由飞牛系统内部管理" in JS
@@ -216,7 +221,7 @@ def test_settings_consistency():
     # S-10 SMART 不可用文案不再指向不存在的开关
     check("当前配置未开启 SMART 读取" in COLLECTORS
           and "当前配置未开启 SMART 读取；硬盘温度仍来自温度传感器" in ENGINE
-          and "var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合' };" in JS,
+          and "var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };" in JS,
           "S-10 SMART 提示说明真实原因，前端移除死常量")
     # S-11 无数据 statcard 禁用并说明
     check(HTML.count('disabled title="暂无可用数据"') >= 4
@@ -327,8 +332,8 @@ def test_b02_cpu_clamp():
         check(by_pid[2]["cpu_pct"] == 0.0, "B-02 空闲进程保持 0%")
         check("function cpuBarPct(cpuPct, cores) {" in JS
               and "var cap = Math.max(100, n * 100);" in JS
-              and JS.count("cpuBarPct(") == 5,
-              "B-02 前端 cpuBarPct 按逻辑核上限换算条宽并用于 4 处")
+              and JS.count("cpuBarPct(") == 7,
+              "B-02 前端 cpuBarPct 按逻辑核上限换算条宽并用于 6 处（含全部进程列表与服务抽屉）")
 
 
 def test_b03_cpu_cooldown():

@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections import deque
+from datetime import datetime, timedelta
 
 from . import VERSION
 from .alerts import AlertEngine
@@ -12,12 +13,14 @@ from .collectors import (CoreCollector, common_port_usage,
                          read_services, read_socket_units, scan_socket_inodes)
 from .config import Paths, SettingsStore
 from .datastats import build_data_stats
-from .docker_client import (DockerClient, DockerPoller, SPARK_SECONDS,
-                            resample_spark)
+from .docker_client import (DockerClient, DockerEventWatcher, DockerPoller,
+                            SPARK_SECONDS, _extract_inspect_detail, parse_log_lines,
+                            resample_spark, summarize_df)
 from .events import SystemEvents
 from .exports import export_alerts_csv, export_history_csv
 from .history import History
 from .judgment import build_judgment
+from .notify import Notifier
 
 log = logging.getLogger("maibo.engine")
 
@@ -46,6 +49,47 @@ def _fmt_uptime(seconds):
     return "%d 天%s" % (days, (" %d 小时" % rest_h) if rest_h else "")
 
 
+def container_group_names(docker):
+    """容器短 ID → 容器名；Docker 快照不可用时返回空字典。"""
+    names = {}
+    try:
+        dock = docker.snapshot()
+        if dock.get("available"):
+            for c in dock.get("items") or []:
+                cid = str(c.get("id") or c.get("short_id") or "")
+                if cid:
+                    names[cid[:12]] = c.get("name") or cid[:12]
+    except Exception:
+        return {}
+    return names
+
+
+def process_group_resources(group):
+    """进程组汇总字段（CPU / 内存 / 线程 / 进程数），与 /api/processes 组行口径一致。"""
+    if not group:
+        return None
+    return {
+        "cpu_pct": group.get("cpu_pct"),
+        "mem_bytes": group.get("mem_bytes"),
+        "threads": group.get("threads"),
+        "processes": group.get("count"),
+    }
+
+
+def _fmt_bytes_short(n):
+    try:
+        v = float(n)
+    except (TypeError, ValueError):
+        return "—"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(v) < 1000 or unit == "TB":
+            if unit == "B":
+                return "%d B" % int(v)
+            return ("%.1f %s" % (v, unit)).replace(".0 ", " ")
+        v /= 1000.0
+    return "—"
+
+
 class Monitor:
     def __init__(self, paths: Paths, settings: SettingsStore):
         self.paths = paths
@@ -64,10 +108,14 @@ class Monitor:
             self.alerts.set_rules(initial.get("rule_overrides"), profile)
         except Exception:
             log.exception("初始化告警规则失败，使用默认规则")
+        self.notifier = Notifier(paths, settings)
         self.docker_client = DockerClient(paths.docker_sock)
         self.docker = DockerPoller(
             self.docker_client, interval=5.0,
             enabled=lambda: self._collect_enabled("containers"))
+        self.docker_events = DockerEventWatcher(
+            self.docker_client, self._on_docker_event,
+            enabled=lambda: self._collect_enabled("containers"), interval=5.0)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._threads = []
@@ -94,15 +142,91 @@ class Monitor:
         self._failed_error = None
         self._array_state = {}
         self._tick_count = 0
+        self._proc_hist_ts = 0.0
+        self._catalog_df_cache = None
+        self._catalog_df_ts = 0.0
         self._started_at = int(time.time())
 
     def _on_alert_event(self, action, payload):
-        """告警引擎事件钩子：写入系统事件后立即让快照的事件缓存失效。"""
+        """告警引擎事件钩子：写入系统事件、提交外部通知，并让快照事件缓存失效。"""
         try:
             self.events.record_alert(action, payload)
         finally:
             self._events_ts = 0
             self._events_cache = None
+        try:
+            self.notifier.submit(action, payload)
+        except Exception:
+            log.exception("提交通知任务失败：%s", action)
+
+    def _on_docker_event(self, ev):
+        """容器事件钩子：写入系统事件表并提交需要通知的事件。"""
+        if not isinstance(ev, dict):
+            return None
+        action = ev.get("action")
+        health = ev.get("health")
+        cid = str(ev.get("container_id") or "")
+        short = str(ev.get("short_id") or cid[:12])
+        name = str(ev.get("name") or short)
+        image = str(ev.get("image") or "")
+        ts = ev.get("time")
+        now_i = int(ts) if ts is not None else int(time.time())
+        detail = ("镜像：%s" % image) if image else "容器 %s" % short
+        notify_action = None
+        severity = None
+        level = "info"
+        if action == "start":
+            etype, title = "docker_start", "容器已启动 · %s" % name
+        elif action == "die":
+            etype, title = "docker_die", "容器已停止 · %s" % name
+            code = ev.get("exit_code")
+            if code is not None:
+                detail += "；退出码 %s" % code
+            level, severity, notify_action = "notice", "warning", "docker_die"
+        elif action == "stop":
+            etype, title = "docker_stop", "容器已停止 · %s" % name
+        elif action == "restart":
+            etype, title = "docker_restart", "容器已重启 · %s" % name
+            level, severity, notify_action = "notice", "warning", "docker_restart"
+        elif action == "oom":
+            etype, title = "docker_oom", "容器内存耗尽 · %s" % name
+            detail = "容器因内存不足被终止（OOM）；" + detail
+            level, severity, notify_action = "alert", "critical", "docker_oom"
+        elif action == "health_status":
+            status = str(health or "").lower()
+            if status == "healthy":
+                etype, title = "docker_health", "容器健康恢复 · %s" % name
+                detail = "健康检查状态恢复正常；" + detail
+            elif status == "unhealthy":
+                etype, title = "docker_health", "容器健康异常 · %s" % name
+                detail = "健康检查报告异常；" + detail
+                level, severity, notify_action = "notice", "warning", "docker_health"
+            else:
+                etype, title = "docker_health", "容器健康状态变化 · %s" % name
+                detail = "健康检查状态：%s；%s" % (status or "未知", detail)
+        else:
+            return None
+        try:
+            self.events.add(
+                etype, title, detail=detail, level=level, severity=severity,
+                subject=name, entity_kind="container", entity_id=cid,
+                source_id=short or None, now=now_i)
+        except Exception:
+            log.exception("写入容器事件失败：%s", action)
+        finally:
+            self._events_ts = 0
+            self._events_cache = None
+        if notify_action:
+            payload = {
+                "title": title, "subject": name, "detail": detail,
+                "severity": severity, "kind": "container", "subject_id": cid,
+                "started_at": ev.get("time_nano") if ev.get("time_nano") is not None else now_i,
+            }
+            try:
+                self.notifier.submit(notify_action, payload)
+            except Exception:
+                log.exception("提交容器事件通知失败：%s", action)
+        return etype
 
     # ---------- 生命周期 ----------
 
@@ -113,10 +237,14 @@ class Monitor:
             return True
 
     def apply_settings(self, settings):
-        """设置变更后热更新依赖的状态（告警规则覆盖值与提醒档位）。"""
+        """设置变更后热更新依赖的状态（告警规则覆盖值、提醒档位与通知配置）。"""
         settings = settings or {}
         self.alerts.set_rules(settings.get("rule_overrides") or {},
                               settings.get("alert_profile") or "quiet")
+        try:
+            self.notifier.apply_settings(settings.get("notify"))
+        except Exception:
+            log.exception("应用通知设置失败")
         self._alerts_ts = 0
         self._alerts_cache = None
         self._events_ts = 0
@@ -138,7 +266,7 @@ class Monitor:
         return self.alerts.heatmap(year=year, monitored_since=since)
 
     def clear_data(self, scope):
-        """清空应用自己的数据：alerts / history / reads / events。只操作本地 SQLite。"""
+        """清空应用自己的数据：alerts / history / reads / events / notify。只操作本地 SQLite。"""
         if scope == "alerts":
             res = self.alerts.clear_all()
             try:
@@ -151,8 +279,10 @@ class Monitor:
             res = self.alerts.clear_reads()
         elif scope == "events":
             res = self.events.clear_all()
+        elif scope == "notify":
+            res = self.notifier.clear_all()
         else:
-            raise ValueError("scope 只能是 alerts / history / reads / events")
+            raise ValueError("scope 只能是 alerts / history / reads / events / notify")
         self._alerts_cache = None
         self._alerts_ts = 0
         self._events_ts = 0
@@ -182,6 +312,11 @@ class Monitor:
             "settings": self.settings.load(),
         }
         self.docker.start()
+        self.docker_events.start()
+        try:
+            self.notifier.start()
+        except Exception:
+            log.exception("启动通知线程失败")
         for target, name in ((self._sample_loop, "maibo-sample"),
                              (self._aux_loop, "maibo-aux"),
                              (self._rollup_loop, "maibo-rollup")):
@@ -193,6 +328,10 @@ class Monitor:
         self._stop.set()
         for t in self._threads:
             t.join(timeout=3)
+        try:
+            self.docker_events.stop()
+        except Exception:
+            pass
         try:
             self.docker.stop()
         except Exception:
@@ -207,6 +346,10 @@ class Monitor:
             pass
         try:
             self.events.close()
+        except Exception:
+            pass
+        try:
+            self.notifier.close()
         except Exception:
             pass
 
@@ -232,7 +375,9 @@ class Monitor:
         collect = settings.get("collect", {})
         with_sensors = bool(collect.get("sensors", True))
         with_smart = bool(collect.get("smart", True))
-        sample = self.collector.sample(now, with_sensors=with_sensors, with_smart=with_smart)
+        wake_hdd = bool(collect.get("wake_hdd", False))
+        sample = self.collector.sample(now, with_sensors=with_sensors, with_smart=with_smart,
+                                       wake_hdd=wake_hdd)
         self._last_sample = sample
         self._record_proc_sparks(sample, now)
         docker_snap = self.docker.snapshot() if collect.get("containers", True) else {
@@ -420,9 +565,40 @@ class Monitor:
                         self._services_error = None if services is not None else "系统服务列表不可用或无权查询"
                         self._failed_units = failed or []
                         self._failed_error = None if failed is not None else "系统服务列表不可用或无权查询"
+                if now - self._proc_hist_ts >= 30:
+                    self._record_process_history(now)
             except Exception:
                 log.exception("辅助采集异常")
             self._stop.wait(5)
+
+    def _record_process_history(self, now=None, sample=None):
+        """每 30 秒把 top 进程（CPU / 内存）写入进程历史；关闭采集开关时跳过。"""
+        now_f = float(now if now is not None else time.time())
+        if not self._collect_enabled("process_history"):
+            self._proc_hist_ts = now_f
+            return 0
+        sample = sample if isinstance(sample, dict) else getattr(self, "_last_sample", None)
+        if not isinstance(sample, dict):
+            return 0
+        procs = sample.get("processes") or {}
+        rows = []
+        seen = set()
+        for p in (procs.get("top_cpu") or [])[:10] + (procs.get("top_mem") or [])[:8]:
+            if not isinstance(p, dict):
+                continue
+            pid = p.get("pid")
+            if pid is None or pid in seen:
+                continue
+            seen.add(pid)
+            rows.append({
+                "pid": pid, "name": p.get("name") or "",
+                "cpu_pct": p.get("cpu_pct"), "mem_bytes": p.get("mem_bytes"),
+            })
+            if len(rows) >= 16:
+                break
+        inserted = self.history.record_process_history(rows, now=now_f)
+        self._proc_hist_ts = now_f
+        return inserted
 
     def _rollup_loop(self):
         # 启动 15 秒后做第一次聚合，之后每 30 秒一次
@@ -509,7 +685,13 @@ class Monitor:
                 "读到 %d 块盘健康摘要；温度仍优先来自温度传感器" % ok_n)
         else:
             reason = smart.get("reason") or "未探测"
-            if "权限" in reason:
+            if "休眠" in reason:
+                add("smart", "硬盘 SMART", "no", "休眠中",
+                    "机械硬盘处于休眠状态，未主动读取 SMART；可在 设置 → 采集 中开启「允许唤醒休眠硬盘」")
+            elif "防止唤醒" in reason:
+                add("smart", "硬盘 SMART", "no", "未读取",
+                    "机械硬盘当前未读取；为防止唤醒，未读取休眠或未知状态硬盘的 SMART")
+            elif "权限" in reason:
                 add("smart", "硬盘 SMART", "warn", "需要权限",
                     "当前应用账号无权读取硬盘健康详情；硬盘温度来自温度传感器")
             else:
@@ -677,7 +859,7 @@ class Monitor:
         storage["system_io"] = system_io
 
         if self._events_cache is None or now - self._events_ts >= 5:
-            self._events_cache = self.events.recent(limit=5, now=now_i)
+            self._events_cache = self.events.recent(limit=12, now=now_i)
             self._events_ts = now
         with self._lock:
             failed_units = [dict(x) for x in (self._failed_units or [])]
@@ -754,6 +936,51 @@ class Monitor:
 
     def events_query(self, limit=50, since=None):
         return self.events.query(limit=limit, since=since)
+
+    def notify_describe(self):
+        return self.notifier.describe()
+
+    def notify_save(self, data):
+        res = self.notifier.save(data)
+        try:
+            self.apply_settings(self.settings.load())
+        except Exception:
+            log.exception("应用通知设置失败")
+        return res
+
+    def notify_test(self, channel):
+        return self.notifier.test(channel)
+
+    def notify_log(self, limit=100, offset=0):
+        return self.notifier.log_rows(limit=limit, offset=offset)
+
+    def notify_feishu_auth_start(self, brand="feishu"):
+        return self.notifier.feishu_auth_start(brand=brand)
+
+    def notify_feishu_auth_poll(self):
+        return self.notifier.feishu_auth_poll()
+
+    def _container_group_names(self):
+        """容器短 ID → 容器名；Docker 快照不可用时返回空字典。"""
+        return container_group_names(getattr(self, "docker", None))
+
+    def processes(self, sort="cpu"):
+        """全部进程按应用/程序归组（按需接口）；容器组名用当前 Docker 快照补齐。"""
+        data = self.collector.processes_list(sort=sort)
+        names = container_group_names(getattr(self, "docker", None))
+        if names:
+            for g in data.get("groups") or []:
+                if g.get("kind") == "container":
+                    ref = str(g.get("ref") or "")
+                    if ref in names:
+                        g["label"] = "容器 · " + names[ref]
+                        g["container_id"] = ref
+            for e in data.get("items") or []:
+                if e.get("group_kind") == "container":
+                    ref = str(e.get("group_key") or "").split(":", 1)[-1]
+                    if ref in names:
+                        e["group_label"] = "容器 · " + names[ref]
+        return data
 
     def alerts_export(self, days=30, date=None, rules=None, month=None, year=None,
                       only_call=False, now=None):
@@ -835,7 +1062,501 @@ class Monitor:
         """本机 SQLite / 日志占用统计（不返回路径）。"""
         return build_data_stats(self.paths.db_path, self.paths.log_path)
 
-    def entity(self, kind, ident, now=None):
+    # ---------- 服务目录 / 体检 / 回放 / 时段画像（0.4.0） ----------
+
+    @staticmethod
+    def _container_config_issues(c):
+        issues = []
+        if not isinstance(c, dict):
+            return issues
+        if c.get("oom_killed"):
+            issues.append({"code": "oom", "severity": "warn", "label": "曾被 OOM 终止"})
+        if str(c.get("health") or "").lower() == "unhealthy":
+            issues.append({"code": "unhealthy", "severity": "warn", "label": "健康检查异常"})
+        if c.get("state") != "running":
+            try:
+                code = int(c.get("exit_code"))
+            except (TypeError, ValueError):
+                code = 0
+            if code != 0:
+                issues.append({"code": "exit_nonzero", "severity": "warn",
+                               "label": "最近退出码非 0（%d）" % code})
+        rp = c.get("restart_policy")
+        if not rp or str(rp).lower() in ("no", "none"):
+            issues.append({"code": "no_restart_policy", "severity": "info",
+                           "label": "未设置自动重启策略"})
+        if not c.get("memory_limit_bytes"):
+            issues.append({"code": "no_memory_limit", "severity": "info",
+                           "label": "未设置内存上限"})
+        try:
+            rc = int(c.get("restart_count") or 0)
+        except (TypeError, ValueError):
+            rc = 0
+        if rc >= 5:
+            issues.append({"code": "frequent_restart", "severity": "info",
+                           "label": "重启次数较多（%d 次）" % rc})
+        return issues
+
+    def catalog(self, include_df=False, now=None):
+        """服务目录：compose 分组、配置体检、系统服务资源与容器引擎占用。"""
+        now_f = float(now if now is not None else time.time())
+        now_i = int(now_f)
+        try:
+            settings = self.settings.load()
+        except Exception:
+            settings = {}
+        aliases = settings.get("aliases") or {}
+        watchlist = set(settings.get("watchlist") or [])
+        dock = self.docker.snapshot()
+        items = list(dock.get("items") or []) if dock.get("available") else []
+        projects = {}
+        findings = []
+        total_cpu = 0.0
+        total_mem = 0
+        for c in items:
+            project = c.get("compose_project") or ""
+            gkey = project or "__standalone__"
+            g = projects.get(gkey)
+            if g is None:
+                g = {
+                    "key": gkey,
+                    "project": project or None,
+                    "label": project or "独立容器",
+                    "containers": [],
+                    "running": 0, "stopped": 0,
+                    "cpu_pct": 0.0, "mem_bytes": 0,
+                    "issue_warn": 0, "issue_info": 0,
+                }
+                projects[gkey] = g
+            issues = self._container_config_issues(c)
+            ek = "container:" + str(c.get("id") or "")
+            entry = {
+                "id": c.get("id"), "short_id": c.get("short_id"),
+                "name": c.get("name") or "",
+                "alias": aliases.get(ek),
+                "watched": ek in watchlist,
+                "entity_key": ek,
+                "image": c.get("image") or "",
+                "image_id": c.get("image_id"),
+                "state": c.get("state") or "unknown",
+                "health": c.get("health"),
+                "restart_policy": c.get("restart_policy"),
+                "restart_count": c.get("restart_count"),
+                "oom_killed": c.get("oom_killed"),
+                "exit_code": c.get("exit_code"),
+                "compose_project": c.get("compose_project"),
+                "compose_service": c.get("compose_service"),
+                "compose_version": c.get("compose_version"),
+                "memory_limit_bytes": c.get("memory_limit_bytes"),
+                "cpu_limit": c.get("cpu_limit"),
+                "network_mode": c.get("network_mode"),
+                "mounts_count": c.get("mounts_count"),
+                "networks_count": c.get("networks_count"),
+                "env_count": c.get("env_count"),
+                "ports": c.get("ports") or [],
+                "cpu_pct": c.get("cpu_pct"),
+                "mem_bytes": c.get("mem_bytes"),
+                "issues": issues,
+            }
+            g["containers"].append(entry)
+            if entry["state"] == "running":
+                g["running"] += 1
+            else:
+                g["stopped"] += 1
+            if isinstance(entry["cpu_pct"], (int, float)):
+                g["cpu_pct"] += float(entry["cpu_pct"])
+                total_cpu += float(entry["cpu_pct"])
+            if isinstance(entry["mem_bytes"], (int, float)):
+                g["mem_bytes"] += int(entry["mem_bytes"])
+                total_mem += int(entry["mem_bytes"])
+            for issue in issues:
+                rec = {"scope": "container", "entity_key": ek,
+                       "name": entry["alias"] or entry["name"],
+                       "code": issue["code"], "severity": issue["severity"],
+                       "label": issue["label"]}
+                findings.append(rec)
+                if issue["severity"] == "warn":
+                    g["issue_warn"] += 1
+                else:
+                    g["issue_info"] += 1
+        project_list = []
+        for g in projects.values():
+            g["cpu_pct"] = round(g["cpu_pct"], 1)
+            g["containers"].sort(key=lambda x: (
+                0 if x["state"] == "running" else 1,
+                -(x.get("cpu_pct") or 0), (x.get("name") or "").lower()))
+            project_list.append(g)
+        project_list.sort(key=lambda g: (
+            1 if g["key"] == "__standalone__" else 0,
+            (g.get("label") or "").lower()))
+        try:
+            proc = self.collector.processes_list(sort="cpu")
+        except Exception:
+            proc = {"groups": []}
+        proc_groups = {g.get("key"): g for g in (proc.get("groups") or [])
+                       if g.get("kind") == "service"}
+        with self._lock:
+            services = copy.deepcopy(self._services)
+            failed = [dict(x) for x in (self._failed_units or [])]
+        svc_rows = []
+        seen_units = set()
+        if services is not None:
+            for svc in services:
+                unit = svc.get("unit") or (str(svc.get("name") or "") + ".service")
+                seen_units.add(unit)
+                ek = "service:" + str(svc.get("name") or unit)
+                g = proc_groups.get("unit:" + unit)
+                row = dict(svc)
+                row["entity_key"] = ek
+                row["alias"] = aliases.get(ek)
+                row["watched"] = ek in watchlist
+                row["resources"] = process_group_resources(g)
+                svc_rows.append(row)
+        for f in failed:
+            unit = f.get("unit") or (str(f.get("name") or "") + ".service")
+            if unit in seen_units:
+                continue
+            ek = "service:" + str(f.get("name") or unit)
+            g = proc_groups.get("unit:" + unit)
+            row = dict(f)
+            row["entity_key"] = ek
+            row["alias"] = aliases.get(ek)
+            row["watched"] = ek in watchlist
+            row["resources"] = process_group_resources(g)
+            svc_rows.append(row)
+            findings.append({
+                "scope": "service", "entity_key": ek,
+                "name": row["alias"] or row.get("name") or unit,
+                "code": "service_failed", "severity": "warn",
+                "label": "系统服务处于失败状态",
+            })
+        svc_rows.sort(key=lambda r: (
+            0 if (r.get("watched") or r.get("state") == "failed") else 1,
+            -float((r.get("resources") or {}).get("cpu_pct") or 0),
+            (r.get("name") or "").lower()))
+        df_data = None
+        if include_df and dock.get("available"):
+            if self._catalog_df_cache is not None and now_f - self._catalog_df_ts < 30:
+                df_data = self._catalog_df_cache
+            else:
+                try:
+                    df_raw = self.docker_client.df()
+                    df_data = summarize_df(df_raw)
+                except Exception as exc:
+                    df_data = {"available": False, "error": str(exc) or "容器引擎占用读取失败"}
+                self._catalog_df_cache = df_data
+                self._catalog_df_ts = now_f
+        return {
+            "generated_at": now_i,
+            "docker_available": bool(dock.get("available")),
+            "docker_error": dock.get("error"),
+            "projects": project_list,
+            "services": svc_rows,
+            "services_available": services is not None,
+            "findings": findings,
+            "summary": {
+                "projects": len(project_list),
+                "containers": len(items),
+                "services": len(svc_rows),
+                "warn": sum(1 for f in findings if f["severity"] == "warn"),
+                "info": sum(1 for f in findings if f["severity"] == "info"),
+                "cpu_pct": round(total_cpu, 1),
+                "mem_bytes": total_mem,
+            },
+            "docker_df": df_data,
+        }
+
+    def container_logs(self, ident, tail=100):
+        """管理员按需读取容器最近日志：仅 GET，返回前脱敏。"""
+        if not self._collect_enabled("containers"):
+            return {"available": False, "error": "已在设置中关闭容器采集", "lines": [], "count": 0}
+        res = self.docker.get_container(ident, now=time.time())
+        if not res:
+            return None
+        item = res["item"]
+        try:
+            tail = max(1, min(300, int(tail)))
+        except (TypeError, ValueError):
+            tail = 100
+        try:
+            raw = self.docker_client.logs(item["id"], tail=tail)
+            parsed = parse_log_lines(raw, max_lines=tail, tail=tail)
+            return {
+                "available": True, "error": None,
+                "container": item.get("name"),
+                "id": item.get("id"),
+                **parsed,
+            }
+        except Exception as exc:
+            msg = "容器引擎不可用或当前账号无权读取日志"
+            if str(exc):
+                msg = msg + "（%s）" % str(exc)
+            return {"available": False, "error": msg, "lines": [], "count": 0}
+
+    def healthcheck(self, now=None):
+        """一键体检：把当前结论、盲区、指标与建议动作合成可分享报告。"""
+        now_i = int(now if now is not None else time.time())
+        snap = self.snapshot()
+        if not snap or snap.get("loading"):
+            return {"loading": True, "generated_at": now_i, "version": VERSION}
+        j = snap.get("judgment") or {}
+        cpu = snap.get("cpu") or {}
+        mem = snap.get("memory") or {}
+        storage = snap.get("storage") or {}
+        sensors = snap.get("sensors") or {}
+        containers = snap.get("containers") or {}
+        services = snap.get("services") or {}
+        checks = []
+        for c in (snap.get("capabilities") or []):
+            checks.append({
+                "id": c.get("id"), "name": c.get("name"),
+                "status": c.get("status"), "label": c.get("label"),
+                "note": c.get("note"),
+            })
+        todo = [dict(x) for x in (j.get("todo") or [])[:3]]
+        watch = [dict(x) for x in (j.get("watch") or [])[:5]]
+        blind = [dict(x) for x in (j.get("blind_spots") or [])]
+        actions = []
+        seen_actions = set()
+        for item in todo + watch:
+            label = item.get("action_label")
+            page = item.get("page")
+            key = (label, page)
+            if label and page and key not in seen_actions:
+                seen_actions.add(key)
+                actions.append({"label": label, "page": page})
+        if blind:
+            k = ("查看能力与限制", "caps")
+            if k not in seen_actions:
+                seen_actions.add(k)
+                actions.append({"label": k[0], "settings": k[1]})
+        if not actions:
+            actions.append({"label": "查看概览", "page": "overview"})
+        temp = sensors.get("cpu_package")
+        if temp is None:
+            temp = sensors.get("cpu_max")
+        metrics = {
+            "cpu_pct": cpu.get("pct"),
+            "mem_pct": mem.get("pct"),
+            "storage_pct": storage.get("pct"),
+            "temp_cpu": temp,
+            "containers_running": containers.get("running") if containers.get("available") else None,
+            "containers_total": containers.get("total") if containers.get("available") else None,
+            "services_count": services.get("count") if services.get("available") else None,
+            "services_failed": services.get("failed_count") if services.get("available") else None,
+        }
+        level = j.get("level") or "ok"
+        label = j.get("label") or "已体检"
+        statement = j.get("statement") or ""
+        lines = [
+            "脉搏 Maibo 一键体检 · " + label,
+            statement,
+        ]
+        if metrics["cpu_pct"] is not None or metrics["mem_pct"] is not None:
+            bits = []
+            if metrics["cpu_pct"] is not None:
+                bits.append("CPU %.1f%%" % float(metrics["cpu_pct"]))
+            if metrics["mem_pct"] is not None:
+                bits.append("内存 %.1f%%" % float(metrics["mem_pct"]))
+            if metrics["storage_pct"] is not None:
+                bits.append("存储 %.1f%%" % float(metrics["storage_pct"]))
+            if metrics["temp_cpu"] is not None:
+                bits.append("CPU 温度 %.1f°C" % float(metrics["temp_cpu"]))
+            lines.append("当前：" + " · ".join(bits))
+        if metrics["containers_total"] is not None:
+            lines.append("容器：%d 个运行中 / 共 %d 个" % (
+                int(metrics["containers_running"] or 0), int(metrics["containers_total"] or 0)))
+        if metrics["services_count"] is not None:
+            s = "系统服务：%d 个运行中" % int(metrics["services_count"])
+            if metrics["services_failed"]:
+                s += "，%d 个失败" % int(metrics["services_failed"])
+            lines.append(s)
+        if todo:
+            lines.append("需要处理：")
+            for it in todo:
+                lines.append("- %s" % (it.get("subject") or it.get("title") or it.get("rule_name") or "待处理"))
+        if watch and len(watch) <= 5:
+            lines.append("留意：" + "、".join(
+                (it.get("subject") or it.get("title") or it.get("rule_name") or "留意项") for it in watch))
+        if blind:
+            lines.append("暂时看不到：" + "、".join(b.get("label") or b.get("key") or "" for b in blind))
+        lines.append("由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。")
+        return {
+            "loading": False,
+            "generated_at": now_i,
+            "version": VERSION,
+            "level": level,
+            "label": label,
+            "statement": statement,
+            "pending_count": int(j.get("pending_count") or 0),
+            "watch_count": int(j.get("watch_count") or 0),
+            "todo": todo,
+            "watch": watch,
+            "blind_spots": blind,
+            "checks": checks,
+            "actions": actions,
+            "metrics": metrics,
+            "coverage": {
+                "first_sample_ts": j.get("first_sample_ts"),
+                "monitored_seconds": j.get("monitored_seconds") or 0,
+            },
+            "share_text": "\n".join(lines),
+        }
+
+    @staticmethod
+    def _replay_period(period, now_i):
+        dt = datetime.fromtimestamp(now_i)
+        if period == "last_night":
+            today6 = int(dt.replace(hour=6, minute=0, second=0, microsecond=0).timestamp())
+            if now_i >= today6:
+                end = today6
+                start_dt = (datetime.fromtimestamp(today6) - timedelta(days=1)).replace(hour=18)
+                start = int(start_dt.timestamp())
+                label = "夜间 18:00 – 06:00"
+            else:
+                end = now_i
+                start_dt = (dt - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+                start = int(start_dt.timestamp())
+                label = "夜间 18:00 – 现在"
+            return start, end, label
+        if period == "today":
+            start = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+            return start, now_i, "今天 00:00 – 现在"
+        if period == "24h":
+            return now_i - 86400, now_i, "近 24 小时"
+        if period == "7d":
+            return now_i - 7 * 86400, now_i, "近 7 天"
+        raise ValueError("period 只能是 last_night / today / 24h / 7d")
+
+    @staticmethod
+    def _pct(v):
+        """百分比读数：整数值不拖小数尾巴（100% 而不是 100.0%）。"""
+        if v is None:
+            return None
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None
+        return ("%.1f" % x).rstrip("0").rstrip(".") + "%"
+
+    @staticmethod
+    def _metrics_at(timeline, ts):
+        """取离给定时刻最近的采样点：给每条事件配上「事发当时的指标」。"""
+        if not timeline or ts is None:
+            return None
+        try:
+            target = int(ts)
+        except (TypeError, ValueError):
+            return None
+        best = None
+        best_gap = None
+        for pt in timeline:
+            gap = abs(int(pt.get("ts") or 0) - target)
+            if best_gap is None or gap < best_gap:
+                best_gap = gap
+                best = pt
+        if best is None or best_gap is None or best_gap > Monitor._metrics_tolerance(timeline):
+            return None
+        return {
+            "ts": int(best.get("ts") or 0),
+            "gap_seconds": int(best_gap),
+            "cpu": best.get("cpu"), "mem": best.get("mem"),
+            "temp": best.get("temp"), "net": best.get("net"), "disk": best.get("disk"),
+            "cpu_max": best.get("cpu_max"), "cpu_max_ts": best.get("cpu_max_ts"),
+        }
+
+    @staticmethod
+    def _metrics_tolerance(timeline):
+        """就近取样允许的最大偏差：至少 1 小时，长区间按采样间隔放宽。"""
+        gaps = []
+        for i in range(1, len(timeline)):
+            a = int(timeline[i - 1].get("ts") or 0)
+            b = int(timeline[i].get("ts") or 0)
+            if b > a:
+                gaps.append(b - a)
+        if not gaps:
+            return 3600
+        gaps.sort()
+        median = gaps[len(gaps) // 2]
+        return max(3600, int(median * 1.5))
+
+    @staticmethod
+    def _replay_summary(label, events, stats, timeline):
+        """把这段时间浓缩成一句话结论 + 关键读数（前端直接展示，不再自己拼）。"""
+        peak_ts = stats.get("cpu_max_ts")
+        peak_event = None
+        if peak_ts and events:
+            # 峰值时刻附近的事件：优先取告警类（CPU 峰值撞上 CPU 告警才是有意义的重合）
+            def ev_rank(ev):
+                is_alert = str(ev.get("type") or "").startswith("alert_")
+                gap = abs(int(ev.get("created_at") or 0) - int(peak_ts))
+                return (0 if is_alert else 1, gap)
+            near = [(ev_rank(ev), ev) for ev in events
+                    if abs(int(ev.get("created_at") or 0) - int(peak_ts)) <= 1800]
+            if near:
+                near.sort(key=lambda item: item[0])
+                ev = near[0][1]
+                peak_event = {
+                    "title": ev.get("title") or "",
+                    "ts": int(ev.get("created_at") or 0),
+                    "type_label": ev.get("type_label") or "",
+                    "gap": near[0][0][1],
+                }
+        lead = None
+        if stats.get("available") and stats.get("cpu_max") is not None:
+            lead = {
+                "label": "CPU 峰值",
+                "value": Monitor._pct(stats["cpu_max"]),
+                "at": time.strftime("%H:%M", time.localtime(peak_ts)) if peak_ts else None,
+                "sub": ("平均 %s" % Monitor._pct(stats["cpu_avg"]))
+                if stats.get("cpu_avg") is not None else None,
+            }
+        if not events and not stats.get("available"):
+            headline = "这段时间还没有历史采样与事件记录。"
+        elif not events:
+            headline = "没有记录到系统事件，负载平稳。"
+        elif peak_event:
+            headline = "记录到 %d 条事件；负载峰值落在「%s」触发时刻。" % (
+                len(events), peak_event["title"])
+        elif peak_ts:
+            # 峰值时刻上方已经写过「出现在 xx:xx」，这里不再重复同一个时间
+            headline = "记录到 %d 条事件；峰值前后 30 分钟没有记录到事件。" % len(events)
+        else:
+            headline = "记录到 %d 条事件。" % len(events)
+        return {
+            "headline": headline,
+            "lead": lead,
+            "peak_ts": peak_ts,
+            "peak_event": peak_event,
+        }
+
+    def replay(self, period="last_night", now=None):
+        """事件回放：给定时间段的事件时间线、历史聚合摘要与结论。"""
+        now_i = int(now if now is not None else time.time())
+        start, end, label = self._replay_period(period, now_i)
+        events = self.events.between(start, end, limit=200)
+        stats = self.history.range_summary(start, end)
+        timeline = self.history.range_timeline(start, end, 60)
+        for ev in events:
+            ev["metrics"] = self._metrics_at(timeline, ev.get("created_at"))
+        summary = self._replay_summary(label, events, stats, timeline)
+        return {
+            "period": period,
+            "label": label,
+            "start": int(start),
+            "end": int(end),
+            "now": now_i,
+            "stats": stats,
+            "events": events,
+            "event_count": len(events),
+            "timeline": timeline,
+            "summary": summary,
+        }
+
+    def profile(self, now=None):
+        return self.history.time_profile(now=now)
+
+    def entity(self, kind, ident, now=None, admin=False):
         now = now or time.time()
         if kind == "container":
             if ident in ("", "0"):
@@ -843,7 +1564,7 @@ class Monitor:
             res = self.docker.get_container(ident, now=now)
             if not res:
                 return None
-            return {
+            out = {
                 "kind": "container",
                 "id": res["item"]["id"],
                 "item": res["item"],
@@ -851,6 +1572,16 @@ class Monitor:
                 "spark_mem": res.get("spark_mem", []),
                 "now": res.get("now", int(now)),
             }
+            if admin:
+                detail = None
+                try:
+                    raw = self.docker_client.inspect(res["item"]["id"])
+                    if raw:
+                        detail = _extract_inspect_detail(raw)
+                except Exception:
+                    detail = None
+                out["inspect"] = detail
+            return out
         if kind == "process":
             try:
                 pid = int(ident)
@@ -859,24 +1590,58 @@ class Monitor:
             detail = self.collector.process_detail(pid)
             if not detail:
                 return None
+            if detail.get("group_kind") == "container":
+                ref = str(detail.get("group_key") or "").split(":", 1)[-1]
+                names = self._container_group_names()
+                if ref in names:
+                    detail["group_label"] = "容器 · " + names[ref]
+            group_res = None
+            try:
+                pdata = self.collector.processes_list(sort="cpu")
+                gkey = detail.get("group_key")
+                g = next((x for x in (pdata.get("groups") or [])
+                          if x.get("key") == gkey), None)
+                group_res = process_group_resources(g)
+            except Exception:
+                group_res = None
             with self._lock:
                 dq = self._proc_sparks.get(pid)
                 points = list(dq) if dq else []
+            hist = self.history.process_history_for(pid, hours=24, now=now)
             return {
                 "kind": "process",
                 "id": str(pid),
                 "process": detail,
+                "group_resources": group_res,
                 "spark": resample_spark(points, now, value_index=1),
                 "spark_mem": resample_spark(points, now, value_index=2),
+                "history": hist,
                 "now": int(now),
             }
         if kind == "service":
             with self._lock:
                 services = copy.deepcopy(self._services) or []
-            for svc in services:
-                if ident in (svc.get("name"), svc.get("unit")):
-                    return {"kind": "service", "id": ident, "service": svc, "spark": []}
-            return None
+                failed_units = copy.deepcopy(self._failed_units) or []
+            svc = next((s for s in services
+                        if ident in (s.get("name"), s.get("unit"))), None)
+            if svc is None:
+                # 失败服务不在运行列表里（list-units 默认不含 failed），从 failed_items 补查，
+                # 否则服务区 / 目录 / 体检里点开失败服务会 404
+                svc = next((s for s in failed_units
+                            if ident in (s.get("name"), s.get("unit"))), None)
+            if svc is None:
+                return None
+            res = None
+            try:
+                proc = self.collector.processes_list(sort="cpu")
+                unit_key = "unit:" + (svc.get("unit") or (svc.get("name", "") + ".service"))
+                g = next((g for g in (proc.get("groups") or [])
+                          if g.get("key") == unit_key), None)
+                res = process_group_resources(g)
+            except Exception:
+                res = None
+            return {"kind": "service", "id": ident, "service": svc,
+                    "resources": res, "spark": []}
         if kind == "alert":
             try:
                 eid = int(ident)
@@ -885,7 +1650,14 @@ class Monitor:
             event = self.alerts.get_event(eid, now=now)
             if not event:
                 return None
-            return {"kind": "alert", "id": str(eid), "event": event, "spark": []}
+            out = {"kind": "alert", "id": str(eid), "event": event, "spark": []}
+            if admin:
+                # 发送记录仅管理员可见；非管理员响应不含任何通知投递信息
+                try:
+                    out["notify"] = self.notifier.event_deliveries(eid)
+                except Exception:
+                    out["notify"] = {"items": [], "pending": []}
+            return out
         if kind == "iface":
             snap = self.snapshot()
             if snap.get("loading"):

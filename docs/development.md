@@ -56,6 +56,10 @@ node --check package/app/www/maibo.js
 ### 回归测试
 
 ```bash
+python3 tests/test_0_2_backend.py             # 0.2.0 后端底座：规则模式、事件、答案层、导出
+python3 tests/test_0_2_frontend.py            # 0.2.0 前端静态回归：答案层、首启卡、拓扑、分享、导出、UI 微调
+python3 tests/test_0_3_notify.py              # 0.3.0 多渠道通知：配置 / 凭据 / 签名 / 发送 / 重试 / 权限 / 迁移 / 前端
+python3 tests/test_0_3_rework.py             # 0.3.0 返工：进程归组、飞书一键授权、settings 脱敏、清空竞态与前端新交互
 python3 tests/test_alert_disposition.py       # 告警四态处置、稍后提醒、恢复回音
 python3 tests/test_production_round.py        # 主回归：规则、HTTP、历史、前端静态约束与各页细节
 python3 tests/test_parameter_iteration.py     # 参数口径与页面细节
@@ -72,7 +76,7 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行 t
 
 - 本地：用开发模式启动，在浏览器里检查 10 个页面、抽屉、设置、命令面板、通知中心、深色主题与窄屏（375 / 760 / 1100 / 1440 宽度）无横向溢出；用键盘走查焦点与 Esc 关闭，开启 `prefers-reduced-motion` 确认动效停用；停止后端确认过期提示与恢复后自动重拉。
 - 真机：通过 fnOS 应用中心「手动安装 → 从 NAS 添加」安装构建产物；版本号更高时应用中心直接进入「更新中」并保留应用数据（无需卸载）。
-- 真机验证条目按本次改动范围逐一确认：`/api/snapshot` 返回的版本号、日志无异常、设置持久化、深色与移动端布局、`prefers-reduced-motion`、SMART / 风扇 / 端口归属等平台限制的文案与降级表现。
+- 真机验证条目按本次改动范围逐一确认：`/api/snapshot` 返回的版本号、日志无异常、设置持久化、深色与移动端布局、`prefers-reduced-motion`、SMART / 风扇 / 端口归属等平台限制的文案与降级表现；0.2.0 另需在宿主 iframe 内确认分享面板的下载 / 复制 / 新窗口（GitHub Issues）授权与页面截图还原度，以及首启卡、答案层、存储拓扑与状态图；0.3.0 另需在真机确认「设置 → 通知」的配置与保存 / 凭据不回显、非管理员不可见与不可写、真实飞书机器人 / SMTP / Webhook 的测试发送与发送记录、失败重试与清空记录，以及旧版本配置与数据库的覆盖升级迁移。
 - 未在真机验证的路径不要写进「已验证」结论；在变更说明中如实列出验证范围。
 
 ## 打包与发布
@@ -85,7 +89,7 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行 t
 4. `package/app/www/maibo.js` → `ctx.snap.version || '<x.y.z>'` 回退值
 5. `package/cmd/main` → `TRIM_APPVER:-<x.y.z>` 回退值
 
-版本策略：每次发布递增补丁版本，不复用已发布版本号；不兼容的数据或配置变更需在 `changelog` 写明并在后端做兼容。发布时同步更新仓库根 `CHANGELOG.md`。
+版本策略：0.x 阶段用户可感知的大更新升次版本、修复升补丁版本，不复用已发布版本号（0.1.x → 0.2.0 起按次版本里程碑交付）；不兼容的数据或配置变更需在 `changelog` 写明并在后端做兼容（旧 `config.json` 与旧库结构升级不丢配置）。发布时同步更新仓库根 `CHANGELOG.md`。
 
 ### 打包
 
@@ -112,14 +116,14 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 2. 运行 `python3 scripts/preflight.py --tests` 与 `bash scripts/package.sh --test`，确认全部通过并记下产物 SHA-256。
 3. 检查签名状态；如需真机验证，通过应用中心手动安装 / 覆盖升级并逐项复验。
 4. 由人决定提交审核、面向用户发布或在 GitHub 创建 Release；AI 不代做发布决定。
-5. GitHub Release 规范：tag 与标题只用版本号（如 `v0.1.35`），标题不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容并附安装方式与运行要求；附件为 `com.silasspace.maibo-<version>.fpk`。
+5. GitHub Release 规范：tag 与标题只用版本号（如 `v0.2.0`），标题不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容并附安装方式与运行要求；附件为 `com.silasspace.maibo-<version>.fpk`。
 
 ### 商店截图
 
 `scripts/store_shots.py` 用于生成 1920×1080 应用中心截图：从本地回放数据包启动与交付包一致的前端代码，再以本机 Chrome 无头模式批量截图并校验尺寸与体积。
 
 ```bash
-python3 scripts/store_shots.py prepare --bundle .tmp/maibo-data.json --version 0.1.35
+python3 scripts/store_shots.py prepare --bundle .tmp/maibo-data.json --version 0.3.0
 python3 scripts/store_shots.py serve --port 8848
 python3 scripts/store_shots.py shoot --out dist/store-shots
 python3 scripts/store_shots.py verify --out dist/store-shots

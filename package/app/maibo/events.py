@@ -25,8 +25,12 @@ EVENT_TYPES = (
     "reboot",
     "array_degraded", "array_recovered",
     "array_sync_start", "array_sync_done",
+    "docker_start", "docker_die", "docker_stop",
+    "docker_restart", "docker_oom", "docker_health",
 )
 ALERT_EVENT_TYPES = ("alert_trigger", "alert_escalate", "alert_recover")
+DOCKER_EVENT_TYPES = ("docker_start", "docker_die", "docker_stop",
+                      "docker_restart", "docker_oom", "docker_health")
 
 TYPE_LABELS = {
     "alert_trigger": "告警触发",
@@ -37,6 +41,12 @@ TYPE_LABELS = {
     "array_recovered": "阵列恢复",
     "array_sync_start": "阵列同步开始",
     "array_sync_done": "阵列同步完成",
+    "docker_start": "容器启动",
+    "docker_die": "容器停止",
+    "docker_stop": "容器已停止",
+    "docker_restart": "容器重启",
+    "docker_oom": "容器内存耗尽",
+    "docker_health": "容器健康变化",
 }
 LEVEL_LABELS = {"info": "信息", "notice": "留意", "alert": "注意"}
 
@@ -209,6 +219,24 @@ class SystemEvents:
             "max_events": MAX_EVENTS,
             "retention_days": RETENTION_DAYS,
         }
+
+    def between(self, start, end, limit=200):
+        """按时间范围读取事件（升序，供事件回放时间线使用）。"""
+        try:
+            start_i, end_i = int(start), int(end)
+            limit = max(1, min(500, int(limit)))
+        except (TypeError, ValueError):
+            return []
+        try:
+            with self._lock:
+                rows = self._conn.execute(
+                    "SELECT * FROM system_events WHERE created_at >= ? AND created_at <= ? "
+                    "ORDER BY created_at ASC, id ASC LIMIT ?",
+                    (start_i, end_i, limit)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("按范围读取系统事件失败：%s", exc)
+            rows = []
+        return [self._row_dict(r) for r in rows]
 
     def recent(self, limit=5, now=None):
         res = self.query(limit=limit)

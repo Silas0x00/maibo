@@ -6,17 +6,19 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
 
+from .notify import DEFAULT_NOTIFY_CONFIG, sanitize_notify_config
 from .rules import sanitize_overrides
 
 log = logging.getLogger("maibo.config")
 
 DEFAULT_GATEWAY_PREFIX = "/app/com-silasspace-maibo"
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 4
 
 DEFAULT_SETTINGS = {
     "version": 1,
@@ -28,14 +30,69 @@ DEFAULT_SETTINGS = {
         "containers": True,
         "smart": True,
         "history": True,
+        "process_history": True,
+        "wake_hdd": False,
     },
     "rule_overrides": {},
+    "notify": json.loads(json.dumps(DEFAULT_NOTIFY_CONFIG)),
+    "watchlist": [],
+    "aliases": {},
 }
 
-COLLECT_KEYS = ("sensors", "containers", "smart", "history")
+COLLECT_KEYS = ("sensors", "containers", "smart", "history", "process_history", "wake_hdd")
 REFRESH_CHOICES = (1, 2, 5, 10)
 ALERT_PROFILES = ("quiet", "standard")
 ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
+
+# 关注对象与别名：只接受磁盘 / 容器 / 服务 / 进程四类对象的稳定标识
+ENTITY_KEY_RE = re.compile(r"^(disk|container|service|process):[A-Za-z0-9_.:@\-]{1,120}$")
+MAX_WATCH_ITEMS = 100
+MAX_ALIAS_ITEMS = 100
+MAX_ALIAS_LEN = 32
+
+
+def sanitize_entity_key(key):
+    if not isinstance(key, str):
+        raise ValueError("对象标识必须是文本")
+    key = key.strip()
+    if not key or len(key) > 160 or not ENTITY_KEY_RE.match(key):
+        raise ValueError("对象标识只能是 disk / container / service / process 与有效编号")
+    return key
+
+
+def sanitize_watchlist(raw):
+    if not isinstance(raw, list):
+        raise ValueError("关注列表必须是数组")
+    if len(raw) > MAX_WATCH_ITEMS:
+        raise ValueError("关注对象最多 %d 个" % MAX_WATCH_ITEMS)
+    out = []
+    seen = set()
+    for item in raw:
+        key = sanitize_entity_key(item)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def sanitize_aliases(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("别名必须是对象")
+    if len(raw) > MAX_ALIAS_ITEMS:
+        raise ValueError("别名最多 %d 个" % MAX_ALIAS_ITEMS)
+    out = {}
+    for key, value in raw.items():
+        k = sanitize_entity_key(key)
+        if not isinstance(value, str):
+            raise ValueError("别名必须是文本")
+        alias = value.strip()
+        if any(ch in alias for ch in ("\n", "\r", "\t")) or any(ord(ch) < 32 for ch in alias):
+            raise ValueError("别名不能包含控制字符")
+        if len(alias) > MAX_ALIAS_LEN:
+            raise ValueError("别名最多 %d 个字符" % MAX_ALIAS_LEN)
+        if alias:
+            out[k] = alias
+    return out
 
 
 def _env_path(name, fallback):
@@ -86,6 +143,7 @@ class Paths:
 
         self.www_dir = app_root / "www"
         self.settings_path = self.etcdir / "config.json"
+        self.notify_secrets_path = self.etcdir / "notify-secrets.json"
         self.db_path = self.vardir / "maibo.db"
         self.log_path = self.vardir / "app.log"
         self.socket_path = Path(socket_path) if socket_path else Path(
@@ -147,9 +205,19 @@ def sanitize_settings(raw, base=None):
             raise ValueError("提醒档位只能是 安静 / 标准")
         out["alert_profile"] = val
 
+    if "notify" in raw:
+        out["notify"] = sanitize_notify_config(raw["notify"], base=out.get("notify"))
+
+    if "watchlist" in raw:
+        out["watchlist"] = sanitize_watchlist(raw["watchlist"])
+
+    if "aliases" in raw:
+        out["aliases"] = sanitize_aliases(raw["aliases"])
+
     # version / config_version 由本函数自行写入；读回文件时允许出现，但忽略其值
     unknown = set(raw) - {"version", "config_version", "refresh_interval",
-                          "collect", "rule_overrides", "alert_profile"}
+                          "collect", "rule_overrides", "alert_profile", "notify",
+                          "watchlist", "aliases"}
     if unknown:
         raise ValueError("未知的设置项：%s" % ", ".join(sorted(unknown)))
 

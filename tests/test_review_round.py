@@ -329,7 +329,7 @@ def test_real_device_regressions():
 
         paths = SimpleNamespace(proc=proc, sys=sysroot, etc=etc, run=run)
         c = CoreCollector(paths)
-        s = c._scan_sensors()
+        s = c._scan_sensors(wake_hdd=True)
         by_label = {it["label"]: it for it in s["items"]}
         check("硬盘 · sda" in by_label and by_label["硬盘 · sda"]["disk"] == "sda",
               "drivetemp 通过块设备祖先路径映射到 sda")
@@ -407,7 +407,7 @@ class _FakeMon:
         return {"loading": False, "ts": 1}
 
     def alerts_query(self, days=30, limit=100, offset=0, date=None, rules=None, month=None,
-                     year=None):
+                     year=None, only_call=False):
         self.calls.append(("alerts", days, limit, offset))
         return {"days": days, "limit": limit, "offset": offset, "events": [],
                 "daily": [], "summary": {}, "has_more": False}
@@ -421,7 +421,7 @@ class _FakeMon:
         self.calls.append(("read", ids, all))
         return {"marked": 1 if all else len(ids or []), "unread_count": 0}
 
-    def entity(self, kind, ident):
+    def entity(self, kind, ident, now=None, admin=False):
         self.calls.append(("entity", kind, ident))
         if kind in ("iface", "gpu", "npu"):
             return {"kind": kind, "id": ident}

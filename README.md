@@ -15,6 +15,7 @@ Maibo gives you a clear view of what your NAS is doing right now and how it has 
 - **Live metrics** — CPU (total and per core), memory, storage pools and disks, network interfaces, GPU / NPU, temperature sensors, containers, systemd services, and listening ports.
 - **History that survives refreshes** — 1-second samples rolled up into minute / hour / day buckets in local SQLite; 1 hour, 24 hours, 7 days, and 30 days views with averages and peaks.
 - **Actionable alerts** — nine built-in rules (temperature, CPU, memory, disk write, network traffic, disk temperature, storage capacity, array degradation, disk health), editable thresholds and durations, severity levels, four-state disposition (pending / watching / handled / recovered), snooze, recovery notices, and a notification center.
+- **Optional external notifications** — admins can push alerts by severity to a Feishu bot, email (SMTP), or a generic webhook from Settings → Notifications, with recovery notices, test sends, delivery logs, and bounded retries. External channels are off by default; credentials stay in a local 0600 file and are never echoed back.
 - **Deep detail drawers** — every container, process, disk, network interface, GPU / NPU, port, service, and alert opens a detail drawer with live values and recent trends.
 - **Built for fnOS** — runs as an unprivileged package user behind the fnOS unified gateway, installs from the App Center, and stores all data under the app's own `TRIM_*` directories.
 - **Comfortable to use** — Chinese UI, light / dark theme, simple / professional storage views, keyboard navigation, reduced-motion support, and an in-app guided tour.
@@ -50,11 +51,11 @@ The app is served behind the unified gateway at `/app/com-silasspace-maibo`.
 
 ## Permissions and limitations
 
-Maibo is local-only and intentionally minimal in what it touches:
+Maibo is local-first by default and intentionally minimal in what it touches:
 
 - Runs as the package user (`run-as=package`), with no root privileges and no privilege-escalation helper.
 - Reads local system interfaces (`/proc`, `/sys`, `statfs`, the local Docker Engine socket) and writes only to its own configuration, data, and temporary directories provided through `TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`.
-- No account, no cloud service, and no telemetry.
+- No account, no cloud service, and no telemetry; external notification channels are off by default and only contact the endpoints an admin explicitly configures and enables.
 - **SMART health data** (health status, wear, power-on hours, bad-sector counters) requires system permissions that are not available to an ordinary app package; where unreadable, the UI says so instead of guessing.
 - **Fan RPM** is managed internally by fnOS and is not exposed to apps through hwmon; the fan panel appears only when a reading is available.
 - **Port ownership** is resolved from `/proc/<pid>/fd` for processes in the same account, Docker port mappings, and optional read-only `systemctl list-sockets`; other processes are shown by system account or as unidentified.
@@ -71,6 +72,10 @@ python3 scripts/preflight.py
 node --check package/app/www/maibo.js
 
 # regression suites
+python3 tests/test_0_2_backend.py
+python3 tests/test_0_2_frontend.py
+python3 tests/test_0_3_notify.py
+python3 tests/test_0_3_rework.py
 python3 tests/test_alert_disposition.py
 python3 tests/test_production_round.py
 python3 tests/test_parameter_iteration.py

@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .schema import run_migrations
+from .schema import ensure_process_history_table, run_migrations
 
 log = logging.getLogger("maibo.history")
 
@@ -27,6 +27,10 @@ SENSOR_MINUTES_KEEP = 48 * 3600
 RUNTIME_META_KEY = "observed_runtime_seconds"
 RUNTIME_LAST_META_KEY = "observed_runtime_last_ts"
 RUNTIME_MAX_STEP = 5.0
+PROCESS_HISTORY_KEEP = 7 * 86400
+PROCESS_HISTORY_MAX = 20000
+PROCESS_HISTORY_TOP = 16
+PROFILE_WINDOW_DAYS = 30
 # 0.1.32：当前分钟传感器累计每 5 秒落盘一次，跨分钟立即定稿上一分钟（重启不丢整分钟）
 SENSOR_PERSIST_SEC = 5
 # 0.1.22 及更早把 NVMe 辅助温度通道写成「NVMe · <盘> · 传感器 N」，0.1.23 起每盘只留主盘温
@@ -90,6 +94,7 @@ def _create_tables(conn):
             "avg REAL, min REAL, max REAL, cnt INTEGER, "
             "PRIMARY KEY(ts, label)) WITHOUT ROWID" % table)
     conn.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+    ensure_process_history_table(conn)
 
 
 def _local_midnight(ts):
@@ -698,7 +703,7 @@ class History:
             with self._lock:
                 with self._conn:
                     for table in ("samples", "minutes", "hours", "days",
-                                  "sensor_minutes", "sensor_hours"):
+                                  "sensor_minutes", "sensor_hours", "process_history"):
                         row = self._conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()
                         counts[table] = int(row[0] or 0)
                         self._conn.execute("DELETE FROM %s" % table)
@@ -741,6 +746,14 @@ class History:
         cur = self._conn.execute("DELETE FROM sensor_hours WHERE ts < ?",
                                  (now - HOURS_KEEP,))
         removed += cur.rowcount
+        cur = self._conn.execute("DELETE FROM process_history WHERE ts < ?",
+                                 (now - PROCESS_HISTORY_KEEP,))
+        removed += cur.rowcount
+        cur = self._conn.execute(
+            "DELETE FROM process_history WHERE id IN ("
+            "SELECT id FROM process_history ORDER BY id DESC LIMIT -1 OFFSET ?)",
+            (PROCESS_HISTORY_MAX,))
+        removed += cur.rowcount
         self._conn.commit()
         if removed > 500:
             try:
@@ -752,6 +765,475 @@ class History:
                     self._conn.execute("VACUUM")
             except sqlite3.Error as exc:
                 log.warning("历史裁剪后回收空间失败（不影响记录功能）：%s", exc)
+
+    # ---------- 进程历史（0.4.0，按需持久化 top 进程） ----------
+
+    def record_process_history(self, items, now=None):
+        """写入一组 top 进程快照（每 30 秒最多 16 条），保留 7 天且最多 20000 条。"""
+        if not isinstance(items, list) or not items:
+            return 0
+        ts = int(now if now is not None else time.time())
+        rows = []
+        seen = set()
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            try:
+                pid = int(it.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid <= 0 or pid in seen:
+                continue
+            seen.add(pid)
+            name = str(it.get("name") or "").strip()[:64] or ("PID %d" % pid)
+            cpu = it.get("cpu_pct")
+            mem = it.get("mem_bytes")
+            try:
+                cpu = round(float(cpu), 2) if cpu is not None else None
+            except (TypeError, ValueError):
+                cpu = None
+            try:
+                mem = max(0, int(mem)) if mem is not None else None
+            except (TypeError, ValueError):
+                mem = None
+            rows.append((ts, pid, name, cpu, mem))
+            if len(rows) >= PROCESS_HISTORY_TOP:
+                break
+        if not rows:
+            return 0
+        try:
+            with self._lock:
+                with self._conn:
+                    self._conn.executemany(
+                        "INSERT INTO process_history(ts, pid, name, cpu_pct, mem_bytes) "
+                        "VALUES (?,?,?,?,?)", rows)
+                    self._conn.execute(
+                        "DELETE FROM process_history WHERE ts < ?",
+                        (ts - PROCESS_HISTORY_KEEP,))
+                    self._conn.execute(
+                        "DELETE FROM process_history WHERE id IN ("
+                        "SELECT id FROM process_history ORDER BY id DESC LIMIT -1 OFFSET ?)",
+                        (PROCESS_HISTORY_MAX,))
+            return len(rows)
+        except sqlite3.Error as exc:
+            log.warning("写入进程历史失败：%s", exc)
+            return 0
+
+    def process_history_for(self, pid, hours=24, now=None, max_points=120):
+        """读取某个 PID 的进程历史（降采样到 max_points 个点，缺测保留 None）。"""
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            return {"pid": None, "hours": 24, "points": [], "count": 0}
+        try:
+            hours = max(1, min(24 * 7, int(hours)))
+        except (TypeError, ValueError):
+            hours = 24
+        now_i = int(now if now is not None else time.time())
+        start = now_i - hours * 3600
+        try:
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT ts, cpu_pct, mem_bytes FROM process_history "
+                    "WHERE pid=? AND ts>=? AND ts<=? ORDER BY ts ASC",
+                    (pid, start, now_i)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("读取进程历史失败：%s", exc)
+            rows = []
+        raw = [(int(r["ts"]), r["cpu_pct"], r["mem_bytes"]) for r in rows]
+        if not raw:
+            return {"pid": pid, "hours": hours, "points": [], "count": 0}
+        if len(raw) <= max_points:
+            return {"pid": pid, "hours": hours,
+                    "points": [[t, c, m] for t, c, m in raw], "count": len(raw)}
+        bucket = max(1, int(round((hours * 3600) / float(max_points))))
+        buckets = {}
+        for t, c, m in raw:
+            idx = int((t - start) // bucket)
+            b = buckets.get(idx)
+            if b is None:
+                buckets[idx] = {"ts": t, "n": 1, "cpu": c, "mem": m,
+                                "cpu_n": 1 if c is not None else 0,
+                                "mem_n": 1 if m is not None else 0}
+            else:
+                b["ts"] = t
+                b["n"] += 1
+                if c is not None:
+                    b["cpu"] = (b["cpu"] or 0.0) + c
+                    b["cpu_n"] += 1
+                if m is not None:
+                    b["mem"] = (b["mem"] or 0) + m
+                    b["mem_n"] += 1
+        pts = []
+        for idx in sorted(buckets):
+            b = buckets[idx]
+            cpu = round(b["cpu"] / b["cpu_n"], 2) if b["cpu_n"] else None
+            mem = int(round(b["mem"] / b["mem_n"])) if b["mem_n"] else None
+            pts.append([int(b["ts"]), cpu, mem])
+        return {"pid": pid, "hours": hours, "points": pts, "count": len(raw)}
+
+    # ---------- 时段画像与事件回放（0.5.0） ----------
+
+    @staticmethod
+    def _hour_metrics(row):
+        rx = float(row["rx_bytes"] or 0)
+        tx = float(row["tx_bytes"] or 0)
+        dr = float(row["dr_bytes"] or 0)
+        dw = float(row["dw_bytes"] or 0)
+        return {
+            "cpu": row["cpu_avg"], "mem": row["mem_avg"],
+            "net": rx + tx, "disk": dr + dw,
+        }
+
+    @staticmethod
+    def _median(values):
+        """中位数：基线用中位数而不是均值，避免一次备份尖峰把常态拉偏。"""
+        if not values:
+            return None
+        ordered = sorted(values)
+        n = len(ordered)
+        mid = n // 2
+        if n % 2:
+            return float(ordered[mid])
+        return (float(ordered[mid - 1]) + float(ordered[mid])) / 2.0
+
+    @staticmethod
+    def _percentile(values, pct):
+        """线性插值分位数（P25 / P75），作为「正常波动区间」。"""
+        if not values:
+            return None
+        ordered = sorted(values)
+        if len(ordered) == 1:
+            return float(ordered[0])
+        k = (len(ordered) - 1) * (pct / 100.0)
+        lo = int(k)
+        hi = min(lo + 1, len(ordered) - 1)
+        frac = k - lo
+        return float(ordered[lo]) * (1.0 - frac) + float(ordered[hi]) * frac
+
+    @staticmethod
+    def _bucket_add(bucket, key, value):
+        if value is None:
+            return
+        bucket.setdefault(key, []).append(float(value))
+
+    @staticmethod
+    def _bucket_stat(values, digits=1):
+        """把一列样本收成「中位数 + 正常波动区间 + 样本数」。"""
+        if not values:
+            return None
+        med = History._median(values)
+        p25 = History._percentile(values, 25)
+        p75 = History._percentile(values, 75)
+        return {
+            "med": round(med, digits) if med is not None else None,
+            "p25": round(p25, digits) if p25 is not None else None,
+            "p75": round(p75, digits) if p75 is not None else None,
+            "n": len(values),
+        }
+
+    def time_profile(self, now=None, window_days=PROFILE_WINDOW_DAYS):
+        """按小时 / 星期聚合负载与流量，给出中位数基线、正常波动区间与当前时段对比。"""
+        now_i = int(now if now is not None else time.time())
+        start = now_i - int(window_days) * 86400
+        result = {
+            "now": now_i,
+            "window_days": int(window_days),
+            "coverage_hours": 0,
+            "enough": False,
+            "reason": None,
+            "hourly": [],
+            "weekday": [],
+            "compare": None,
+            "baseline_kind": "median",
+        }
+        try:
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT ts, cpu_avg, cpu_max, mem_avg, mem_max, temp_cpu_max, "
+                    "net_rx_avg, net_tx_avg, rx_bytes, tx_bytes, dr_bytes, dw_bytes, "
+                    "sample_count FROM hours WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
+                    (start, now_i)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("读取时段画像失败：%s", exc)
+            rows = []
+        if not rows:
+            result["reason"] = "历史数据积累中"
+            return result
+        hour_buckets = {}
+        weekday_buckets = {}
+        kind_buckets = {}
+        by_ts = {}
+        for r in rows:
+            ts = int(r["ts"])
+            by_ts[ts] = r
+            dt = datetime.fromtimestamp(ts)
+            h = dt.hour
+            wd = dt.weekday()
+            kind = "weekend" if wd >= 5 else "weekday"
+            metrics = self._hour_metrics(r)
+            targets = (hour_buckets.setdefault(h, {}), weekday_buckets.setdefault(wd, {}),
+                       kind_buckets.setdefault((h, kind), {}))
+            for bucket in targets:
+                self._bucket_add(bucket, "cpu", metrics["cpu"])
+                self._bucket_add(bucket, "mem", metrics["mem"])
+                self._bucket_add(bucket, "net", metrics["net"])
+                self._bucket_add(bucket, "disk", metrics["disk"])
+        hourly_out = []
+        for h in range(24):
+            bucket = hour_buckets.get(h) or {}
+            hourly_out.append({
+                "hour": h,
+                "samples": len(bucket.get("cpu") or []),
+                "cpu": self._bucket_stat(bucket.get("cpu")),
+                "mem": self._bucket_stat(bucket.get("mem")),
+                "net": self._bucket_stat(bucket.get("net"), 0),
+                "disk": self._bucket_stat(bucket.get("disk"), 0),
+            })
+        weekday_names = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+        weekday_out = []
+        for wd in range(7):
+            bucket = weekday_buckets.get(wd) or {}
+            weekday_out.append({
+                "weekday": wd, "label": weekday_names[wd],
+                "samples": len(bucket.get("cpu") or []),
+                "cpu": self._bucket_stat(bucket.get("cpu")),
+                "mem": self._bucket_stat(bucket.get("mem")),
+                "net": self._bucket_stat(bucket.get("net"), 0),
+            })
+        result["hourly"] = hourly_out
+        result["weekday"] = weekday_out
+        first_ts = rows[0]["ts"]
+        result["coverage_hours"] = int(rows[-1]["ts"] - first_ts) // 3600 + 1
+        result["enough"] = result["coverage_hours"] >= 24 and len(rows) >= 12
+
+        # 当前小时 vs 昨日同时段 vs 近 7 天同时段基线
+        cur_row = rows[-1]
+        cur_ts = int(cur_row["ts"])
+        cur_dt = datetime.fromtimestamp(cur_ts)
+        cur_h = cur_dt.hour
+        cur_kind = "weekend" if cur_dt.weekday() >= 5 else "weekday"
+        cur_metrics = self._hour_metrics(cur_row)
+        y_row = by_ts.get(cur_ts - 86400)
+        if y_row is None:
+            target = cur_ts - 86400
+            best = None
+            for ts, r in by_ts.items():
+                if abs(ts - target) <= 1800 and (best is None or abs(ts - target) < abs(best - target)):
+                    best = ts
+            if best is not None:
+                y_row = by_ts[best]
+        week_rows = []
+        kind_rows = []
+        for r in rows:
+            ts = int(r["ts"])
+            if ts >= cur_ts or ts < cur_ts - 7 * 86400:
+                continue
+            if datetime.fromtimestamp(ts).hour != cur_h:
+                continue
+            week_rows.append(r)
+            if ("weekend" if datetime.fromtimestamp(ts).weekday() >= 5 else "weekday") == cur_kind:
+                kind_rows.append(r)
+        # 同类日（工作日 / 周末）样本够 2 个才用它，否则退回全部同时段
+        base_rows = kind_rows if len(kind_rows) >= 2 else week_rows
+        scope = "same_daytype" if base_rows is kind_rows else "all"
+
+        def metric_block(label, cur_val, y_val, key):
+            vals = []
+            for r in base_rows:
+                v = self._hour_metrics(r).get(key)
+                if v is not None:
+                    vals.append(float(v))
+            stat = self._bucket_stat(vals)
+            med = stat["med"] if stat else None
+            p25 = stat["p25"] if stat else None
+            p75 = stat["p75"] if stat else None
+
+            def delta(base):
+                if cur_val is None or base is None or abs(base) < 1e-9:
+                    return None
+                return round((float(cur_val) - float(base)) / float(base) * 100.0, 1)
+
+            position = None
+            if cur_val is not None and p25 is not None and p75 is not None:
+                if cur_val > p75:
+                    position = "above"
+                elif cur_val < p25:
+                    position = "below"
+                else:
+                    position = "within"
+            return {
+                "label": label,
+                "current": round(cur_val, 1) if cur_val is not None else None,
+                "yesterday": round(y_val, 1) if y_val is not None else None,
+                "baseline": med,
+                "p25": p25,
+                "p75": p75,
+                "delta_pct": delta(med),
+                "delta_yesterday_pct": delta(y_val),
+                "position": position,
+                "samples": len(vals),
+            }
+
+        compare = {
+            "hour": cur_h,
+            "current_ts": cur_ts,
+            "yesterday_ts": int(y_row["ts"]) if y_row is not None else None,
+            "baseline_days": len(base_rows),
+            "baseline_scope": scope,
+            "daytype": cur_kind,
+            "daytype_label": "周末" if cur_kind == "weekend" else "工作日",
+            "metrics": {},
+        }
+        y_metrics = self._hour_metrics(y_row) if y_row is not None else {}
+        for key, label in (("cpu", "CPU"), ("mem", "内存"), ("net", "流量"), ("disk", "磁盘")):
+            compare["metrics"][key] = metric_block(
+                label, cur_metrics.get(key), y_metrics.get(key) if y_metrics else None, key)
+        result["compare"] = compare
+        return result
+
+    def range_timeline(self, start, end, max_points=60):
+        """事件回放时间轴：区间内的负载曲线（降采样到最多 max_points 个点）。
+
+        每个点带两套 CPU 读数，口径不同不能混用：
+        - `cpu` 是区间平均值，画负载曲线用；
+        - `cpu_max` 是区间内的瞬时峰值，结论里的「峰值」用它，
+          平均不会把尖峰抹平，所以峰值在曲线上看得见。
+        """
+        try:
+            start_i, end_i = int(start), int(end)
+        except (TypeError, ValueError):
+            return []
+        if end_i <= start_i:
+            return []
+        span = end_i - start_i
+        table = "minutes" if span <= 72 * 3600 else "hours"
+        try:
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT ts, cpu_avg, cpu_max, mem_avg, temp_cpu_max, rx_bytes, tx_bytes, "
+                    "dr_bytes, dw_bytes FROM %s WHERE ts >= ? AND ts < ? ORDER BY ts ASC" % table,
+                    (start_i, end_i)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("读取事件回放时间轴失败：%s", exc)
+            rows = []
+        if not rows:
+            return []
+        points = []
+        for r in rows:
+            points.append({
+                "ts": int(r["ts"]),
+                "cpu": float(r["cpu_avg"]) if r["cpu_avg"] is not None else None,
+                "cpu_max": float(r["cpu_max"]) if r["cpu_max"] is not None else None,
+                "cpu_max_ts": int(r["ts"]) if r["cpu_max"] is not None else None,
+                "mem": float(r["mem_avg"]) if r["mem_avg"] is not None else None,
+                "temp": float(r["temp_cpu_max"]) if r["temp_cpu_max"] is not None else None,
+                "net": int(r["rx_bytes"] or 0) + int(r["tx_bytes"] or 0),
+                "disk": int(r["dr_bytes"] or 0) + int(r["dw_bytes"] or 0),
+            })
+        limit = max(2, min(240, int(max_points or 60)))
+        if len(points) <= limit:
+            return points
+        size = (len(points) + limit - 1) // limit
+        out = []
+        for i in range(0, len(points), size):
+            group = points[i:i + size]
+            if not group:
+                continue
+
+            def avg(key):
+                vals = [g[key] for g in group if g.get(key) is not None]
+                if not vals:
+                    return None
+                return round(sum(vals) / len(vals), 2)
+
+            peak = None
+            for g in group:
+                v = g.get("cpu_max")
+                if v is None:
+                    continue
+                if peak is None or v > peak[0]:
+                    peak = (v, g.get("cpu_max_ts") or g["ts"])
+
+            out.append({
+                # 用组首时间戳：桶与桶首尾相接，整段区间都能画满
+                "ts": group[0]["ts"],
+                "cpu": avg("cpu"),
+                "cpu_max": peak[0] if peak else None,
+                "cpu_max_ts": peak[1] if peak else None,
+                "mem": avg("mem"), "temp": avg("temp"),
+                "net": int(round(sum(g["net"] for g in group) / len(group))),
+                "disk": int(round(sum(g["disk"] for g in group) / len(group))),
+            })
+        return out
+
+    def range_summary(self, start, end):
+        """按时间范围汇总历史聚合（用于事件回放）：≤72h 用分钟表，更长用小时表。"""
+        try:
+            start_i, end_i = int(start), int(end)
+        except (TypeError, ValueError):
+            return {"available": False, "reason": "时间范围无效", "rows": 0}
+        if end_i <= start_i:
+            return {"available": False, "reason": "时间范围无效", "rows": 0}
+        span = end_i - start_i
+        table = "minutes" if span <= 72 * 3600 else "hours"
+        try:
+            with self._reader() as conn:
+                rows = conn.execute(
+                    "SELECT ts, cpu_avg, cpu_max, mem_avg, mem_max, temp_cpu_max, "
+                    "rx_bytes, tx_bytes, dr_bytes, dw_bytes, sample_count "
+                    "FROM %s WHERE ts >= ? AND ts < ? ORDER BY ts ASC" % table,
+                    (start_i, end_i)).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("读取区间历史失败：%s", exc)
+            rows = []
+        if not rows:
+            return {
+                "available": False, "reason": "这段时间还没有历史采样", "rows": 0,
+                "table": table, "cpu_avg": None, "cpu_max": None, "cpu_max_ts": None,
+                "mem_avg": None, "mem_max": None, "temp_cpu_max": None, "temp_cpu_max_ts": None,
+                "net_rx_bytes": None, "net_tx_bytes": None,
+                "disk_read_bytes": None, "disk_write_bytes": None,
+            }
+        cpu_sum = mem_sum = 0.0
+        cpu_n = mem_n = 0
+        cpu_max = mem_max = temp_max = None
+        cpu_max_ts = temp_max_ts = None
+        rx = tx = dr = dw = 0
+        for r in rows:
+            ts = int(r["ts"])
+            if r["cpu_avg"] is not None:
+                cpu_sum += float(r["cpu_avg"]); cpu_n += 1
+            if r["cpu_max"] is not None:
+                v = float(r["cpu_max"])
+                if cpu_max is None or v > cpu_max:
+                    cpu_max = v; cpu_max_ts = ts
+            if r["mem_avg"] is not None:
+                mem_sum += float(r["mem_avg"]); mem_n += 1
+            if r["mem_max"] is not None:
+                v = float(r["mem_max"])
+                if mem_max is None or v > mem_max:
+                    mem_max = v
+            if r["temp_cpu_max"] is not None:
+                v = float(r["temp_cpu_max"])
+                if temp_max is None or v > temp_max:
+                    temp_max = v; temp_max_ts = ts
+            rx += int(r["rx_bytes"] or 0)
+            tx += int(r["tx_bytes"] or 0)
+            dr += int(r["dr_bytes"] or 0)
+            dw += int(r["dw_bytes"] or 0)
+        return {
+            "available": True, "reason": None, "rows": len(rows), "table": table,
+            "cpu_avg": round(cpu_sum / cpu_n, 1) if cpu_n else None,
+            "cpu_max": round(cpu_max, 1) if cpu_max is not None else None,
+            "cpu_max_ts": cpu_max_ts,
+            "mem_avg": round(mem_sum / mem_n, 1) if mem_n else None,
+            "mem_max": round(mem_max, 1) if mem_max is not None else None,
+            "temp_cpu_max": round(temp_max, 1) if temp_max is not None else None,
+            "temp_cpu_max_ts": temp_max_ts,
+            "net_rx_bytes": rx, "net_tx_bytes": tx,
+            "disk_read_bytes": dr, "disk_write_bytes": dw,
+        }
 
     # ---------- 查询 ----------
 
@@ -898,6 +1380,7 @@ class History:
         nsums = {k: [0] * n_buckets for k in col_map}
         maxes = {k: [None] * n_buckets for k in col_map}
         mins = {k: [None] * n_buckets for k in col_map}
+        max_ts = {k: [None] * n_buckets for k in col_map}
         rows_count = 0
         first_ts = last_ts = None
         try:
@@ -925,7 +1408,9 @@ class History:
                         mx = row["x_" + k]
                         if mx is not None:
                             cur = maxes[k][idx]
-                            maxes[k][idx] = mx if cur is None else max(cur, mx)
+                            if cur is None or mx > cur:
+                                maxes[k][idx] = mx
+                                max_ts[k][idx] = ts
                         if min_col:
                             mn = row["n_" + k]
                             if mn is not None:
@@ -933,7 +1418,9 @@ class History:
                                 mins[k][idx] = mn if cur is None else min(cur, mn)
                     elif v is not None:
                         cur = maxes[k][idx]
-                        maxes[k][idx] = v if cur is None else max(cur, v)
+                        if cur is None or v > cur:
+                            maxes[k][idx] = v
+                            max_ts[k][idx] = ts
                         if min_col:
                             cur = mins[k][idx]
                             mins[k][idx] = v if cur is None else min(cur, v)
@@ -941,23 +1428,40 @@ class History:
             log.warning("查询历史序列失败（%s）：%s", range_key, exc)
             rows = []
 
+        times = [int(start + i * bucket_sec) for i in range(n_buckets)]
         series = {}
         for k in col_map:
             vals = [round(sums[k][i] / nsums[k][i], 2) if nsums[k][i] else None
                     for i in range(n_buckets)]
             present = [v for v in vals if v is not None]
-            mx_vals = [round(v, 2) for v in maxes[k] if v is not None]
             mn_vals = [round(v, 2) for v in mins[k] if v is not None]
+            # 峰值取区间内瞬时最大值（samples 为原始样本，minutes / hours 为桶内 *_max），
+            # max_ts 记峰值所在样本 / 桶时间；不再用桶均值峰值
+            best_max = None
+            best_ts = None
+            for i in range(n_buckets):
+                v = maxes[k][i]
+                if v is None:
+                    continue
+                if best_max is None or v > best_max:
+                    best_max = v
+                    best_ts = max_ts[k][i]
+            if best_max is not None:
+                stat_max = round(best_max, 2)
+            else:
+                stat_max = max(present) if present else None
+                if present:
+                    best_ts = times[vals.index(max(present))]
             series[k] = {
                 "values": vals,
                 "stats": {
                     "avg": round(sum(present) / len(present), 2) if present else None,
-                    "max": max(mx_vals) if mx_vals else (max(present) if present else None),
+                    "max": stat_max,
+                    "max_ts": int(best_ts) if best_ts is not None else None,
                     "min": min(mn_vals) if mn_vals else (min(present) if present else None),
                     "points": len(present),
                 },
             }
-        times = [int(start + i * bucket_sec) for i in range(n_buckets)]
         coverage = (last_ts - first_ts) if first_ts is not None and last_ts is not None else 0
         return {
             "range": range_key,
@@ -1005,7 +1509,8 @@ class History:
                     entity = {
                         "kind": row["kind"] or "",
                         "sum": [0.0] * n_buckets, "cnt": [0.0] * n_buckets,
-                        "max": [None] * n_buckets, "min": [None] * n_buckets,
+                        "max": [None] * n_buckets, "max_ts": [None] * n_buckets,
+                        "min": [None] * n_buckets,
                     }
                     acc[label] = entity
                 if need_cover:
@@ -1024,7 +1529,9 @@ class History:
                 mx = row["max"] if row["max"] is not None else avg
                 if mx is not None:
                     cur = entity["max"][idx]
-                    entity["max"][idx] = float(mx) if cur is None else max(cur, float(mx))
+                    if cur is None or float(mx) > cur:
+                        entity["max"][idx] = float(mx)
+                        entity["max_ts"][idx] = ts
                 mn = row["min"] if row["min"] is not None else avg
                 if mn is not None:
                     cur = entity["min"][idx]
@@ -1053,14 +1560,30 @@ class History:
             vals = [round(entity["sum"][i] / entity["cnt"][i], 2) if i in ok_idx else None
                     for i in range(n_buckets)]
             present = [vals[i] for i in ok_idx]
-            mx_vals = [entity["max"][i] for i in ok_idx if entity["max"][i] is not None]
             mn_vals = [entity["min"][i] for i in ok_idx if entity["min"][i] is not None]
+            best_max = None
+            best_ts = None
+            for i in ok_idx:
+                v = entity["max"][i]
+                if v is None:
+                    continue
+                if best_max is None or v > best_max:
+                    best_max = v
+                    best_ts = entity["max_ts"][i]
+            if best_max is not None:
+                stat_max = round(best_max, 2)
+            else:
+                stat_max = max(present) if present else None
+                if present:
+                    best_i = ok_idx[present.index(max(present))]
+                    best_ts = int(start + best_i * bucket_sec)
             out[label] = {
                 "kind": entity["kind"],
                 "values": vals,
                 "stats": {
                     "avg": round(sum(present) / len(present), 2) if present else None,
-                    "max": round(max(mx_vals), 2) if mx_vals else (max(present) if present else None),
+                    "max": stat_max,
+                    "max_ts": int(best_ts) if best_ts is not None else None,
                     "min": round(min(mn_vals), 2) if mn_vals else (min(present) if present else None),
                     "points": len(present),
                 },

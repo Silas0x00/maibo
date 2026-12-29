@@ -765,9 +765,9 @@ def test_overview_trend_panel():
           "≤900px、抽屉挤压与移动端趋势面板降级")
     for kw in ("var OV_TREND = {", "function renderOvTrend(ctx)", "function applyOvTrend(id, animate)",
                "function syncRangeControls(animate)", "function ovSideData(ctx, metric)",
-               "function ovCombinedPeak(keys)", "if (name === 'ovTrend') return heroConf(",
+               "function histPeak(key)", "if (name === 'ovTrend') return heroConf(",
                "if (state.currentPage === 'overview') renderOvTrend();",
-               "renderOverview(ctx);\n        renderWorth(ctx);\n        renderNow(ctx);\n        renderOvTrend(ctx);",
+               "renderOverview(ctx);\n        renderNow(ctx);\n        renderOvTrend(ctx);",
                "trendTabsLens = initLens(byId('trendTabs')",
                "trendRangeLens = initLens(byId('ovRangeSeg')",
                "var hide = (id === 'alerts' || id === 'overview');",
@@ -810,17 +810,20 @@ def test_process_table_and_drawer():
           and "drawerSpark" not in html and "drawerSpark" not in js,
           "抽屉新增主卡 / 迷你指标 / 历史区容器，旧 drawerSpark 节点移除")
 
-    for kw in ("function procHueClass(name)", "function procInitial(name)",
-               "function procAvatarHtml(name, isContainer)", "function dheroHtml(",
+    for kw in ("function procIconInfo(name, kind, image)", "function procBrandOf(name, image)",
+               "function procAvatarHtml(name, kindOrIsContainer, image)", "function dheroHtml(",
                "function dminiHtml(", "function dchartHtml(", "function renderDrawerCharts(data)",
                "function snapshotSizes()", "function coreUseText(cpuPct, cores)",
                "function clearDrawerBody()", "function setDrawerTiles(html)"):
         check(kw in js, "前端包含：%s" % kw.replace("function ", "").replace("(", "("))
-    check(js.count("procAvatarHtml(r.name, isC)") == 2 and "procAvatarHtml(c.name, true)" in js,
-          "CPU / 内存进程表与容器表均改用彩色头像")
-    check("setDrawerHead(procHueClass(p.name), 'i-server'" in js
-          and "setDrawerHead('c-box', 'i-box'" in js,
-          "抽屉头部使用与头像一致的分类色（进程按名称哈希、容器用容器色）")
+    check("procHueClass" not in js and "procInitial" not in js and "PROC_HUES" not in js,
+          "取消随机彩底首字母头像（删除哈希与首字母实现）")
+    check("procAvatarHtml(p.name, false)" in js and "procAvatarHtml(c.name, 'container', c.image)" in js,
+          "应用与进程子行用通用进程图标，容器表用品牌 / 通用容器图标")
+    check("setDrawerHead('c-gray', pIconInfo.icon, pLabel" in js
+          and "setDrawerHead('c-gray', cIconInfo.icon, cLabel" in js
+          and "setDrawerHead('c-gray', svIconInfo.icon, svLabel" in js,
+          "抽屉头部使用共享图标库（进程通用图标、容器 / 服务品牌 / 类型图标）")
     for kw in ("'内存', 'i-mem', 'c-mem'", "'CPU', 'i-cpu', 'c-cpu'", "'线程'", "'PID'",
                "'父进程'", "'运行时长'", "'累计流量'", "'创建于'", "'历史记录'",
                "历史积累中…", "个内核（共 ", "spark_mem", "renderDrawerCharts(data)",
@@ -1771,13 +1774,15 @@ def test_rules_severity_enum_control():
           and "if (rule) refreshRuleCard(rule, card);" in js
           and "updateRulesStatus();" in js
           and "state.rulesDirty = dirty;" in js,
-          "点选分段即改值，重算条件句并按草稿差异刷新未保存状态")
+          "点选分段即改值并立即保存，重算条件句并按草稿差异刷新状态")
     check("(admin ? '' : ' disabled') + '>' +" in js
           and ".rseg-btn:disabled { opacity: .5; cursor: not-allowed; }" in css,
           "非管理员时枚举项禁用")
     check(".rseg { display: flex;" in css
-          and ".rseg-btn.on { background: var(--row-bg); color: var(--ink); font-weight: 600; }" in css,
-          "分段选择器样式：与数值输入框同尺寸语汇")
+          and "background: var(--seg-bg);" in css
+          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 600; box-shadow: var(--lens-shadow); }" in css
+          and "white-space: nowrap;" in css,
+          "分段选择器样式：灰槽浮起选中态清晰且文字不换行")
 
 
 def test_topbar_squeeze_with_drawer():
@@ -1801,12 +1806,13 @@ def test_topbar_squeeze_with_drawer():
     # 样式：窄主区时导航折到第二行；顶栏任何时候都不折行
     check("body.main-narrow .topbar { flex-wrap: wrap; }" in css
           and "body.main-narrow .nav {" in css
-          and "grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));" in css
+          and "display: flex; flex-wrap: wrap; justify-content: center; gap: 2px;" in css
           and "body.main-narrow .tools { margin-left: auto; }" in css
           and "body.main-tight .brand-sub { display: none; }" in css
           and "body.main-tight .searchbtn span," in css
-          and "body.main-tight .nav { grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); }" in css,
-          "窄主区：导航折到第二行整行平铺，极窄时收起文字只留图标")
+          and "body.main-tight .nav .seg { padding: 6px 5px; }" in css
+          and "grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));" not in css,
+          "窄主区：导航按内容宽度折到第二行（不再等分整行压扁长项），极窄时收起品牌副标题与搜索文字")
     check("var MAIN_NARROW = 1200;" in js
           and "var MAIN_TIGHT = 700;" in js,
           "主区宽度阈值：1200px 折行、700px 进入紧凑档")
@@ -1990,24 +1996,24 @@ def test_notif_follows_topbar():
     css = (ROOT / "package" / "app" / "www" / "maibo.css").read_text(encoding="utf-8")
     spec = (ROOT / "docs" / "ui-spec.md").read_text(encoding="utf-8")
 
-    # 定位函数：按顶栏实际几何，上缘贴顶栏底部、右缘对齐顶栏右缘
+    # 定位函数：所有宽度都按顶栏实际底部定位；桌面右缘对齐顶栏，移动端保留整宽
     check("function placeNotifPanel() {" in js
           and "var bar = $('.topbar');" in js
-          and "var r = bar.getBoundingClientRect();" in js
-          and "var top = Math.max(8, Math.round(r.bottom + 8));" in js
-          and "var right = Math.max(12, Math.round(window.innerWidth - r.right));" in js,
-          "通知定位读取顶栏真实几何（顶栏底部 + 8px、右缘对齐）")
+          and "var r = (bar && bar.getBoundingClientRect) ? bar.getBoundingClientRect() : null;" in js
+          and "var top = r ? Math.max(8, Math.round(r.bottom + 8)) : (mobile ? 64 : 66);" in js
+          and "var right = r ? Math.max(12, Math.round(window.innerWidth - r.right)) : 24;" in js,
+          "通知定位统一按顶栏真实底部 + 8px（无几何时回退 64 / 66，桌面右缘对齐）")
     fn = js.split("function placeNotifPanel() {")[1].split("\n  function openNotifPanel")[0]
     check("panel.style.top = top + 'px';" in fn
           and "panel.style.right = right + 'px';" in fn
           and "panel.style.left = 'auto';" in fn
           and "panel.style.maxHeight = 'min(72vh, 620px, calc(100vh - ' + (top + 16) + 'px))';" in fn,
           "桌面内联写入 top / right / left / maxHeight")
-    check("if (window.innerWidth <= 760) {" in fn
-          and "panel.style.top = '';" in fn
+    check("if (mobile) {" in fn
           and "panel.style.right = '';" in fn
-          and "panel.style.maxHeight = '';" in fn,
-          "≤760px 清掉内联定位，沿用移动端整宽布局")
+          and "panel.style.left = '';" in fn
+          and "panel.style.maxHeight = 'calc(100vh - ' + (top + 16) + 'px)';" in fn,
+          "≤760px 只接管纵向位置与最大高度，保留整宽布局（触屏折行顶栏不重叠）")
 
     # 打开时立即定位；主列宽度变化（抽屉推挤 / 窗口缩放）时跟随重算
     check("notifEl.hidden = false;\n    placeNotifPanel();" in js,
@@ -2115,8 +2121,9 @@ def test_sensors_page_layout():
     check(".big .num { min-width: 2.15em; text-align: right; }" in css
           and ".big-main { display: inline-flex; align-items: baseline; gap: 5px; flex: none; white-space: nowrap; }" in css
           and ".hbig-main { display: inline-flex; align-items: baseline; gap: 6px; flex: none; white-space: nowrap; }" in css
-          and html.count('class="big-main"') == 7 and html.count('class="hbig-main"') == 10,
-          "0.1.23 F-03：概览大数字右对齐贴紧单位，数字 + 单位不拆行（.big 7 张 / 硬件卡 7 张 + 容器与服务概览 3 张）")
+          and len(re.findall(r'class="[^"]*\bbig-main\b', html)) == 8
+          and len(re.findall(r'class="[^"]*\bhbig-main\b', html)) == 11,
+          "0.1.23 F-03 / 0.2.0 T2.4：概览大数字右对齐贴紧单位，数字 + 单位不拆行（.big 8 处含网络双主读数 / .hbig 11 处含网络上传主读数）")
     check("grid-template-columns: 7px minmax(0, 1fr) 54px 64px;" in css
           and ".ts-row { grid-template-columns: 7px minmax(0, 1fr) 44px 62px; }" in css
           and ".ts-val { min-width: 0; font-weight: 600;" in css
@@ -2274,7 +2281,9 @@ def test_sensors_page_layout():
           and "dheroHtml('温度', 'i-temp', 'c-temp' + (discTier ? ' is-hot' : '')," in js
           and "discBarPct, discSub));" in js
           and ".dhero-card.is-hot .dh-val { color: var(--red-ink); }" in css
-          and "var memberTitle = (disk.model || disk.name) + (hot ? ' · ' + diskTempNote(disk) : '')" in js,
+          and "var memberTitle = (disk.model || disk.name) +" in js
+          and "hot ? ' · ' + diskTempNote(disk)" in js
+          and "(mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 未读取（防止唤醒）' : '')))" in js,
           "存储页：磁盘表 / 环境摘要 / 阵列成员 / 磁盘抽屉温度超阈值标红并说明阈值")
     check("var accelTempHot = coreTempOver(temp);" in js
           and "stTempEl.classList.toggle('is-hot', accelTempHot);" in js
@@ -2350,7 +2359,8 @@ def test_sensors_page_layout():
           and "page: 'cpu'," in js and "targets: ['#rangeSeg']," in js
           and "title: '时间范围：决定趋势看多久'" in js
           and "title: '指标卡：先看大数字，再看分项'" in js
-          and "title: '值得关注与通知'" in js
+          and "title: '系统结论与体检'" in js
+          and "targets: ['#ovStatBtn']," in js
           and "title: '传感：先看当前最高温'" in js
           and "title: '硬盘温度：每块盘一行'" in js
           and "title: '开始使用'" in js
@@ -2360,13 +2370,13 @@ def test_sensors_page_layout():
           and "target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });" in js
           and "if (state.tourOpen) { e.preventDefault(); closeTour(true); return; }" in js
           and "if (e.key === 'ArrowRight') { e.preventDefault(); nextTour(); }" in js
-          and "请先保存或放弃告警规则修改，再开始引导" in js
+          and "请先保存或放弃告警规则修改，再开始引导" not in js
           and "closeSettings(true);\n      setTimeout(function () { openTour(0); }, 200);" in js
           and ".tour-ring {" in css and ".tour-card {" in css
           and "box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent), 0 0 0 9999px var(--tour-veil);" in css
           and ".tour-ring, .tour-card, .tour-dot," in css
           and "使用引导：页内分步聚焦" in spec,
-          "0.1.19：使用引导 7 步页内聚焦（logo.png、跨页定位、Esc/←→/Tab、只自动一次、设置重看与未保存规则拦截）")
+          "0.1.19：使用引导 7 步页内聚焦（logo.png、跨页定位、Esc/←→/Tab、只自动一次、设置重看时自动保存未提交修改且不再拦截）")
 
     # 0.1.23：真机证实 disk 组无法解锁 SMART，移除 disk 组并如实说明需要系统权限
     priv = (ROOT / "package" / "config" / "privilege").read_text(encoding="utf-8")
@@ -2457,6 +2467,7 @@ def test_sensor_history_series():
               and ss1["CPU 封装"]["kind"] == "cpu"
               and len(ss1["CPU 封装"]["values"]) == 40
               and ss1["CPU 封装"]["stats"]["points"] > 0
+              and "max_ts" in ss1["CPU 封装"]["stats"]
               and abs(ss1["CPU 封装"]["stats"]["avg"] - 52.0) < 0.01,
               "1h 查询用分钟表返回 40 桶序列与统计，旧版 NVMe 辅助传感器历史 key 被过滤")
         with h._conn:
@@ -2626,14 +2637,15 @@ def test_settings_p0_ux():
           and ".settings-main::-webkit-scrollbar { width: 8px; }" in css
           and ".settings-main::-webkit-scrollbar-thumb {" in css
           and "settingsHeadEl.classList.toggle('is-scrolled', settingsMainEl.scrollTop > 2);" in js
-          and "var titles = { general: '通用', rules: '告警规则', collect: '采集', caps: '传感支持', data: '数据', about: '关于' };" in js,
+          and "var titles = { general: '通用', rules: '告警规则', notify: '通知', collect: '采集', caps: '传感支持', data: '数据', about: '关于' };" in js,
           "滚动只发生在内容区，细滚动条 + 滚动后头部发丝分隔线，标题随分区切换")
-    check(html.count('<section class="spane"') == 6
+    check(html.count('<section class="spane"') == 7
           and "<h2>通用</h2>" not in html and "<h2>告警规则</h2>" not in html
           and ".settings-head h2 {" in css
           and ".settings-head { min-height: 46px;" in css
-          and ".settings-main { padding: 12px 16px 14px; }" in css,
-          "六个分区不再重复 <h2>；移动端头部与内容区收紧，保留 ruleactions 负外边距基准")
+          and ".settings-main { padding: 12px 16px 14px; }" in css
+          and 'class="snav" data-spane="notify"' in html and 'data-sbody="notify"' in html,
+          "七个分区不再重复 <h2>；移动端头部与内容区收紧，保留 ruleactions 负外边距基准")
     check('<div class="sgroup">数据</div>' in html
           and 'class="snav" data-spane="data"' in html
           and 'data-sbody="data"' in html and 'id="dataStats" class="datastats"' in html
@@ -2707,33 +2719,45 @@ def test_settings_p0_ux():
           and "setRulesState('请先修正标红的输入', true);" in js
           and ".rerr { display: block;" in css and ".rfield.is-err .rinput {" in css
           and ".rerr:empty { display: none; }" in css,
-          "行内校验覆盖空 / 非数字 / 非整数 / 越界与跨字段冲突，错误字段 aria-invalid 且保存按钮禁用")
+          "行内校验覆盖空 / 非数字 / 非整数 / 越界与跨字段冲突，错误字段 aria-invalid 且阻止自动保存")
     check("function applyRuleDefaults(rule, card)" in js
           and "data-rule-revert=\"" in js and "恢复此条默认" in js
           and "function ruleDefaultsText(rule)" in js
           and "'默认：' + (hasNum ? ruleSummaryText(rule.id, d) : '启用') +" in js
           and ".rc-foot { display: flex;" in css and ".rc-revert {" in css
           and "revert.disabled = (state.admin === false) || atDefault;" in js
-          and "revert.title = atDefault ? '当前已是默认值' : '把这张卡片恢复为默认值（保存后生效）';" in js,
-          "每卡底部显示默认条件句与「恢复此条默认」（仅重置该卡控件为默认并标未保存），已是默认时禁用")
+          and "revert.title = atDefault ? '当前已是默认值' : '把这张卡片恢复为默认值（立即保存并生效）';" in js,
+          "每卡底部显示默认条件句与「恢复此条默认」（重置该卡为默认并立即保存生效），已是默认时禁用")
     check("function ruleDraftIsDirty(rule, vals)" in js
           and "function ruleDraftIsDefault(rule, vals, issues)" in js
-          and 'class="rbadge rdirty" hidden>未保存</span>' in js
-          and "card.classList.toggle('is-dirty', dirty);" in js
-          and "if (dirtyBadge) dirtyBadge.hidden = !dirty;" in js
-          and "var dot = $('.snav[data-spane=\"rules\"] .snav-dirty');" in js
-          and 'class="snav-dirty" hidden' in html
-          and ".snav-dirty { margin-left: auto;" in css
-          and ".rbadge.rdirty {" in css
-          and "if (rrule) refreshRuleCard(rrule, rcard);\n        updateRulesStatus();" in js
-          and "if (dot) dot.hidden = true;" in js,
-          "未保存状态：每卡「未保存」徽标 + is-dirty、侧栏小圆点、保存栏提示；开关切换同样重算；放弃修改时清除圆点")
+          and "function scheduleRulesSave(delay)" in js
+          and "function flushRuleSaveTimer()" in js
+          and "function autoSaveRules()" in js
+          and "if (rulesSaving) { rulesSaveQueued = true; return; }" in js
+          and "setRulesState('正在保存…', false);" in js
+          and "setRulesState('已保存并立即生效', false);" in js
+          and "api('api/rules', {\n      method: 'PUT'," in js
+          and 'class="rbadge rcustom"' in js
+          and "customBadge.hidden = !(rule.overridden && rule.overridden.length);" in js
+          and "rdirty" not in js and "rdirty" not in css
+          and 'id="rulesSave"' not in html and "byId('rulesSave')" not in js
+          and 'class="snav-dirty"' not in html and ".snav-dirty" not in css
+          and "有未保存的规则修改" not in js and "有未保存的通知修改" not in js,
+          "即时保存：开关 / 分段 / 恢复此条默认与输入提交后自动 PUT /api/rules，状态栏显示正在保存 / 已保存并立即生效；移除保存按钮、未保存徽标、侧栏圆点与关闭拦截")
+    check("function syncRuleCardsFromServer()" in js
+          and "function setRuleSwitchState(card, on)" in js
+          and "function setRuleEnumSelection(card, key, val)" in js
+          and "setRuleEnumSelection(rcard, 'mode', 'off');" in js
+          and "setRuleSwitchState(card, btn.getAttribute('data-rule-enum-val') !== 'off');" in js
+          and "if (fieldEl.classList.contains('is-err') || inp.getAttribute('aria-invalid') === 'true') return;" in js,
+          "规则保存成功后按服务端结果回写控件（关闭规则同步打扰方式为 off、重新启用回到默认打扰方式），跳过聚焦与报错字段，避免启停与打扰方式不一致导致反复保存")
     check("if (rule) refreshRuleCard(rule, card);\n        updateRulesStatus();" in js
           and "refreshAllRuleCards();" in js
           and "function syncRuleState()" in js
-          and "save.disabled = force || errors > 0;" in js
+          and "if (state.rulesDirty && !rulesSaving) autoSaveRules();" in js
+          and "function flushSettingsSaves()" in js
           and "if (reset) reset.disabled = force;" in js,
-          "输入实时刷新卡片状态；保存按钮按错误禁用，恢复默认按钮不因个别字段错误被锁死")
+          "输入实时刷新卡片状态；校验错误时阻止自动保存；切换分区或关闭设置时刷新未提交改动；恢复默认按钮不因个别字段错误被锁死")
 
     # 4) 规范 + 台账关键字
     check("## 设置" in spec
@@ -2996,9 +3020,11 @@ def test_b5_alert_copy():
     print("[18] 0.1.23 B5：已恢复去重（概览 / 抽屉 / 通知 / 记录表）与对象同名去重")
     js = (ROOT / "package" / "app" / "www" / "maibo.js").read_text(encoding="utf-8")
 
-    check("var badge = ongoing ? '持续中' : fmtDurationShort(ev.duration_seconds);" in js
-          and "dispNow === 'recovered' ? '已恢复'" not in js,
-          "M-03 概览值得关注：已恢复不再叠加重复徽标（显示持续时间 + 单个已恢复标签）")
+    worth_fn = js[js.index("function renderWorth(ctx) {"):js.index("function renderOverview(ctx) {")]
+    check("function renderWorth(ctx) {" in js
+          and "dispNow === 'recovered' ? '已恢复'" not in js
+          and "ackBadgeHtml(ev)" in worth_fn and "已恢复" not in worth_fn,
+          "M-03 概览「值得关注」面板保留，已恢复仍不叠加重复徽标（由 ackBadgeHtml 输出单个徽标）")
 
     rec_fn = js[js.index("function renderAlertRecords() {"):js.index("function setAlertsUpdating(on)")]
     check("(dispositionOf(ev) === 'recovered' ? '' : ackBadgeHtml(ev)) + '</span>'" in rec_fn
@@ -3016,7 +3042,7 @@ def test_b5_alert_copy():
     drawer = js[js.index("if (kind === 'alert') {"):js.index("if (kind === 'port') {")]
     check("var subBits = ['告警', sevLabel(sev), ongoing ? '持续中' : '已恢复'];" in drawer
           and "if (ongoing && dispLabel) subBits.push(dispLabel);" in drawer
-          and "dminiHtml('i-pulse', 'c-sys', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +" in drawer
+          and "dminiHtml('i-pulse', 'c-gray', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +" in drawer
           and "if (ongoing) {" in drawer
           and "metaPairs.push(['处置状态', dispLabel]);" in drawer
           and "metaPairs.push(['提醒状态', ackStateLabel(ev)]);" in drawer
@@ -3137,10 +3163,10 @@ def test_alert_kind_labels():
           and "return alertKind(ev) || ruleShort(ev && ev.rule);" in js,
           "alertKind 把空值与旧库占位词「窗口」归一化为空，alertKindLabel 回退规则短名（磁盘 / 网络）")
 
-    worth = js[js.index("function renderWorth(ctx) {"):js.index("function groupProcs(")]
-    check("esc(alertKindLabel(ev))" in worth
-          and "esc(ev.kind || ruleShort(ev.rule))" not in worth,
-          "值得关注行右侧类别标签用 alertKindLabel，不再直出 ev.kind")
+    check("function renderWorth(ctx) {" in js
+          and "esc(alertKindLabel(ev))" in js
+          and "esc(ev.kind || ruleShort(ev.rule))" not in js,
+          "概览「值得关注」与通知等告警类别标签统一用 alertKindLabel")
 
     obj = js[js.index("function alertObjectText(ev) {"):js.index("function ackStateLabel(ev) {")]
     check("var kind = alertKind(ev);" in obj
@@ -3343,7 +3369,7 @@ def test_0_1_29_prelaunch_fixes():
     check(all("aria-hidden" in m.group(0) for m in re.finditer(r"<svg\b[^>]*>", html))
           and js.count('<svg class="ic" aria-hidden="true"') == js.count('<svg class="ic"')
           and '<kbd>Esc</kbd>' in html
-          and len(re.findall(r"<h3\b", html)) == 2 and html.count('<h3 class="ssh">') == 2
+          and len(re.findall(r"<h3\b", html)) == 3 and html.count('<h3 class="ssh">') == 3
           and ".tablehead h2" in css and ".pool-title h3" in css and "summary h2" in css,
           "P3-04 / P3-06：装饰 SVG 全部 aria-hidden，页面标题为 h2（保留设置分组 h3），Esc 大小写统一")
 
@@ -3364,7 +3390,9 @@ def test_0_1_30_containers_services_page():
 
     check('<span>容器与服务</span>' in html
           and 'id="page-containers" data-page="containers" aria-label="容器与服务"' in html
-          and 'id="mobContainers"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg>容器与服务</button>' in html
+          and 'id="mobContainers"' not in html
+          and '<button type="button" class="mtab" data-goto="more" aria-haspopup="dialog">' in html
+          and 'id="moreSheet"' in html
           and "containers: '容器与服务'" in js
           and "label: '容器与服务', desc: '容器 · 系统服务 · 端口', go: 'containers'" in js
           and "容器与服务页显示已在设置中关闭" in html
@@ -3668,7 +3696,8 @@ def test_0_1_32_sensor_colors_and_units():
           and '.st-alert-row[data-sev="bad"] { --al: var(--red); --al-ink: var(--red-ink); }' in css
           and "color: var(--al-ink);" in css
           and ".raidbadge.is-raid5, .raidbadge.is-raid6 { color: var(--sys-ink);" in css
-          and ".rbadge.rdirty { background: color-mix(in srgb, var(--disk) 16%, transparent); color: var(--warn-ink); }" in css,
+          and ".rbadge[hidden] { display: none; }" in css
+          and ".rbadge.rdirty" not in css,
           "告警 KPI 红 / 橙数字、年度事实条、风险占比与存储徽标文字改用 ink token")
 
     mix_colors = re.findall(r"(?<!-)\bcolor:\s*color-mix\([^;]+;", css)
@@ -3678,11 +3707,14 @@ def test_0_1_32_sensor_colors_and_units():
           "全站语义文字混色已清零：仅 3 处图形图标保留原色浅混")
 
     check('style="--c:var' not in js
-          and 'class="tnum tbar c-cpu"' in js
-          and 'class="tnum tbar c-mem"' in js
+          and 'class="pg-num tbar c-cpu"' in js
+          and 'class="pg-num tbar c-mem"' in js
+          and 'class="pl-num tbar c-cpu"' in js
+          and 'class="pl-num tbar c-mem"' in js
           and 'class="tnum tbar pro-only c-disk"' in js
-          and 'class="tnum tbar c-disk"' in js,
-          "进程表 / 应用读写读数列改由 c-* 类提供 ink 文字色，不再内联原色变量")
+          and 'class="tnum tbar c-tx"' in js
+          and 'class="tnum tbar c-rx"' in js,
+          "进程表 / 应用读写读数列改由 c-* 类提供颜色变量，不再内联原色变量（读写方向 0.6.0 起用 c-tx / c-rx）")
 
     spec = (ROOT / "docs" / "ui-spec.md").read_text(encoding="utf-8")
     ds = (ROOT / "docs" / "data-sources.md").read_text(encoding="utf-8")
@@ -3712,18 +3744,25 @@ def test_0_1_33_copy_no_readonly():
     manifest = (ROOT / "package" / "manifest").read_text(encoding="utf-8")
     spec = (ROOT / "docs" / "ui-spec.md").read_text(encoding="utf-8")
 
-    check("只读" not in html and "只读" not in js,
-          "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现「只读」字样")
+    def no_readonly_positioning(text):
+        # 0.2.0 T2.3：文件系统只读挂载（readonly mount）是新状态，不属于对外定位措辞
+        cleaned = (text.replace("只读挂载", "")
+                   .replace("挂载为只读时单独标注", "")
+                   .replace("' · 只读'", ""))
+        return "只读" not in cleaned
+
+    check(no_readonly_positioning(html) and no_readonly_positioning(js),
+          "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
     check('<p class="sd">系统监控，给飞牛 fnOS 用。</p>' in html
           and "本机监控服务，界面随应用内置" in html
-          and 'id="aboutVersion">0.1.35<' in html
-          and "仅本机、默认浅色可切深色；不做多机纳管与账号体系。" in html
+          and 'id="aboutVersion">0.6.4<' in html
+          and "默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。" in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于称「系统监控」，版本 0.1.35；页脚与边界行不再以只读作定位")
+          "设置 → 关于称「系统监控」，版本 0.6.4；页脚与边界行不再以只读作定位")
     check("只看，不动 NAS" not in html
           and "不做写操作" not in html and "不修改 NAS" not in html
-          and "仅本机运行，不做多机纳管，不需要账号。" in html,
-          "meta 描述与设置说明去掉写死只读定位的措辞")
+          and "默认仅本机运行：不需要账号，也不做多机纳管；外部通知默认关闭" in html,
+          "meta 描述与设置说明去掉写死只读定位的措辞，并同步外部通知边界")
     check("只读" not in engine_py and "只读" not in alerts_py
           and '"系统基础统计"' in engine_py
           and "应用不读取内部接口" in engine_py
@@ -3737,8 +3776,8 @@ def test_0_1_33_copy_no_readonly():
           and "权限边界：不需要账号、不申请 root" in js
           and "容器引擎统计 + 磁盘总量差额估算 · 每 5 秒更新" in js
           and "数据来自系统设备信息 · 实时采集" in js
-          and "dheroHtml('单元', 'i-sliders', 'c-box', sv.unit || '—', '', null, 'systemd 单元')" in js
-          and "dminiHtml('i-rings', 'c-gray', '子状态', sv.sub || '—', '', '系统服务子状态')" in js,
+          and "['单元', sv.unit || '—']" in js
+          and "dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务')" in js,
           "阵列 readonly 状态展示为「写保护」；引导 / 来源说明 / 服务抽屉改用中性表述")
     check("## 对外称呼与实现边界" in spec
           and "系统监控，给飞牛 fnOS 用。" in spec
@@ -3800,20 +3839,20 @@ def test_0_1_34_interaction_and_details():
 
     check("dheroHtml('容量', 'i-disk', 'c-disk', cap.num, cap.unit, null," in js
           and "dheroHtml('温度', 'i-temp', 'c-temp' + (discTier ? ' is-hot' : '')," in js
-          and "dminiHtml('i-down', 'c-cpu', '读取', rdV," in js
-          and "dminiHtml('i-up', 'c-disk', '写入', wrV," in js
-          and "dminiHtml('i-sliders', 'c-sys', '繁忙度', busyV," in js
+          and "dminiHtml('i-down', 'c-rx', '读取', rdV," in js
+          and "dminiHtml('i-up', 'c-tx', '写入', wrV," in js
+          and "dminiHtml('i-sliders', 'c-disk', '繁忙度', busyV," in js
           and "dminiHtml(discStIcon, discStCls, '状态', dst.label, ''," in js
-          and "dheroHtml('下载', 'i-down', 'c-net', rxV," in js
-          and "dheroHtml('上传', 'i-up', 'c-cpu', txV," in js
-          and "dminiHtml('i-down', 'c-net', '自开机接收', ifc.rx_bytes" in js
+          and "dheroHtml('下载', 'i-down', 'c-rx', rxV," in js
+          and "dheroHtml('上传', 'i-up', 'c-tx', txV," in js
+          and "dminiHtml('i-down', 'c-rx', '自开机接收', ifc.rx_bytes" in js
           and "dminiHtml('i-x', dropCls, '丢包', dropSum" in js
           and "var hasBar = barPct != null && !isNaN(Number(barPct));" in js
           and ("(hasBar ? '<div class=\"dh-bar\"><i style=\"width:' + pct.toFixed(1) + "
                "'%\"></i></div>' : '')") in js
           and ".dmini-card b small {" in css and ".dmini-card .dm-sub {" in css
           and ".dhero-card.is-hot {" in css,
-          "硬盘 / 网卡抽屉改为彩色主卡 + 数据小卡（沿用抽屉 --c 配色与进度条，繁忙度仍 pro-only）")
+          "硬盘 / 网卡抽屉改为彩色主卡 + 数据小卡（方向色统一 --rx 读 / 下载、--tx 写 / 上传，繁忙度仍 pro-only）")
 
     check(".gh-cell.is-today { box-shadow: none; }" in css
           and ".gh-cell.is-future.is-today { box-shadow: none; }" in css
@@ -3841,13 +3880,14 @@ def test_0_1_35_drawer_cards():
 
     alert_blk = js[js.index("if (kind === 'alert') {"):js.index("if (kind === 'port') {")]
     port_blk = js[js.index("if (kind === 'port') {"):js.index("if (kind === 'iface') {")]
-    svc_blk = js[js.index("if (kind === 'service') {"):js.index("if (kind === 'disk') {")]
+    svc_blk = js[js.index("if (kind === 'service') {\n      var sv = data.service"):js.index("if (kind === 'disk') {")]
     acc_blk = js[js.index("if (kind === 'gpu' || kind === 'npu') {"):js.index("// 告警抽屉上下文")]
 
     check("setDrawerBlock('drawerHero',\n        dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +" in port_blk
-          and "dheroHtml('监听地址', 'i-pin', 'c-sys', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum)" in port_blk
-          and "dminiHtml('i-server', 'c-box', '归属', pOwnerHead, '', pOwnerSub)" in port_blk
-          and "dminiHtml('i-shield', 'c-sys', '系统账号'" in port_blk
+          and "dheroHtml('监听地址', 'i-pin', 'c-gray', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum)" in port_blk
+          and "var pOwnerIcon = 'i-server';" in port_blk
+          and "'归属', pOwnerHead, '', pOwnerSub)" in port_blk
+          and "dminiHtml('i-shield', 'c-gray', '系统账号'" in port_blk
           and "dminiHtml('i-cpu', 'c-cpu', '使用进程'" in port_blk
           and "dminiHtml('i-search', 'c-net', '常见用途'" in port_blk
           and "setDrawerTiles(" not in port_blk,
@@ -3855,11 +3895,11 @@ def test_0_1_35_drawer_cards():
 
     check("var peakPct = (ev.peak != null && ev.threshold != null" in alert_blk
           and "dheroHtml('峰值', v.icon, v.cls + (sev === 'critical' ? ' is-hot' : ''), fmtRuleVal(ev.peak, ev.unit), '', peakPct, ruleNameById(ev.rule))" in alert_blk
-          and "dheroHtml('阈值', 'i-sliders', 'c-sys', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值')" in alert_blk
-          and "dminiHtml('i-pulse', 'c-sys', '持续'" in alert_blk
-          and "dminiHtml('i-shield', disp === 'handled' ? 'c-net'" in alert_blk
+          and "dheroHtml('阈值', 'i-sliders', 'c-gray', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值')" in alert_blk
+          and "dminiHtml('i-pulse', 'c-gray', '持续'" in alert_blk
+          and "dminiHtml('i-shield', disp === 'handled' ? 'c-ok'" in alert_blk
           and "dminiHtml('i-alert', (sev === 'critical' || sev === 'severe') ? 'c-red' : 'c-temp', '严重程度'" in alert_blk
-          and "dminiHtml('i-gear', 'c-box', '规则'" in alert_blk
+          and "dminiHtml('i-gear', 'c-gray', '规则'" in alert_blk
           and "setDrawerTiles(" not in alert_blk,
           "告警抽屉改为彩色主卡（峰值按阈值画进度条 / 阈值）+ 4 张小卡（持续 / 处置或结束 / 严重程度 / 规则）")
 
@@ -3869,18 +3909,20 @@ def test_0_1_35_drawer_cards():
           and "dminiHtml('i-temp', 'c-temp', '温度'" in acc_blk
           and "coreTempOver(item.temp_c) ? 'is-hot' : '') +" in acc_blk
           and "dminiHtml('i-cpu', 'c-cpu', '频率'" in acc_blk
-          and "dminiHtml('i-box', 'c-sys', '设备数'" in acc_blk
+          and "dminiHtml('i-box', 'c-gray', '设备数'" in acc_blk
           and "dminiHtml('i-shield', pwrCls, '状态'" in acc_blk
           and "setDrawerTiles(" not in acc_blk
           and ".dmini-card.is-hot {" in css and ".dmini-card.is-hot b { color: var(--red-ink); }" in css,
           "GPU / NPU 抽屉改为彩色主卡（利用率 / 显存占用，带进度条）+ 4 张小卡，温度超阈小卡标红")
 
-    check("setDrawerBlock('drawerHero',\n        dheroHtml('状态', 'i-pulse', svActive ? 'c-sys' : 'c-gray'" in svc_blk
-          and "dheroHtml('单元', 'i-sliders', 'c-box', sv.unit || '—', '', null, 'systemd 单元')" in svc_blk
-          and "dminiHtml('i-rings', 'c-gray', '子状态', sv.sub || '—', '', '系统服务子状态')" in svc_blk
-          and "dminiHtml('i-server', 'c-sys', '类型', '服务', '', '系统服务')" in svc_blk
+    check("dheroHtml('内存', 'i-mem', 'c-mem', svMem.num, svMem.unit, svMemPct," in svc_blk
+          and "dheroHtml('CPU', 'i-cpu', 'c-cpu', svHasCpu ? fmtNum(svRes.cpu_pct, 1) : '—', svHasCpu ? '%' : ''," in svc_blk
+          and "dminiHtml('i-pulse', svFailed ? 'c-red' : (svActive ? 'c-ok' : 'c-gray'), '状态'," in svc_blk
+          and "dminiHtml('i-proc', 'c-gray', '进程'," in svc_blk
+          and "dminiHtml('i-rings', 'c-gray', '线程'," in svc_blk
+          and "dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务')" in svc_blk
           and "setDrawerTiles(" not in svc_blk,
-          "系统服务抽屉同步改为彩色主卡（状态 / 单元）+ 2 张小卡（子状态 / 类型）")
+          "系统服务抽屉改为内存 / CPU 主卡 + 状态 / 进程 / 线程 / 类型小卡（0.6.4）")
 
     check("## 抽屉" in spec
           and "抽屉统一为彩色主卡 + 数据小卡" in spec,

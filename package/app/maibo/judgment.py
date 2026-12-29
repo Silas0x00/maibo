@@ -150,7 +150,11 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
     service_items = _service_items(failed_units)
     blind_spots = _blind_spots(capabilities)
 
-    watch_total = len(watch_items) + len(service_items)
+    # 需要处理只看待处理告警（与 pending_count / 铃铛同源）；
+    # 留意 = 其他持续告警（长期关注 / 稍后提醒）+ 失败服务，数量与列表一致
+    todo = pending_items[:3]
+    watch = (watch_items + service_items)[:5]
+    watch_total = len(watch)
     if pending_count > 0:
         level = "action"
         label = "%d 项需要处理" % pending_count
@@ -173,16 +177,20 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
             label = "一切正常"
             statement = "已监控的项目一切正常"
 
-    todo = pending_items[:3]
-    if len(todo) < 3 and service_items:
-        todo = todo + service_items[:3 - len(todo)]
-
     reasons = pending_items + watch_items
     if len(reasons) > 20:
         reasons = reasons[:20]
 
+    # 最近变化：过滤掉已在待办 / 留意里列出的告警触发事件，避免同一批告警重复出现
+    shown_alert_ids = set()
+    for it in list(todo) + list(watch):
+        if it.get("source") == "alert" and it.get("id") is not None:
+            shown_alert_ids.add(str(it.get("id")))
     recent = []
-    for ev in (recent_changes or [])[:5]:
+    for ev in (recent_changes or []):
+        if (ev.get("type") == "alert_trigger"
+                and str(ev.get("source_id") or "") in shown_alert_ids):
+            continue
         recent.append({
             "id": ev.get("id"),
             "type": ev.get("type"),
@@ -195,9 +203,12 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
             "detail": ev.get("detail"),
             "entity_kind": ev.get("entity_kind"),
             "entity_id": ev.get("entity_id"),
+            "source_id": ev.get("source_id"),
             "created_at": ev.get("created_at"),
             "ago_seconds": ev.get("ago_seconds"),
         })
+        if len(recent) >= 5:
+            break
 
     monitored_seconds = 0
     if first_sample_ts:
@@ -211,7 +222,7 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
         "watch_count": watch_total,
         "count": pending_count if level == "action" else watch_total,
         "todo": todo,
-        "watch": watch_items + service_items,
+        "watch": watch,
         "reasons": reasons,
         "blind_spots": blind_spots,
         "recent_changes": recent,

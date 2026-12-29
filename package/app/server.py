@@ -28,6 +28,7 @@ from maibo.alerts import MAX_EVENT_ID  # noqa: E402
 from maibo.config import Paths, SettingsStore  # noqa: E402
 from maibo.engine import Monitor  # noqa: E402
 from maibo.history import RANGES  # noqa: E402
+from maibo.notify import NotifyError  # noqa: E402
 
 log = logging.getLogger("maibo.server")
 
@@ -49,18 +50,30 @@ GET_ROUTES = {
     "/api/data/stats": "_get_data_stats",
     "/api/rules": "_get_rules",
     "/api/settings": "_get_settings",
+    "/api/notify": "_get_notify",
+    "/api/notify/log": "_get_notify_log",
+    "/api/notify/feishu/auth/status": "_get_feishu_auth_status",
+    "/api/processes": "_get_processes",
+    "/api/catalog": "_get_catalog",
+    "/api/healthcheck": "_get_healthcheck",
+    "/api/replay": "_get_replay",
+    "/api/profile": "_get_profile",
+    "/api/container/logs": "_get_container_logs",
     "/api/health": "_get_health",
 }
 POST_ROUTES = {
     "/api/notifications/read": ("_handle_notifications_read", False, ""),
     "/api/alerts/state": ("_handle_alert_state", True, "需要管理员权限才能处置告警"),
     "/api/data/clear": ("_handle_data_clear", True, "需要管理员权限才能清理数据"),
+    "/api/notify/test": ("_handle_notify_test", True, "需要管理员权限才能配置通知"),
+    "/api/notify/feishu/auth/start": ("_handle_feishu_auth_start", True, "需要管理员权限才能配置通知"),
 }
 PUT_ROUTES = {
     "/api/settings": ("_handle_settings_put", True, "需要管理员权限才能修改设置"),
     "/api/rules": ("_handle_rules_put", True, "需要管理员权限才能修改告警规则"),
+    "/api/notify": ("_handle_notify_put", True, "需要管理员权限才能配置通知"),
 }
-CLEAR_SCOPES = ("alerts", "history", "reads", "events")
+CLEAR_SCOPES = ("alerts", "history", "reads", "events", "notify")
 
 
 class MaiboHandler(BaseHTTPRequestHandler):
@@ -288,8 +301,45 @@ class MaiboHandler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
 
+    @staticmethod
+    def _sanitize_settings(settings):
+        """设置对外只暴露界面需要的字段：通知配置走 /api/notify（仅管理员），其余接口一律剔除。"""
+        if not isinstance(settings, dict):
+            return settings
+        out = dict(settings)
+        out.pop("notify", None)
+        return out
+
     def _get_snapshot(self, user, head_only):
-        self._send_json(200, self.mon.snapshot(), head_only=head_only)
+        snap = self.mon.snapshot()
+        if isinstance(snap, dict) and isinstance(snap.get("settings"), dict):
+            snap = dict(snap)
+            snap["settings"] = self._sanitize_settings(snap["settings"])
+        self._send_json(200, snap, head_only=head_only)
+
+    def _get_processes(self, user, head_only):
+        qs = self._query()
+        sort = (qs.get("sort") or ["cpu"])[0]
+        if sort not in ("cpu", "mem", "pid", "name"):
+            self._error_json(400, "sort 只能是 cpu / mem / pid / name")
+            return
+        try:
+            limit = int((qs.get("limit") or ["0"])[0])
+        except ValueError:
+            self._error_json(400, "limit 必须是数字")
+            return
+        if limit < 0:
+            self._error_json(400, "limit 不能为负数")
+            return
+        data = self.mon.processes(sort=sort)
+        items = data.get("items") or []
+        truncated = False
+        if limit > 0 and len(items) > min(limit, 5000):
+            data["items"] = items[:min(limit, 5000)]
+            data["shown"] = len(data["items"])
+            truncated = True
+        data["truncated"] = truncated
+        self._send_json(200, data, head_only=head_only)
 
     def _get_history(self, user, head_only):
         qs = self._query()
@@ -456,12 +506,127 @@ class MaiboHandler(BaseHTTPRequestHandler):
 
     def _get_settings(self, user, head_only):
         self._send_json(200, {
-            "settings": self.mon.settings.load(),
+            "settings": self._sanitize_settings(self.mon.settings.load()),
             "admin": user["is_admin"],
             "refresh_choices": [1, 2, 5, 10],
             "alert_profiles": [{"key": "quiet", "label": "安静"},
                                {"key": "standard", "label": "标准"}],
         }, head_only=head_only)
+
+    def _get_notify(self, user, head_only):
+        if not user["is_admin"]:
+            # 非管理员只返回无权限标记，不暴露渠道是否配置等任何信息
+            self._send_json(200, {"admin": False}, head_only=head_only)
+            return
+        data = self.mon.notify_describe()
+        data["admin"] = True
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_notify_log(self, user, head_only):
+        if not self._require_admin(user, "需要管理员权限才能查看通知发送记录"):
+            return
+        qs = self._query()
+        try:
+            limit = int((qs.get("limit") or ["100"])[0])
+        except ValueError:
+            limit = 100
+        limit = max(1, min(200, limit))
+        try:
+            offset = int((qs.get("offset") or ["0"])[0])
+        except ValueError:
+            offset = 0
+        offset = max(0, min(1000000, offset))
+        try:
+            data = self.mon.notify_log(limit=limit, offset=offset)
+        except Exception:
+            log.exception("读取通知发送记录失败")
+            self._error_json(500, "读取通知发送记录失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_feishu_auth_status(self, user, head_only):
+        if not self._require_admin(user, "需要管理员权限才能配置通知"):
+            return
+        try:
+            res = self.mon.notify_feishu_auth_poll()
+        except Exception:
+            log.exception("查询飞书授权状态失败")
+            self._error_json(500, "查询飞书授权状态失败")
+            return
+        self._send_json(200, res, head_only=head_only)
+
+    def _get_catalog(self, user, head_only):
+        qs = self._query()
+        include_df = (qs.get("df") or [""])[0] in ("1", "true", "yes")
+        try:
+            data = self.mon.catalog(include_df=include_df)
+        except Exception:
+            log.exception("读取服务目录失败")
+            self._error_json(500, "读取服务目录失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_healthcheck(self, user, head_only):
+        try:
+            data = self.mon.healthcheck()
+        except Exception:
+            log.exception("生成体检报告失败")
+            self._error_json(500, "生成体检报告失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_replay(self, user, head_only):
+        qs = self._query()
+        period = (qs.get("period") or ["last_night"])[0]
+        if period not in ("last_night", "today", "24h", "7d"):
+            self._error_json(400, "period 只能是 last_night / today / 24h / 7d")
+            return
+        try:
+            data = self.mon.replay(period=period)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        except Exception:
+            log.exception("读取事件回放失败")
+            self._error_json(500, "读取事件回放失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_profile(self, user, head_only):
+        try:
+            data = self.mon.profile()
+        except Exception:
+            log.exception("读取时段画像失败")
+            self._error_json(500, "读取时段画像失败")
+            return
+        self._send_json(200, data, head_only=head_only)
+
+    def _get_container_logs(self, user, head_only):
+        if not self._require_admin(user, "需要管理员权限才能查看容器日志"):
+            return
+        qs = self._query()
+        ident = (qs.get("id") or [""])[0]
+        if not ident or not SAFE_ID.match(ident):
+            self._error_json(400, "无效的容器标识")
+            return
+        try:
+            tail = int((qs.get("tail") or ["100"])[0])
+        except ValueError:
+            self._error_json(400, "tail 必须是数字")
+            return
+        if tail < 1 or tail > 300:
+            self._error_json(400, "tail 需在 1–300 之间")
+            return
+        try:
+            res = self.mon.container_logs(ident, tail=tail)
+        except Exception:
+            log.exception("读取容器日志失败")
+            self._error_json(500, "读取容器日志失败")
+            return
+        if res is None:
+            self._error_json(404, "未找到该容器")
+            return
+        self._send_json(200, res, head_only=head_only)
 
     def _get_health(self, user, head_only):
         self._send_json(200, {"ok": True, "version": VERSION, "ts": int(time.time())},
@@ -477,7 +642,7 @@ class MaiboHandler(BaseHTTPRequestHandler):
         if kind not in ENTITY_KINDS or not SAFE_ID.match(ident):
             self._error_json(400, "无效的对象标识")
             return
-        result = self.mon.entity(kind, ident)
+        result = self.mon.entity(kind, ident, admin=user["is_admin"])
         if result is None:
             self._error_json(404, "未找到该对象")
             return
@@ -562,6 +727,10 @@ class MaiboHandler(BaseHTTPRequestHandler):
         if err:
             self._error_json(400, err)
             return
+        if isinstance(data, dict) and "notify" in data:
+            # 通知配置必须走 /api/notify（Notifier.save 负责「启用前须已配置」校验与凭据分离）
+            self._error_json(400, "通知配置请通过通知设置接口保存")
+            return
         try:
             updated = self.mon.settings.update(data)
         except ValueError as exc:
@@ -578,7 +747,7 @@ class MaiboHandler(BaseHTTPRequestHandler):
         log.info("settings updated by %s: refresh=%s collect=%s rules_overridden=%s",
                  user.get("name") or user["uid"], updated.get("refresh_interval"),
                  updated.get("collect"), sorted((updated.get("rule_overrides") or {}).keys()))
-        self._send_json(200, {"settings": updated, "admin": True})
+        self._send_json(200, {"settings": self._sanitize_settings(updated), "admin": True})
 
     def _handle_rules_put(self, user):
         if not user["is_admin"]:
@@ -616,6 +785,74 @@ class MaiboHandler(BaseHTTPRequestHandler):
                      (updated.get("rule_overrides") or {}).keys()))
         self._send_json(200, {"rules": self.mon.alerts.rules(),
                               "rule_overrides": updated.get("rule_overrides") or {}})
+
+    def _handle_notify_put(self, user):
+        if not self._require_admin(user, "需要管理员权限才能配置通知"):
+            return
+        data, err = self._read_json_body()
+        if err:
+            self._error_json(400, err)
+            return
+        try:
+            res = self.mon.notify_save(data)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        except OSError:
+            log.exception("保存通知设置失败")
+            self._error_json(500, "保存通知设置失败")
+            return
+        except Exception:
+            log.exception("保存通知设置失败")
+            self._error_json(500, "保存通知设置失败")
+            return
+        log.info("notify settings updated by %s: severity=%s recovered=%s channels=%s cleared=%s",
+                 user.get("name") or user["uid"], res.get("min_severity"),
+                 res.get("recovered"),
+                 sorted([k for k, v in (res.get("channels") or {}).items() if v.get("enabled")]),
+                 sorted(data.get("clear_secrets") or []))
+        res["admin"] = True
+        self._send_json(200, res)
+
+    def _handle_feishu_auth_start(self, user):
+        if not self._require_admin(user, "需要管理员权限才能配置通知"):
+            return
+        try:
+            res = self.mon.notify_feishu_auth_start()
+        except NotifyError as exc:
+            self._error_json(400, str(exc))
+            return
+        except Exception:
+            log.exception("发起飞书授权失败")
+            self._error_json(500, "发起飞书授权失败")
+            return
+        log.info("feishu auth started by %s", user.get("name") or user["uid"])
+        self._send_json(200, res)
+
+    def _handle_notify_test(self, user):
+        if not self._require_admin(user, "需要管理员权限才能配置通知"):
+            return
+        data, err = self._read_json_body()
+        if err:
+            self._error_json(400, err)
+            return
+        channel = data.get("channel")
+        if channel not in ("feishu", "email", "webhook"):
+            self._error_json(400, "channel 只能是 feishu / email / webhook")
+            return
+        try:
+            res = self.mon.notify_test(channel)
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        except Exception:
+            log.exception("测试发送通知失败：%s", channel)
+            self._error_json(500, "测试发送失败")
+            return
+        log.info("notify test by %s: channel=%s ok=%s",
+                 user.get("name") or user["uid"], channel, bool(res.get("ok")))
+        self._send_json(200, {"ok": bool(res.get("ok")), "channel": channel,
+                              "error": res.get("error")})
 
     def _handle_alert_state(self, user):
         if not self._require_admin(user, "需要管理员权限才能处置告警"):
@@ -673,7 +910,7 @@ class MaiboHandler(BaseHTTPRequestHandler):
             return
         scope = data.get("scope")
         if scope not in CLEAR_SCOPES:
-            self._error_json(400, "scope 只能是 alerts / history / reads / events")
+            self._error_json(400, "scope 只能是 alerts / history / reads / events / notify")
             return
         try:
             res = self.mon.clear_data(scope)

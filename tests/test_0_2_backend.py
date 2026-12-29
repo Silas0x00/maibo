@@ -144,10 +144,10 @@ def test_rules_modes_and_config():
 
     # 配置升级
     defaults = sanitize_settings({})
-    check(defaults.get("config_version") == CONFIG_VERSION == 2
+    check(defaults.get("config_version") == CONFIG_VERSION == 4
           and defaults.get("alert_profile") == "quiet"
           and defaults.get("version") == 1,
-          "默认设置含 config_version=2 与 alert_profile=quiet")
+          "默认设置含 config_version=4 与 alert_profile=quiet")
     check(sanitize_settings({"alert_profile": "standard"})["alert_profile"] == "standard",
           "可设置标准档")
     expect_value_error(lambda: sanitize_settings({"alert_profile": "loud"}),
@@ -166,10 +166,10 @@ def test_rules_modes_and_config():
         store = SettingsStore(os.path.join(etc, "config.json"))
         loaded = store.load()
         check(loaded.get("refresh_interval") == 5
-              and loaded.get("config_version") == 2
+              and loaded.get("config_version") == 4
               and loaded.get("alert_profile") == "quiet"
               and loaded.get("rule_overrides", {}).get("temp_high", {}).get("threshold") == 85,
-              "0.1.35 旧配置升级保留原值并补齐 0.2.0 字段")
+              "0.1.35 旧配置升级保留原值并补齐 0.2.0 / 0.3.0 / 0.4.0 字段")
         expect_value_error(lambda: sanitize_settings({"bogus": 1}), "未知设置项仍然拒绝")
 
 
@@ -423,8 +423,18 @@ def test_judgment():
         check(len(j2["reasons"]) >= 1 and j2["reasons"][0]["threshold"] == 90
               and j2["reasons"][0]["unit"] == "°C",
               "依据包含阈值 / 单位 / 对象")
-        check(any(e["type"] == "alert_trigger" for e in j2["recent_changes"]),
-              "最近变化包含告警触发事件")
+        check(all(not (e["type"] == "alert_trigger" and str(e.get("source_id")) == str(eid))
+                  for e in j2["recent_changes"])
+              and len(j2["todo"]) == j2["pending_count"]
+              and j2["watch_count"] == len(j2["watch"]),
+              "待办 / 留意数量与列表一致，待办中的告警触发不再重复进最近变化")
+        mon.events.add("reboot", "系统已重启", detail="测试", level="info", now=now - 60)
+        mon._events_ts = 0
+        mon._events_cache = None
+        j2b = mon._build_snapshot(base_sample, docker_off, settings, now)["judgment"]
+        check(any(e["type"] == "reboot" for e in j2b["recent_changes"])
+              and len(j2b["recent_changes"]) <= 5,
+              "最近变化保留非告警系统事件且不超过 5 条")
 
         # 已处理 → 不算需要处理也不重复提醒
         mon.alerts.set_event_state(eid, "handled", user="dev", now=now)
@@ -447,11 +457,13 @@ def test_judgment():
               and j4["watch_count"] >= 1 and j4["todo"] == [],
               "长期关注告警归为留意且不阻塞首屏")
 
-        # failed 服务进入 todo / 留意
+        # failed 服务进入留意；待办只放待处理告警，数量与列表一致
         mon._failed_units = [{"unit": "demo.service", "name": "demo", "desc": "Demo"}]
         j5 = mon._build_snapshot(base_sample, docker_off, settings, now)["judgment"]
-        check(any(t["source"] == "service" and t["id"] == "demo.service" for t in j5["todo"]),
-              "systemd 失败服务进入需要你做什么")
+        check(any(t["source"] == "service" and t["id"] == "demo.service" for t in j5["watch"])
+              and all(t["source"] != "service" for t in j5["todo"])
+              and j5["watch_count"] == len(j5["watch"]),
+              "systemd 失败服务进入留意且数量与列表一致")
         mon.events.clear_all()
         mon.alerts.clear_all()
         mon.stop()
