@@ -6,7 +6,7 @@
 
 - 飞牛 fnOS 系统监控应用 **脉搏 Maibo**（`com.silasspace.maibo`，统一网关路径 `/app/com-silasspace-maibo`）。
 - 定位：系统监控（对外文案统一称「系统监控」，不把「只读」写进对外定位）· 默认仅本机（外部通知默认关闭，开启后仅访问管理员配置的渠道）· 无账号 / 无云端 · 界面中文、默认浅色可切深色。
-- 当前版本：**0.6.4**。是否发布、何时提交审核由人决定。
+- 当前版本：**0.6.5**。是否发布、何时提交审核由人决定。
 - 包内代码：`package/app/`（Python 后端 `maibo/` 与 `server.py`，前端 `www/index.html` / `maibo.css` / `maibo.js`）；生命周期 `package/cmd/`；权限 `package/config/privilege`；清单 `package/manifest`。
 
 ## 硬约束
@@ -32,6 +32,7 @@ python3 tests/test_0_6_hdd.py               # 0.6.0 机械硬盘休眠保护 / �
 python3 tests/test_0_6_icons.py             # 0.6.1 统一实体图标 / 品牌主色 / 系统服务角色 / 匹配修正
 python3 tests/test_0_6_process.py           # 0.6.2–0.6.3 分组行点击父级详情 / 抽屉展示 / 分组资源
 python3 tests/test_0_6_network.py           # 0.6.4 网络板块页首改版（左速率 / 右双折线 / 当前值图例）
+python3 tests/test_0_6_press_modal.py        # 0.6.5 按压反馈 / 禁用态 / 弹层进出场动效
 python3 tests/test_alert_disposition.py     # 告警处置
 python3 tests/test_production_round.py      # 主回归（静态 + 运行时断言）
 python3 tests/test_parameter_iteration.py
@@ -47,7 +48,7 @@ bash scripts/package.sh --test              # 先跑全量回归再打包
 
 - 显示偏好（`maibo-theme` / `maibo-storage-mode` / `maibo-alert-range` / `maibo-alert-page-size` / `maibo-sensor-vis` / `maibo-onboarded-v1`）只存 `localStorage`；`rule_overrides` 只存与默认差异并校验；告警处置（`alert_acks`）、稍后提醒（`alert_snoozes`）与已读（`alert_reads`）存本机 SQLite；清理接口仅管理员。
 - 设置即时保存：告警规则与通知分区的开关、分段、下拉选择与「恢复此条默认」点击即写入（`PUT /api/rules` / `/api/notify`），文本与数值输入在失焦或回车时自动提交；不设全局保存按钮、未保存徽标与关闭设置拦截（恢复默认 / 清除凭据仍二次确认）；测试发送与飞书一键授权前先自动保存当前修改。
-- 前端：切页同步 `?page=`（保留 `?theme=`）；只渲染当前可见页；`fetch` 超时 + 隐藏页暂停轮询；`prefers-reduced-motion` 关闭动效；面向用户的文案使用用户语言，不暴露内部路径 / 命令 / 规则 id。
+- 前端：切页同步 `?page=`（保留 `?theme=`）；只渲染当前可见页；`fetch` 超时 + 隐藏页暂停轮询；`prefers-reduced-motion` 关闭动效（按压 `:active` 不缩放）；按压下压 80ms（`--dur-press`）/ 松手 180ms 弹簧回弹，弹层统一 `translateY(6px) scale(.96)`、入场 220ms（`--dur-in`）/ 退场 150ms（`--dur-out`），禁用按钮统一 `not-allowed`、不响应悬停；面向用户的文案使用用户语言，不暴露内部路径 / 命令 / 规则 id。
 - 告警：9 条内置规则，默认值定义在 `package/app/maibo/rules.py`；事件与四态处置在 `alerts.py`；保留近 1 年、最多 5000 条。
 - 提醒档位与打扰方式：`alert_profile` 为 `quiet`（默认）/ `standard`；规则 `mode` 为 `call`（叫我）/ `record`（只记录）/ `off`（关闭），`disk_write` 与 `net_io` 在安静档默认只记录。只记录不进入铃铛 / 弹框 / 值得关注 / `pending_count` / 通知 / 最近恢复，按 6 小时冷却记录。
 - 权限（D4）：告警处置 `/api/alerts/state` 仅管理员，非管理员前端处置按钮禁用且不自动弹紧急框；通知已读、查看与 CSV 导出（告警 / 历史聚合）不限于管理员；清理数据、设置与规则写入仅管理员。

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.5 — 2026-12-30
+
+界面工艺修复第一批（设计规范基线 P0 三项，只改样式，不动业务逻辑与接口）。
+
+- 按压反馈：统一按压名单补齐 `transform` 过渡（`--dur-2` + `--ease-spring`），按下 80ms 下压（新增 `--dur-press`）、松手 180ms 弹簧回弹；`.tool` 缓动统一为弹簧；`prefers-reduced-motion` 下 `:active` 不再缩放。
+- 禁用态：新增 `.dbtn:disabled`（`opacity: .5` + `not-allowed`），`.btn` / `.sbtn` / `.rseg-btn` 等禁用态统一 `not-allowed`，所有可禁用按钮的 `:hover` 加 `:not(:disabled)`，`.notif-actions .link:disabled` 补透明度。
+- 弹层动效：9 组弹层 / 浮层统一 `translateY(6px) scale(.96)`，入场 220ms（新增 `--dur-in`）、退场 150ms（新增 `--dur-out`，关闭快于打开），`.moresheet` 补缩放。
+- 文档与测试：`docs/ui-spec.md`、`docs/roadmap.md`、`AGENTS.md` 同步动效约定；新增 `tests/test_0_6_press_modal.py`；同步 0.6.5 版本断言。
+
 ## 0.6.4 — 2026-12-29
 
 重新设计网络板块页首卡片，改为「左栏速率摘要 + 右栏双折线图」布局，更贴近系统监控的常见读图方式。

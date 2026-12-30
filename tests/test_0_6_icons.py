@@ -200,16 +200,16 @@ def test_pages():
 
 
 def test_release_sync():
-    print("[6] 0.6.4 版本与文档同步")
-    check("version                    = 0.6.4" in MANIFEST, "manifest 版本为 0.6.4")
-    check(re.search(r"^changelog\s+= 0\.6\.4：", MANIFEST, re.M) is not None,
-          "manifest changelog 以 0.6.4：开头")
-    check('VERSION = "0.6.4"' in INIT, "__init__.py 版本为 0.6.4")
-    check('id="aboutVersion">0.6.4<' in HTML, "index.html 关于版本为 0.6.4")
-    check("ctx.snap.version || '0.6.4'" in JS, "maibo.js 回退版本为 0.6.4")
-    check('"version": "0.6.4"' in JS, "maibo.js Webhook 示例版本为 0.6.4")
-    check("TRIM_APPVER:-0.6.4" in CMDM, "cmd/main 回退版本为 0.6.4")
-    check("## 0.6.4 — 2026-12-29" in CHANGELOG, "CHANGELOG 顶部记录 0.6.4")
+    print("[6] 0.6.5 版本与文档同步")
+    check("version                    = 0.6.5" in MANIFEST, "manifest 版本为 0.6.5")
+    check(re.search(r"^changelog\s+= 0\.6\.5：", MANIFEST, re.M) is not None,
+          "manifest changelog 以 0.6.5：开头")
+    check('VERSION = "0.6.5"' in INIT, "__init__.py 版本为 0.6.5")
+    check('id="aboutVersion">0.6.5<' in HTML, "index.html 关于版本为 0.6.5")
+    check("ctx.snap.version || '0.6.5'" in JS, "maibo.js 回退版本为 0.6.5")
+    check('"version": "0.6.5"' in JS, "maibo.js Webhook 示例版本为 0.6.5")
+    check("TRIM_APPVER:-0.6.5" in CMDM, "cmd/main 回退版本为 0.6.5")
+    check("## 0.6.5 — 2026-12-30" in CHANGELOG, "CHANGELOG 顶部记录 0.6.5")
     check("实体图标（0.6.1）" in SPEC and "i-role-appcenter" in SPEC
           and "c-ok" in SPEC, "ui-spec 同步 0.6.2 图标系统与颜色")
     check("var ENTITY_BRANDS = [" in JS and "PROC_BRANDS" not in JS,

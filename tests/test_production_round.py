@@ -1352,7 +1352,7 @@ def test_alerts_page_v2():
           "类别筛选改用与时间范围同一套分段胶囊（同一指示块与时长）")
     check(".alert-filters .lens-seg.mini .seg:hover { color: var(--ink); }" in css
           and "transition: transform var(--dur-4) var(--ease-spring), width var(--dur-4) var(--ease-spring);" in css
-          and "transition: color var(--dur-3) var(--ease-standard);" in css
+          and "transition: color var(--dur-3) var(--ease-standard), transform var(--dur-2) var(--ease-spring);" in css
           and ".tablecard.is-updating .trow { opacity: .45;" in css
           and "@keyframes alUpdateSweep" in css
           and ".al-update {" in css
@@ -3755,10 +3755,10 @@ def test_0_1_33_copy_no_readonly():
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
     check('<p class="sd">系统监控，给飞牛 fnOS 用。</p>' in html
           and "本机监控服务，界面随应用内置" in html
-          and 'id="aboutVersion">0.6.4<' in html
+          and 'id="aboutVersion">0.6.5<' in html
           and "默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。" in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于称「系统监控」，版本 0.6.4；页脚与边界行不再以只读作定位")
+          "设置 → 关于称「系统监控」，版本 0.6.5；页脚与边界行不再以只读作定位")
     check("只看，不动 NAS" not in html
           and "不做写操作" not in html and "不修改 NAS" not in html
           and "默认仅本机运行：不需要账号，也不做多机纳管；外部通知默认关闭" in html,

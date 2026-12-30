@@ -12446,7 +12446,7 @@
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.4');
+    setText('aboutVersion', ctx.snap.version || '0.6.5');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -13225,7 +13225,7 @@
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.4",\n' +
+        '  "version": "0.6.5",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +

@@ -86,13 +86,13 @@
 
 ### 统一视觉与动效规范
 
-- **动效 token**：时长只用 `--dur-1`（120ms，数值闪烁 / 焦点环）/ `--dur-2`（180ms，悬停与颜色）/ `--dur-3`（240ms，位移与浮层）/ `--dur-4`（320ms，大幅位移与进场）/ `--dur-grow`（700ms，数据条追值）；循环脉冲用 `--dur-pulse`（1.3s）与 `--dur-sens-pulse`（2s）。缓动只用 `--ease-standard` / `--ease-out` / `--ease-spring` / `--ease-soft`。组件内不写裸时长、裸缓动或 `transition: all`。
-- 浮层入场统一 `translateY(6px) scale(.96)` + 240ms，遮罩只走 opacity 180ms，退出 150ms；按压统一 `scale(.97)`（小图标 `.94`）；列表错峰单条 30–45ms、总延迟封顶 220ms。
+- **动效 token**：时长只用 `--dur-1`（120ms，数值闪烁 / 焦点环）/ `--dur-2`（180ms，悬停与颜色 / 松手回弹）/ `--dur-3`（240ms，位移与浮层）/ `--dur-4`（320ms，大幅位移与进场）/ `--dur-press`（80ms，按压下压）/ `--dur-in`（220ms，浮层入场）/ `--dur-out`（150ms，浮层退场）/ `--dur-grow`（700ms，数据条追值）；循环脉冲用 `--dur-pulse`（1.3s）与 `--dur-sens-pulse`（2s）。缓动只用 `--ease-standard` / `--ease-out` / `--ease-spring` / `--ease-soft`。组件内不写裸时长、裸缓动或 `transition: all`。
+- 浮层入场统一 `translateY(6px) scale(.96)` + `--dur-in`（220ms），退场 `--dur-out`（150ms，关闭必须比打开快），遮罩只走 opacity 180ms；按压统一 `scale(.97)`（小图标 `.94`），下压 `--dur-press`（80ms）、松手 180ms 弹簧回弹（`--ease-spring`）；列表错峰单条 30–45ms、总延迟封顶 220ms。
 - **交互状态三件套**：每个可点元素都有 hover、按压、键盘焦点三态。按压名单包括 `.tcat` / `.sens-chip` / `.netcard` / `.accelrow` / `.dbtn` / `.btn` / `.sbtn` / `.infoi` / `.ni-read` / `.pick-opt` / `.pm-cell` / `.apg-btn` / `.rseg-btn` / `.hero-rule` / `.link` / `.row` / `.hd-item` / `.dctx-item` / `.seg` / `.switch` / `.trow[data-entity]` / `.settings-close` / `.drawer-close`，`.tool` 用 `.94` 图标缩放。
 - 焦点环统一：`:where(a,[role=button],[tabindex]:not([tabindex="-1"]),[data-entity]):focus-visible` 给 2px 强调色描边 + 2px 偏移；`button:focus-visible` 同口径。
-- 禁用态必须可见（`.switch:disabled` 为 `opacity:.45` + `not-allowed`）；当前页在顶栏与移动页签标 `aria-current="page"`；移动底栏四个主入口（概览 / CPU / 存储 / 告警）各自高亮，其余页面（内存 / 网络 / GPU / NPU / 传感 / 容器与服务等）高亮「更多」并设 `aria-current="page"`。
+- 禁用态必须可见且不响应悬停（`.btn:disabled` / `.dbtn:disabled` 为 `opacity:.5`，`.sbtn` / `.rseg-btn` / `.switch` 等统一 `not-allowed`，所有可禁用按钮的 `:hover` 带 `:not(:disabled)`）；当前页在顶栏与移动页签标 `aria-current="page"`；移动底栏四个主入口（概览 / CPU / 存储 / 告警）各自高亮，其余页面（内存 / 网络 / GPU / NPU / 传感 / 容器与服务等）高亮「更多」并设 `aria-current="page"`。
 - 大号读数（`.hnum` / `.num` / `.tk-val` / `.al-bignum` / `.tnum`）变化时只做一次 360ms 透明度微闪（Web Animations API），不做位移与缩放；同一元素 3 秒内最多闪一次（`_tickAt` 节流），`prefers-reduced-motion` 下跳过。
-- `prefers-reduced-motion: reduce` 下关闭过渡与动画（含新增的同步流光、聚光与卡片过渡），不依赖继承，显式 `animation: none !important` / `transition: none !important`。
+- `prefers-reduced-motion: reduce` 下关闭过渡与动画（含新增的同步流光、聚光与卡片过渡），按压 `:active` 不再缩放，不依赖继承，显式 `animation: none !important` / `transition: none !important`。
 - **低成本微调（0.2.0）**：
   - Skip Link：页面首个可聚焦元素「跳到主要内容」指向 `#mainContent`，默认屏外，键盘聚焦时显示在左上角。
   - 就地换对勾：复制摘要 / 复制图片 / 下载 PNG / 导出 CSV / 复制 Issues 链接等成功后按钮就地切到对勾 + 短文案（约 2 秒）再恢复，不再整屏 flash；失败或改变共享状态仍用 flash 说明。
