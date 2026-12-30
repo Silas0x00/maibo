@@ -11,7 +11,7 @@
 7. T2.7 CSV 导出（告警筛选导出 / 历史聚合导出 / 截断与流向防护）
 8. T2.8 UI 微调（顶栏常驻胶囊已移除 / 撤销条 / 对勾 / 闪光节制 / 触控 / 降透明 / SkipLink / 更多面板）
 9. T2.9 首启 24h 积累提示 / 图表还需 X / 命令面板零结果出口
-10. 设置：提醒档位（安静 / 标准）+ 规则打扰方式编辑与标签
+10. 设置：提醒模式（安静 / 标准）+ 规则提醒方式编辑与标签
 11. D4 权限：告警处置限管理员（前端禁用 + 403 处理）
 12. CSP 未放宽（页面截图用 data URL）与结构完整性
 
@@ -75,7 +75,7 @@ def main():
     check("function openTour(index)" in js, "导览可从设置重开")
     check("localStorage.setItem(ONBOARD_KEY, '1');" in js, "导览完成仍写 ONBOARD_KEY")
     check("使用引导（页内分步聚焦）" in js, "设置中保留使用引导说明")
-    check("只记录、不打扰" in js, "首启卡说明只记录项")
+    check("当前仅记录、不提醒" in js, "首启卡说明仅记录项")
 
     # ---------------- 3. T2.3 存储拓扑 ----------------
     print("3. T2.3 存储拓扑")
@@ -129,17 +129,17 @@ def main():
     print("7. T2.7 CSV 导出")
     check("function fetchCsv(url)" in js, "统一 CSV 下载封装")
     check("api/alerts/export?days=" in js, "告警导出接口")
-    check("&call=1" in js, "告警导出携带只看会叫我筛选")
+    check("&call=1" in js, "告警导出携带仅看主动提醒筛选")
     check("api/history/export?granularity=" in js, "历史聚合导出接口")
     check("X-Maibo-Rows" in js, "解析导出行数")
     check("X-Maibo-Truncated" in js, "解析截断标记")
     check("达到上限" in js, "截断提示达到上限")
-    check('id="alertOnlyCall"' in html, "告警页只看会叫我开关")
+    check('id="alertOnlyCall"' in html, "告警页仅看主动提醒开关")
     for g in ("minute", "hour", "day"):
         check(('data-export-history="%s"' % g) in html, "设置含历史 %s 聚合导出" % g)
     check("is-reconly" in js, "告警记录只记录行降级样式")
     check("tag rec-only" in js, "告警记录只记录标签")
-    check("只看会叫我" in js, "告警筛选状态文案")
+    check("仅看主动提醒" in js, "告警筛选状态文案")
 
     # ---------------- 8. T2.8 UI 微调 ----------------
     print("8. T2.8 UI 微调")
@@ -177,24 +177,26 @@ def main():
     check('data-palette-settings="1"' in js, "零结果出口：打开设置")
     check("el._tickAt" in js, "数字闪光节制（3 秒内最多闪一次）")
 
-    # ---------------- 10. 设置：提醒档位与规则打扰方式 ----------------
-    print("10. 设置：提醒档位与规则打扰方式")
-    check('id="setProfile"' in html, "HTML 含提醒档位控件")
+    # ---------------- 10. 设置：提醒模式与规则提醒方式 ----------------
+    print("10. 设置：提醒模式与规则提醒方式")
+    check('class="rseg" id="setProfile" role="radiogroup" aria-label="提醒模式"' in html, "HTML 含提醒模式控件（统一分段）")
     check('data-profile="quiet"' in html and 'data-profile="standard"' in html, "安静 / 标准两档")
-    check("profileLens = initLens(byId('setProfile')" in js, "提醒档位分段控件接线")
-    check("putSettings({ alert_profile: p })" in js, "切换提醒档位写设置")
+    check("var profileGroup = byId('setProfile');" in js
+          and "profileGroup.addEventListener('click'" in js,
+          "提醒模式统一分段控件接线（点击 .rseg-btn 写设置）")
+    check("putSettings({ alert_profile: p })" in js, "切换提醒模式写设置")
     check("alert_profile: 'quiet'," in js, "恢复默认设置回到安静档")
     check("title: '清空系统事件'" in js, "数据清空含系统事件")
     check("scope === 'events'" in js, "清空分支处理 events")
     check("系统事件已清空" in js, "清空系统事件提示")
     check('data-clear="events"' in html, "HTML 含清空系统事件按钮")
-    check("var MODE_LABELS = { call: '叫我', record: '只记录', off: '关闭' };" in js,
-          "规则打扰方式三值中文标签")
-    check("function ruleModeTag(rule)" in js, "规则列表打扰方式标签")
-    check("is-record" in js, "只记录标签类")
-    check("ruleEnumLabel" in js, "规则编辑打扰方式选项标签")
-    check("打扰方式" in html, "规则 pane 说明含打扰方式")
-    check("提醒档位回到安静" in html, "恢复默认说明含提醒档位")
+    check("var MODE_LABELS = { call: '主动提醒', record: '仅记录', off: '停用' };" in js,
+          "规则提醒方式三值中文标签")
+    check("function ruleModeTag(rule)" in js, "规则列表提醒方式标签")
+    check("is-record" in js, "仅记录标签类")
+    check("ruleEnumLabel" in js, "规则编辑提醒方式选项标签")
+    check("提醒方式" in html, "规则 pane 说明含提醒方式")
+    check("提醒模式回到安静" in html, "恢复默认说明含提醒模式")
 
     # ---------------- 11. D4 权限：处置限管理员 ----------------
     print("11. D4 权限：处置限管理员")

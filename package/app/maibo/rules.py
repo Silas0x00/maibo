@@ -17,21 +17,21 @@ SEVERITY_FIELDS = {
     "options": list(SEVERITY_ORDER), "default": "warning",
 }
 
-# 打扰方式（0.2.0 D5）：叫我（进铃铛 / 弹框 / 需要处理）/ 只记录（只进记录）/ 关闭（不评估）
+# 提醒方式（0.2.0 D5）：主动提醒（进铃铛 / 弹框 / 需要处理）/ 仅记录（只进记录）/ 停用（不评估）
 MODE_ORDER = ("call", "record", "off")
-MODE_LABELS = {"call": "叫我", "record": "只记录", "off": "关闭"}
+MODE_LABELS = {"call": "主动提醒", "record": "仅记录", "off": "停用"}
 MODE_FIELDS = {
-    "key": "mode", "label": "打扰方式", "type": "enum",
+    "key": "mode", "label": "提醒方式", "type": "enum",
     "options": list(MODE_ORDER), "labels": MODE_LABELS, "default": "call",
 }
-# 提醒档位：安静（默认）下这两条窗口规则默认只记录；标准档下按叫我处理
+# 提醒模式：安静（默认）下这两条窗口规则默认仅记录；标准档下按主动提醒处理
 ALERT_PROFILES = ("quiet", "standard")
 ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
 RECORD_DEFAULT_RULES = ("disk_write", "net_io")
 
 
 def default_mode_for(rule_id, profile="quiet"):
-    """任一规则在某提醒档位下的默认打扰方式。"""
+    """任一规则在某提醒模式下的默认提醒方式。"""
     if profile not in ALERT_PROFILES:
         profile = "quiet"
     if rule_id in RECORD_DEFAULT_RULES and profile == "quiet":
@@ -178,7 +178,7 @@ RULE_SEVERITY = {
     "array_degraded": "critical",
     "disk_health": "critical",
 }
-# 严重程度与打扰方式对所有规则开放（枚举型字段），默认取 RULE_SEVERITY / 各档位默认值
+# 严重程度与提醒方式对所有规则开放（枚举型字段），默认取 RULE_SEVERITY / 各档位默认值
 for _rid, _sev in RULE_SEVERITY.items():
     FIELD_BY_RULE[_rid]["severity"] = dict(SEVERITY_FIELDS, default=_sev)
 for _rid in FIELD_BY_RULE:
@@ -334,7 +334,7 @@ def effective_rules(overrides=None, profile="quiet"):
             "unit": meta["unit"],
             "enabled": bool(enabled),
             "mode": mode,
-            "mode_label": MODE_LABELS.get(mode, "叫我"),
+            "mode_label": MODE_LABELS.get(mode, "主动提醒"),
             "severity": sev,
             "severity_label": SEVERITY_LABELS.get(sev, "警告"),
             "values": vals,

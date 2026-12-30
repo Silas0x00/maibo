@@ -743,15 +743,18 @@ def test_frontend_static():
           and '.mtab[data-page="alerts"]' in css,
           "移动底栏分类色规则同步到新页签")
 
-    check('id="cpuCoreDetailBox"' in html and 'id="cpuCoreDetail"' in html
-          and 'id="cpuCoreDetailMeta"' in html,
-          "CPU 页包含「每核明细」折叠面板")
-    check("function renderCoreDetail(cores)" in js
-          and "renderCoreDetail(cores);" in js
+    check('id="cpuCoreMeta"' in html and 'id="cpuCores"' in html
+          and 'id="cpuCoreDetailBox"' not in html and 'id="cpuCoreDetail"' not in html,
+          "CPU 页每内核区域为柱图 + 调频策略汇总，不再重复渲染每核明细列表")
+    check("function renderCoreBars(cores)" in js
+          and "renderCoreBars(cores);" in js
+          and "function renderCoreMeta(cores)" in js
+          and "renderCoreMeta(cores);" in js
           and "data-freq=" in js and "data-gov=" in js
           and "freq_mhz" in js and "governor" in js
-          and ".coredeets" in css and ".corerow" in css,
-          "每核明细渲染核号 / 使用率 / 频率 / 调频策略并接入 CPU 页")
+          and "GOVERNOR_LABELS" in js and "节能（动态调频）" in js
+          and ".coredetail" not in css and ".corerow" not in css,
+          "每内核柱图承载核号 / 使用率，调频策略按汇总显示并支持单核气泡查看频率与策略")
     check("'频率'" in js and "调频策略" in js and "ip-kv" in css,
           "单核悬停提示补充频率与调频策略")
 
@@ -829,9 +832,9 @@ def test_frontend_static():
           "飞书绑定改为一键授权（发起 / 轮询 / 复制链接 / 取消）")
     check("if (name !== 'notify') stopFeishuPolling();" in js
           and "if (state.feishuAuth && state.feishuAuth.status === 'pending') startFeishuPolling();" in js
-          and "群机器人 Webhook 接入" in js and 'class="nadv"' in js
+          and "群机器人 Webhook（备选）" in js and 'class="nadv"' in js
           and ".fauth" in css and ".nadv" in css,
-          "离开通知页与关闭设置停止轮询；群机器人 Webhook 留在高级兜底")
+          "离开通知页与关闭设置停止轮询；群机器人 Webhook 作为备选默认折叠")
 
     # 0.3.0 界面返工：顶栏胶囊移除 / 分段选中态 / 通知页重排 / 预设邮箱 / 接入教程
     check("quietPill" not in js and "quiet-pill" not in css
@@ -842,15 +845,16 @@ def test_frontend_static():
           and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 600; box-shadow: var(--lens-shadow); }" in css
           and "white-space: nowrap;" in css
           and ".rseg-btn:hover" in css
-          and ".rseg-btn:disabled { opacity: .5; cursor: not-allowed; }" in css,
+          and ".rseg-btn:disabled { opacity: .45; cursor: not-allowed; }" in css,
           "分段控件采用灰槽 + 浮起选中态并禁止选项换行")
     check("var EMAIL_PRESETS = {" in js and "smtp.qq.com" in js and "smtp.163.com" in js
           and "smtp.gmail.com" in js and "smtp.office365.com" in js
           and "其他邮箱（手动填写）" in js
-          and "data-notify-email-preset=\"1\"" in js
+          and 'data-notify-dd-trigger="preset"' in js
+          and "function notifyPresetPopHtml()" in js
           and "function applyEmailPreset(key)" in js
-          and "nt.dataset.notifyEmailPreset" in js,
-          "邮件支持常用邮箱预设与「其他邮箱」手动填写，选择后自动填充服务器 / 端口 / 加密")
+          and "applyEmailPreset(val)" in js,
+          "邮件支持常用邮箱预设与「其他邮箱」手动填写，统一自绘下拉选择后自动填充服务器 / 端口 / 加密")
     check('data-feishu-auth-url="1"' in js and "复制链接" in js
           and "复制上面的链接发到手机或另一台电脑打开" in js
           and "'<details class=\"nadv\"' + (fe.webhook_url_set ? ' open' : '')" in js,
@@ -866,11 +870,11 @@ def test_frontend_static():
           and "\"triggered_at\"" in js,
           "通用 Webhook 提供接入说明与请求示例")
     check("'<div class=\"notify-actions\">'" in js
-          and "'<div class=\"nlogsec\">'" in js
+          and "'<details class=\"nlogsec\" id=\"notifyLogDetails\"'" in js
           and ".notify-actions {" in css and ".nlogsec {" in css
           and ".nblock {" in css and ".nrow {" in css
           and ".nlog .gh-empty" in css,
-          "通知页改用独立保存栏 / 日志分组与紧凑空态，不再沿用规则面板压边底条")
+          "通知页改用独立保存栏 / 折叠日志分组与紧凑空态，不再沿用规则面板压边底条")
 
     check("if (!force && state.notifyDirty && host._built)" in js
           and "if (!force && host._built && host._html === html)" in js
@@ -892,7 +896,7 @@ def test_frontend_static():
     check("@media (max-width: 760px)" in css
           and ".settings-side { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));" in css
           and ".snav .ic" in css
-          and ".ruleactions { bottom: -14px; margin-left: 0; margin-right: 0; margin-bottom: -14px; padding: 10px 0 14px; }" in css,
+          and ".ruleactions, .notify-actions { bottom: -14px; margin-left: 0; margin-right: 0; margin-bottom: -14px; padding: 10px 0 14px; }" in css,
           "移动设置侧栏两行网格展示全部 7 项，规则 / 通知保存栏不再内溢")
 
 

@@ -76,7 +76,7 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行 t
 
 - 本地：用开发模式启动，在浏览器里检查 10 个页面、抽屉、设置、命令面板、通知中心、深色主题与窄屏（375 / 760 / 1100 / 1440 宽度）无横向溢出；用键盘走查焦点与 Esc 关闭，开启 `prefers-reduced-motion` 确认动效停用；停止后端确认过期提示与恢复后自动重拉。
 - 真机：通过 fnOS 应用中心「手动安装 → 从 NAS 添加」安装构建产物；版本号更高时应用中心直接进入「更新中」并保留应用数据（无需卸载）。
-- 真机验证条目按本次改动范围逐一确认：`/api/snapshot` 返回的版本号、日志无异常、设置持久化、深色与移动端布局、`prefers-reduced-motion`、SMART / 风扇 / 端口归属等平台限制的文案与降级表现；0.2.0 另需在宿主 iframe 内确认分享面板的下载 / 复制 / 新窗口（GitHub Issues）授权与页面截图还原度，以及首启卡、答案层、存储拓扑与状态图；0.3.0 另需在真机确认「设置 → 通知」的配置与保存 / 凭据不回显、非管理员不可见与不可写、真实飞书机器人 / SMTP / Webhook 的测试发送与发送记录、失败重试与清空记录，以及旧版本配置与数据库的覆盖升级迁移。
+- 真机验证条目按本次改动范围逐一确认：`/api/snapshot` 返回的版本号、日志无异常、设置持久化、深色与移动端布局、`prefers-reduced-motion`、SMART / 风扇 / 端口归属等平台限制的文案与降级表现；0.2.0 另需在宿主 iframe 内确认分享面板的下载 / 复制 / 新窗口（GitHub Issues）授权与页面截图还原度，以及首启卡、答案层、存储拓扑与状态图；0.3.0 另需在真机确认「设置 → 通知」的配置与保存 / 凭据不回显、非管理员不可见与不可写、真实飞书机器人 / SMTP / Webhook 的发送测试与发送记录、失败重试与清空记录，以及旧版本配置与数据库的覆盖升级迁移。
 - 未在真机验证的路径不要写进「已验证」结论；在变更说明中如实列出验证范围。
 
 ## 打包与发布
@@ -142,15 +142,15 @@ python3 scripts/store_shots.py verify --out dist/store-shots
 
 ## 飞牛官方文档
 
-改动配置、生命周期、权限或网关接入前先读官方文档（索引 <https://developer.fnnas.com/llms.txt>，全文 <https://developer.fnnas.com/llms-full.txt>）：
+改动配置、生命周期、权限或网关接入前先读官方文档（首页 <https://developer.fnnas.com/docs/guide/>，AI 索引入口 <https://developer.fnnas.com/llms.txt>，全文 <https://developer.fnnas.com/llms-full.txt>）：
 
 | 任务 | 页面 |
 | --- | --- |
-| 包结构 / 生命周期 / 启停 | `docs/core-concepts/framework/`、`manifest/`、`environment-variables/` |
-| 权限 | `docs/core-concepts/privilege/`（默认 `run-as=package`；root 长期服务不能上架） |
-| 入口 / 网关 | `docs/core-concepts/app-entry/`、`gateway-registration/`（`/app/{appname}`；身份读 `X-Trim-*`） |
-| 运行时 / 图标 / 向导 / 资源 | `docs/core-concepts/runtime/`（`python312`）、`icon/`、`wizard/`、`resource/` |
-| 打包签名上架 | `docs/quick-started/*`、`docs/cli/fnpack/`、`docs/cli/appcentercli/`、`docs/faq/`、上架前检查清单 |
-| 开放 API | `api/overview/`、`api/calling/`（`TRIM_API_TOKEN`） |
+| 包结构 / 生命周期 / 启停 | [应用框架](https://developer.fnnas.com/docs/core-concepts/framework/)、[Manifest](https://developer.fnnas.com/docs/core-concepts/manifest/)、[环境变量](https://developer.fnnas.com/docs/core-concepts/environment-variables/) |
+| 权限 | [应用权限](https://developer.fnnas.com/docs/core-concepts/privilege/)（默认 `run-as=package`；root 长期服务不能上架） |
+| 入口 / 网关 | [应用入口](https://developer.fnnas.com/docs/core-concepts/app-entry/)、[统一网关](https://developer.fnnas.com/docs/core-concepts/gateway-registration/)（`/app/{appname}`；身份读 `X-Trim-*`） |
+| 运行时 / 图标 / 向导 / 资源 | [运行时环境](https://developer.fnnas.com/docs/core-concepts/runtime/)（`python312`）、[图标](https://developer.fnnas.com/docs/core-concepts/icon/)、[用户向导](https://developer.fnnas.com/docs/core-concepts/wizard/)、[应用资源](https://developer.fnnas.com/docs/core-concepts/resource/) |
+| 打包签名上架 | [准备工作](https://developer.fnnas.com/docs/quick-started/prerequisites/)、[上架应用](https://developer.fnnas.com/docs/quick-started/publish-application/)、[fnpack](https://developer.fnnas.com/docs/cli/fnpack/)、[appcenter-cli](https://developer.fnnas.com/docs/cli/appcentercli/)、[常见问题](https://developer.fnnas.com/docs/faq/) |
+| 开放 API | [概述](https://developer.fnnas.com/api/overview/)、[调用方式](https://developer.fnnas.com/api/calling/)（`TRIM_API_TOKEN`） |
 
 查不到官方依据的能力写「需确认」，不编造未公开接口。

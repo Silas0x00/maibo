@@ -369,8 +369,8 @@ def test_frontend_static():
     check("已结束" not in js[js.index("function renderAlertRecords("):
                                js.index("function ackBadgeHtml(ev) {")],
           "告警记录表不再出现「已结束」旧文案")
-    check("ongoing ? '仍在持续' : ''" in js and "还没人处理" in js and "留在待办里" in js
-          and "不再打扰" in js and "条件已消失" in js,
+    check("ongoing ? '仍在持续' : ''" in js and "尚未处理" in js and "保留在待办中" in js
+          and "不再提醒" in js and "条件已消失" in js,
           "告警详情抽屉按四态给出处置口径，已恢复不再重复写「已恢复」")
     check("「关闭提醒 / 持续关注」状态" not in js
           and "处置状态（已处理 / 长期关注）与稍后提醒" in js,

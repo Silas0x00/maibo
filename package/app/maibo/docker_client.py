@@ -2,7 +2,7 @@
 
 只发送 GET 请求：/version、/containers/json、/containers/{id}/stats、
 /containers/{id}/json、/containers/{id}/logs、/events、/system/df。
-包用户需要 docker 组权限（config/privilege 的 join-groups）；读不到时整体降级，
+包用户需要 docker 组权限（config/privilege 的 join-groups）；无法读取时整体降级，
 前端不显示容器页，不报错。环境变量与日志中的敏感字段在返回前脱敏。
 """
 import http.client

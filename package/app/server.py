@@ -536,8 +536,15 @@ class MaiboHandler(BaseHTTPRequestHandler):
         except ValueError:
             offset = 0
         offset = max(0, min(1000000, offset))
+        channel = (qs.get("channel") or [""])[0].strip()
+        if channel not in ("feishu", "email", "webhook"):
+            channel = ""
+        result = (qs.get("result") or [""])[0].strip()
+        if result not in ("ok", "fail"):
+            result = ""
         try:
-            data = self.mon.notify_log(limit=limit, offset=offset)
+            data = self.mon.notify_log(limit=limit, offset=offset,
+                                       channel=channel or None, result=result or None)
         except Exception:
             log.exception("读取通知发送记录失败")
             self._error_json(500, "读取通知发送记录失败")
@@ -577,7 +584,7 @@ class MaiboHandler(BaseHTTPRequestHandler):
 
     def _get_replay(self, user, head_only):
         qs = self._query()
-        period = (qs.get("period") or ["last_night"])[0]
+        period = (qs.get("period") or ["24h"])[0]
         if period not in ("last_night", "today", "24h", "7d"):
             self._error_json(400, "period 只能是 last_night / today / 24h / 7d")
             return
@@ -846,8 +853,8 @@ class MaiboHandler(BaseHTTPRequestHandler):
             self._error_json(400, str(exc))
             return
         except Exception:
-            log.exception("测试发送通知失败：%s", channel)
-            self._error_json(500, "测试发送失败")
+            log.exception("发送测试通知失败：%s", channel)
+            self._error_json(500, "发送测试失败")
             return
         log.info("notify test by %s: channel=%s ok=%s",
                  user.get("name") or user["uid"], channel, bool(res.get("ok")))

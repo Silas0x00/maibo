@@ -114,7 +114,7 @@ def export_alerts_csv(events, scope_desc, now=None, truncated=False,
     now_i = int(now or time.time())
     tz = tz_label(now_i)
     header = [
-        "编号", "规则", "规则名称", "标题", "对象", "严重程度", "处置状态", "打扰方式",
+        "编号", "规则", "规则名称", "标题", "对象", "严重程度", "处置状态", "提醒方式",
         "峰值", "阈值", "单位", "开始时间（%s）" % tz, "结束时间（%s）" % tz,
         "持续秒数", "详情",
     ]
@@ -128,7 +128,7 @@ def export_alerts_csv(events, scope_desc, now=None, truncated=False,
             ev.get("subject"),
             ev.get("severity_label") or ev.get("severity"),
             DISPOSITION_LABELS.get(ev.get("disposition"), ev.get("disposition") or ""),
-            "只记录" if ev.get("record_only") else "叫我",
+            "仅记录" if ev.get("record_only") else "主动提醒",
             ev.get("peak"),
             ev.get("threshold"),
             ev.get("unit"),

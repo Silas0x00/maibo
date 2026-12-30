@@ -237,7 +237,7 @@ class Monitor:
             return True
 
     def apply_settings(self, settings):
-        """设置变更后热更新依赖的状态（告警规则覆盖值、提醒档位与通知配置）。"""
+        """设置变更后热更新依赖的状态（告警规则覆盖值、提醒模式与通知配置）。"""
         settings = settings or {}
         self.alerts.set_rules(settings.get("rule_overrides") or {},
                               settings.get("alert_profile") or "quiet")
@@ -653,9 +653,9 @@ class Monitor:
             fans = sensors.get("fans") or []
             if fans:
                 add("fan", "风扇转速", "ok", "可用",
-                    "读到 %d 个风扇：%s RPM" % (len(fans), " / ".join(str(f["rpm"]) for f in fans[:3])))
+                    "已获取 %d 个风扇：%s RPM" % (len(fans), " / ".join(str(f["rpm"]) for f in fans[:3])))
             else:
-                add("fan", "风扇转速", "warn", "未读到",
+                add("fan", "风扇转速", "warn", "无法读取",
                     "本机没有提供风扇转速读数（飞牛系统内部管理，应用不读取内部接口）")
         storage = sample.get("storage") or {}
         arrays = storage.get("arrays") or []
@@ -673,7 +673,7 @@ class Monitor:
                     mdesc += " 等"
                 bits.append("%d 个 RAID 阵列：%s" % (len(multi), mdesc))
             add("raid", "存储空间" if not multi else "RAID 阵列", "ok", "可用",
-                "读到 " + "、".join(bits))
+                "已获取 " + "、".join(bits))
         else:
             add("raid", "存储空间", "no", "未检测到", "本机没有检测到存储空间或软 RAID 阵列")
         smart = storage.get("smart") or {}
@@ -682,7 +682,7 @@ class Monitor:
         elif smart.get("available"):
             ok_n = sum(1 for x in (smart.get("disks") or {}).values() if x.get("ok"))
             add("smart", "硬盘 SMART", "ok", "可用",
-                "读到 %d 块盘健康摘要；温度仍优先来自温度传感器" % ok_n)
+                "已获取 %d 块盘健康摘要；温度仍优先来自温度传感器" % ok_n)
         else:
             reason = smart.get("reason") or "未探测"
             if "休眠" in reason:
@@ -695,8 +695,8 @@ class Monitor:
                 add("smart", "硬盘 SMART", "warn", "需要权限",
                     "当前应用账号无权读取硬盘健康详情；硬盘温度来自温度传感器")
             else:
-                add("smart", "硬盘 SMART", "warn", "未读到",
-                    "未读到硬盘健康详情；硬盘温度来自温度传感器")
+                add("smart", "硬盘 SMART", "warn", "无法读取",
+                    "无法读取硬盘健康详情；硬盘温度来自温度传感器")
         psi = memory.get("psi") or {}
         if psi.get("available"):
             add("psi", "内存压力", "ok", "可用", "系统提供的内存压力数据")
@@ -711,12 +711,12 @@ class Monitor:
                     docker_snap.get("running", 0), docker_snap.get("stopped", 0)))
         else:
             add("containers", "容器（Docker）", "warn", "不可用",
-                "读不到容器信息（未检测到容器引擎，或当前账号无权访问）")
+                "无法读取容器信息（未检测到容器引擎，或当前账号无权访问）")
         if services is not None:
             add("services", "系统服务", "ok", "可用", "系统运行中服务 %d 个" % len(services))
         else:
             err = self._services_error or "系统服务列表不可用或无权查询"
-            add("services", "系统服务", "warn", "未读到", err)
+            add("services", "系统服务", "warn", "无法读取", err)
         uniq_ports = len({(p.get("port"), str(p.get("proto") or "tcp").lower()) for p in ports
                           if p.get("port") is not None})
         add("ports", "监听端口", "ok", "可用",
@@ -727,7 +727,7 @@ class Monitor:
             if sig:
                 add("wifi", "Wi-Fi 信号", "ok", "可用", "已读取 Wi-Fi 信号强度（不读取 SSID）")
             else:
-                add("wifi", "Wi-Fi 信号", "warn", "未读到", "已检测到无线网卡，当前未连接或读不到信号强度")
+                add("wifi", "Wi-Fi 信号", "warn", "无法读取", "已检测到无线网卡，当前未连接或无法读取信号强度")
         else:
             add("wifi", "Wi-Fi", "no", "未检测到", "本机没有无线网卡")
 
@@ -951,8 +951,9 @@ class Monitor:
     def notify_test(self, channel):
         return self.notifier.test(channel)
 
-    def notify_log(self, limit=100, offset=0):
-        return self.notifier.log_rows(limit=limit, offset=offset)
+    def notify_log(self, limit=100, offset=0, channel=None, result=None):
+        return self.notifier.log_rows(limit=limit, offset=offset,
+                                      channel=channel, result=result)
 
     def notify_feishu_auth_start(self, brand="feishu"):
         return self.notifier.feishu_auth_start(brand=brand)
@@ -1006,7 +1007,7 @@ class Monitor:
             names = [rule_names.get(r, r) for r in rules]
             parts.append("规则：" + "、".join(names))
         if only_call:
-            parts.append("只看会叫我")
+            parts.append("仅看主动提醒")
         scope = " · ".join(parts)
         body = export_alerts_csv(events, scope, now=now_i,
                                  truncated=bool(res.get("truncated")), limit=5000)
@@ -1376,10 +1377,10 @@ class Monitor:
             for it in todo:
                 lines.append("- %s" % (it.get("subject") or it.get("title") or it.get("rule_name") or "待处理"))
         if watch and len(watch) <= 5:
-            lines.append("留意：" + "、".join(
+            lines.append("需留意：" + "、".join(
                 (it.get("subject") or it.get("title") or it.get("rule_name") or "留意项") for it in watch))
         if blind:
-            lines.append("暂时看不到：" + "、".join(b.get("label") or b.get("key") or "" for b in blind))
+            lines.append("暂无法读取：" + "、".join(b.get("label") or b.get("key") or "" for b in blind))
         lines.append("由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。")
         return {
             "loading": False,
@@ -1423,9 +1424,9 @@ class Monitor:
             start = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
             return start, now_i, "今天 00:00 – 现在"
         if period == "24h":
-            return now_i - 86400, now_i, "近 24 小时"
+            return now_i - 86400, now_i, "过去 24 小时"
         if period == "7d":
-            return now_i - 7 * 86400, now_i, "近 7 天"
+            return now_i - 7 * 86400, now_i, "过去 7 天"
         raise ValueError("period 只能是 last_night / today / 24h / 7d")
 
     @staticmethod
@@ -1482,7 +1483,7 @@ class Monitor:
 
     @staticmethod
     def _replay_summary(label, events, stats, timeline):
-        """把这段时间浓缩成一句话结论 + 关键读数（前端直接展示，不再自己拼）。"""
+        """把这段时间浓缩成一句人话结论 + 关键读数（前端直接展示，不再自己拼）。"""
         peak_ts = stats.get("cpu_max_ts")
         peak_event = None
         if peak_ts and events:
@@ -1502,27 +1503,35 @@ class Monitor:
                     "type_label": ev.get("type_label") or "",
                     "gap": near[0][0][1],
                 }
+        has_stats = bool(stats.get("available")) and stats.get("cpu_max") is not None
         lead = None
-        if stats.get("available") and stats.get("cpu_max") is not None:
+        head = ""
+        if has_stats:
+            peak_at = time.strftime("%H:%M", time.localtime(peak_ts)) if peak_ts else None
             lead = {
-                "label": "CPU 峰值",
+                "label": "CPU 最高",
                 "value": Monitor._pct(stats["cpu_max"]),
-                "at": time.strftime("%H:%M", time.localtime(peak_ts)) if peak_ts else None,
+                "at": peak_at,
                 "sub": ("平均 %s" % Monitor._pct(stats["cpu_avg"]))
                 if stats.get("cpu_avg") is not None else None,
             }
-        if not events and not stats.get("available"):
+            head = "%s：CPU 最高 %s" % (label, Monitor._pct(stats["cpu_max"]))
+            if peak_at:
+                head += "（%s）" % peak_at
+            if stats.get("cpu_avg") is not None:
+                head += "，平均 %s" % Monitor._pct(stats["cpu_avg"])
+        if not events and not has_stats:
             headline = "这段时间还没有历史采样与事件记录。"
-        elif not events:
-            headline = "没有记录到系统事件，负载平稳。"
-        elif peak_event:
-            headline = "记录到 %d 条事件；负载峰值落在「%s」触发时刻。" % (
-                len(events), peak_event["title"])
-        elif peak_ts:
-            # 峰值时刻上方已经写过「出现在 xx:xx」，这里不再重复同一个时间
-            headline = "记录到 %d 条事件；峰值前后 30 分钟没有记录到事件。" % len(events)
+        elif has_stats:
+            if not events:
+                headline = head + "；没有记录到系统事件。"
+            elif peak_event:
+                headline = head + "；记录到 %d 条事件，最高点就在「%s」那一刻。" % (
+                    len(events), peak_event["title"])
+            else:
+                headline = head + "；记录到 %d 条事件。" % len(events)
         else:
-            headline = "记录到 %d 条事件。" % len(events)
+            headline = "记录到 %d 条事件；这段时间没有负载采样。" % len(events)
         return {
             "headline": headline,
             "lead": lead,
@@ -1530,7 +1539,7 @@ class Monitor:
             "peak_event": peak_event,
         }
 
-    def replay(self, period="last_night", now=None):
+    def replay(self, period="24h", now=None):
         """事件回放：给定时间段的事件时间线、历史聚合摘要与结论。"""
         now_i = int(now if now is not None else time.time())
         start, end, label = self._replay_period(period, now_i)

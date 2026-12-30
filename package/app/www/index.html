@@ -408,13 +408,13 @@
       <section class="panel glass baseline" id="baselinePanel" aria-labelledby="baselineTitle">
         <div class="panel-head bas-head">
           <div class="bas-lead">
-            <h2 id="baselineTitle">回顾与基线</h2>
-            <p class="bas-sub" id="baselineSub">回看指定时间段发生了什么，以及当时的负载与流量</p>
+            <h2 id="baselineTitle">回看</h2>
+            <p class="bas-sub" id="baselineSub">查看指定时段的负载走势与系统事件，或按小时和星期对比当前状态与日常规律</p>
           </div>
-          <div class="lens-seg mini" id="baselineTabs" role="group" aria-label="回顾类型">
+          <div class="lens-seg mini" id="baselineTabs" role="group" aria-label="查看方式">
             <span class="lens" aria-hidden="true"></span>
-            <button type="button" class="seg on" data-baseline="replay">事件回放</button>
-            <button type="button" class="seg" data-baseline="profile">时段画像</button>
+            <button type="button" class="seg on" data-baseline="replay">历史回放</button>
+            <button type="button" class="seg" data-baseline="profile">时段规律</button>
           </div>
         </div>
         <div class="bas-body" id="baselineBody"><div class="gh-empty">正在读取近期记录…</div></div>
@@ -447,11 +447,8 @@
         </article>
         <aside class="dcard glass">
           <div class="side-title">每内核 <span class="side-r"><span id="cpuCoreCount">—</span><button type="button" class="infoi" data-info="cpu_cores" aria-label="每内核使用率说明">i</button></span></div>
+          <div class="coremeta" id="cpuCoreMeta" hidden></div>
           <div class="corebars" id="cpuCores"></div>
-          <details class="coredeets" id="cpuCoreDetailBox" open hidden>
-            <summary>每核明细<em id="cpuCoreDetailMeta"></em></summary>
-            <div class="coredetail" id="cpuCoreDetail"></div>
-          </details>
           <div class="runbox">
             <div class="runrow"><em>本次开机</em><b id="cpuUptime">—</b></div>
             <div class="runrow"><em>累计观测 <button type="button" class="infoi" data-info="observed_runtime" aria-label="本次开机与累计观测说明">i</button></em><b id="cpuObserved">—</b></div>
@@ -551,7 +548,7 @@
           <div class="side-title">按类型 <span class="side-r"><span id="memTotalSmall">—</span><button type="button" class="infoi" data-info="mem_types" aria-label="内存构成说明">i</button></span></div>
           <div class="typestack" id="memStack" role="group" aria-label="内存按类型构成"></div>
           <div class="typelegend" id="memLegend"></div>
-          <div class="side-foot">按应用 / 缓存 / 共享 / 内核 / 空闲归并 · 悬停或点按查看说明</div>
+          <div class="side-foot">按应用 / 缓存 / 共享 / 内核 / 空闲归并 · 悬停或点击查看说明</div>
         </aside>
       </div>
 
@@ -602,7 +599,7 @@
       </section>
       <div class="srcnote">
         <span class="pill ok" id="memPsiPill"><i></i>可用</span>
-        <span id="memPsiNote">内存压力：优先读取系统压力数据，读不到时按可用内存估算</span>
+        <span id="memPsiNote">内存压力：优先读取系统压力数据，无法读取时按可用内存估算</span>
       </div>
     </section>
 
@@ -747,7 +744,7 @@
         <span class="pill ok"><i></i>可用</span>
         <span>阵列、成员映射、磁盘型号与序列号、读写与繁忙度来自系统提供的信息</span>
         <span class="pill info"><i></i>SMART 信息</span>
-        <span>健康、寿命、通电时长与坏道计数需要系统权限（普通应用账号无法读取），读不到时显示「— · 需要系统权限」 <button type="button" class="link" data-perm-info="1">权限说明与获取方式</button></span>
+        <span>健康、寿命、通电时长与坏道计数需要系统权限（普通应用账号无法读取），无法读取时显示「— · 需要系统权限」 <button type="button" class="link" data-perm-info="1">权限说明与获取方式</button></span>
         <span>不做自动坏道扫描</span>
       </div>
     </section>
@@ -1084,7 +1081,7 @@
       <section class="panel glass fanblock" id="fanPanel" aria-labelledby="fanTitle" hidden>
         <div class="tablehead">
           <h2 id="fanTitle">风扇 <button type="button" class="infoi" data-info="fan_rpm" aria-label="风扇转速说明">i</button></h2>
-          <span class="tsrc" id="fanPanelMeta">读到才显示</span>
+          <span class="tsrc" id="fanPanelMeta">读取成功后显示</span>
         </div>
         <div class="fangrid" id="fanGrid"></div>
       </section>
@@ -1092,12 +1089,12 @@
       <details class="panel glass tablecard capbox" id="capBox">
         <summary class="tablehead">
           <h2 id="capTableTitle">传感能力</h2>
-          <span class="tsrc" id="capTableMeta">默认折叠 · 读不到的字段显示 — · 点击展开</span>
+          <span class="tsrc" id="capTableMeta">默认折叠 · 无法读取的字段显示 — · 点击展开</span>
         </summary>
         <div class="tscroll t-cap" id="sensorCapRows"></div>
       </details>
       <div class="srcnote">
-        <span id="sensNote">读不到的字段显示「—」，并在「传感能力」中写明原因。CPU 与硬盘温度阈值在「预警设置」中调整。风扇转速由飞牛系统内部管理，读到才显示风扇面板。</span>
+        <span id="sensNote">无法读取的字段显示「—」，并在「传感能力」中写明原因。CPU 与硬盘温度阈值在「预警设置」中调整。风扇转速由飞牛系统内部管理，读取成功后显示风扇面板。</span>
       </div>
     </section>
 
@@ -1186,7 +1183,7 @@
       </section>
       <div class="srcnote">
         <span class="pill ok" id="boxSrcPill"><i></i>可用</span>
-        <span id="boxSrcNote">容器来自 Docker 查询 · 服务来自系统服务管理 · 端口来自系统连接表与 Docker 端口映射；常见用途仅为解释，非占用者断言；未识别归属的端口可点开查看监听地址与系统账号</span>
+        <span id="boxSrcNote">容器来自 Docker 查询 · 服务来自系统服务管理 · 端口来自系统连接表与 Docker 端口映射；常见用途仅为解释，非占用者断言；未识别归属的端口可点击查看监听地址与系统账号</span>
       </div>
     </section>
 
@@ -1315,7 +1312,7 @@
             <button type="button" class="seg" data-af-cat="disk">磁盘</button>
             <button type="button" class="seg" data-af-cat="net">网络</button>
           </div>
-          <button type="button" class="af-call" id="alertOnlyCall" aria-pressed="false" title="只看会打断你的告警（不含只记录的事件）"><i aria-hidden="true"></i>只看会叫我</button>
+          <button type="button" class="af-call" id="alertOnlyCall" aria-pressed="false" title="仅显示主动提醒类告警（不含仅记录事件）"><i aria-hidden="true"></i>仅看主动提醒</button>
           <button type="button" class="pick-trigger" id="alertYearBtn" aria-haspopup="listbox" aria-expanded="false">
             <span id="alertYearText">全部年份</span><svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
           </button>
@@ -1431,15 +1428,19 @@
       <section class="spane" data-sbody="general">
         <p class="sd">界面与数据的保留方式。所有改动只作用于这台 NAS 上的 Maibo。</p>
         <div class="srow2 first">
-          <div class="st"><b>刷新频率</b><span>界面刷新频率；采样始终每秒一次。点击右侧切换 1 / 2 / 5 / 10 秒。</span></div>
-          <button type="button" class="sbtn" id="setRefresh">每 2 秒</button>
+          <div class="st"><b>刷新频率</b><span>界面刷新频率；采样始终每秒一次。可选 1 / 2 / 5 / 10 秒；修改需要管理员权限。</span></div>
+          <div class="dd" id="setRefreshDd">
+            <button type="button" class="dd-trigger" id="setRefresh" aria-haspopup="listbox" aria-expanded="false" aria-label="界面刷新频率">
+              <span class="dd-val" id="setRefreshVal">每 2 秒</span>
+              <svg class="ic dd-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+            </button>
+          </div>
         </div>
         <div class="srow2">
-          <div class="st"><b>提醒档位</b><span>安静（默认）：流量与磁盘写入只记录，少打扰；标准：按每条规则的打扰方式执行。修改需要管理员权限。</span></div>
-          <div class="lens-seg mini" id="setProfile" role="group" aria-label="提醒档位">
-            <span class="lens" aria-hidden="true"></span>
-            <button type="button" class="seg on" data-profile="quiet">安静</button>
-            <button type="button" class="seg" data-profile="standard">标准</button>
+          <div class="st"><b>提醒模式</b><span>安静（默认）：磁盘写入与网络流量默认仅记录，其余规则主动提醒。</span><span>标准：所有规则默认主动提醒。</span><span>单独修改过的规则不受影响。修改需要管理员权限。</span></div>
+          <div class="rseg" id="setProfile" role="radiogroup" aria-label="提醒模式">
+            <button type="button" class="rseg-btn on" role="radio" aria-checked="true" data-profile="quiet">安静</button>
+            <button type="button" class="rseg-btn" role="radio" aria-checked="false" data-profile="standard">标准</button>
           </div>
         </div>
         <div class="srow2">
@@ -1452,14 +1453,13 @@
         </div>
         <div class="srow2">
           <div class="st"><b>存储页显示</b><span>简约只看容量、温度与风险；专业显示 SMART、容量趋势、通电时长与成员明细。与存储页顶部切换同步，只保存在本机浏览器。</span></div>
-          <div class="lens-seg mini" id="setStorageMode" role="group" aria-label="存储页显示模式">
-            <span class="lens" aria-hidden="true"></span>
-            <button type="button" class="seg" data-smode="simple">简约</button>
-            <button type="button" class="seg on" data-smode="pro">专业</button>
+          <div class="rseg" id="setStorageMode" role="radiogroup" aria-label="存储页显示模式">
+            <button type="button" class="rseg-btn" role="radio" aria-checked="false" data-smode="simple">简约</button>
+            <button type="button" class="rseg-btn on" role="radio" aria-checked="true" data-smode="pro">专业</button>
           </div>
         </div>
         <div class="srow2">
-          <div class="st"><b>使用引导</b><span>重新查看 7 步页内引导：先看导航、时间范围、指标卡、系统结论与体检、传感与硬盘温度、每块盘一行、开始使用。</span></div>
+          <div class="st"><b>使用引导</b><span>重新查看 7 步页内引导：页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用。</span></div>
           <button type="button" class="sbtn" id="reopenOnboard">开始引导</button>
         </div>
         <div class="srow2">
@@ -1477,17 +1477,17 @@
           <button type="button" class="sbtn" data-clear="local">重置</button>
         </div>
         <div class="srow2">
-          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒档位回到安静，采集项恢复默认（允许唤醒休眠硬盘默认关闭），告警规则（阈值、持续、严重程度、打扰方式与启停）恢复默认。</span></div>
+          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘默认关闭），告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认。</span></div>
           <button type="button" class="sbtn" data-clear="defaults">恢复默认</button>
         </div>
       </section>
 
       <section class="spane" data-sbody="rules" hidden>
-        <p class="sd">规则按当前配置持续检测并记录。可启用 / 停用规则并调整阈值、持续时间、严重程度与打扰方式（叫我 / 只记录 / 关闭），修改后自动保存并立即生效，写入本机配置，重启保持；只有管理员可以修改。</p>
+        <p class="sd">规则按当前配置持续检测并记录。可启用 / 停用规则并调整阈值、持续时间、严重程度与提醒方式（主动提醒 / 仅记录 / 停用），修改后自动保存并立即生效，写入本机配置，重启保持；只有管理员可以修改。</p>
         <div id="settingsRules" class="ruleeditor"></div>
         <div class="ruleactions" id="ruleActions">
+          <span class="rulehint" id="rulesState" role="status" aria-live="polite">修改后自动保存并立即生效</span>
           <button type="button" class="sbtn" id="rulesReset">恢复默认</button>
-          <span class="rulehint" id="rulesState">修改后自动保存并立即生效</span>
         </div>
       </section>
 
@@ -1497,9 +1497,9 @@
       </section>
 
       <section class="spane" data-sbody="collect" hidden>
-        <p class="sd">基础项始终读取；下列可选采集可按需开关，读不到时字段显示「—」。修改采集开关需要管理员。</p>
+        <p class="sd">基础项始终读取；下列可选采集可按需开关，无法读取时字段显示「—」。修改采集开关需要管理员。</p>
         <div class="srow2 first">
-          <div class="st"><b>读取温度与风扇</b><span>CPU 封装、每核、NVMe 与风扇转速；飞牛 fnOS 平台风扇转速由系统内部管理，系统接口不提供，读到才显示。</span></div>
+          <div class="st"><b>读取温度与风扇</b><span>CPU 封装、每核、NVMe 与风扇转速；飞牛 fnOS 平台风扇转速由系统内部管理，系统接口不提供，读取成功后显示。</span></div>
           <button type="button" class="switch on" role="switch" aria-checked="true" aria-label="读取温度与风扇" data-collect="sensors"></button>
         </div>
         <div class="srow2">
@@ -1507,7 +1507,7 @@
           <button type="button" class="switch on" role="switch" aria-checked="true" aria-label="读取容器与服务" data-collect="containers"></button>
         </div>
         <div class="srow2">
-          <div class="st"><b>硬盘 SMART</b><span>健康、寿命、通电时长与坏道计数需要系统权限（SATA 透传与 NVMe 管理命令受限）；当前以普通应用账号运行、不提权，读不到时相关字段显示「— · 需要系统权限」。 <button type="button" class="link" data-perm-info="1">权限说明</button></span></div>
+          <div class="st"><b>硬盘 SMART</b><span>健康、寿命、通电时长与坏道计数需要系统权限（SATA 透传与 NVMe 管理命令受限）；当前以普通应用账号运行、不提权，无法读取时相关字段显示「— · 需要系统权限」。 <button type="button" class="link" data-perm-info="1">权限说明</button></span></div>
           <span class="pill no" id="collectSmartPill" title="正在检测"><i></i>检测中</span>
         </div>
         <div class="srow2">
@@ -1529,7 +1529,7 @@
       </section>
 
       <section class="spane" data-sbody="caps" hidden>
-        <p class="sd">每项能力标注当前状态。GPU / NPU 页常驻，未检测到时会提示；其余没有硬件的整页 / 整卡不出现。有硬件但读不到时字段显示「—」。</p>
+        <p class="sd">每项能力标注当前状态。GPU / NPU 页常驻，未检测到时会提示；其余没有硬件的整页 / 整卡不出现。有硬件但无法读取时字段显示「—」。</p>
         <div id="settingsCaps"></div>
       </section>
 
@@ -1566,14 +1566,14 @@
       </section>
 
       <section class="spane" data-sbody="about" hidden>
-        <p class="sd">系统监控，给飞牛 fnOS 用。</p>
-        <div class="srow2 first"><div class="st"><b>版本</b><span>本机监控服务，界面随应用内置</span></div><span class="sval" id="aboutVersion">0.6.5</span></div>
+        <p class="sd">面向飞牛 fnOS 的系统监控应用。</p>
+        <div class="srow2 first"><div class="st"><b>版本</b><span>本机运行，界面内置于应用</span></div><span class="sval" id="aboutVersion">0.6.16</span></div>
         <div class="srow2"><div class="st"><b>系统</b><span id="aboutOs">—</span></div><span class="sval" id="aboutOsVal">—</span></div>
         <div class="srow2"><div class="st"><b>处理器 · 内存</b><span id="aboutDevice">—</span></div><span class="sval">本机</span></div>
         <div class="srow2"><div class="st"><b>边界</b><span>默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。</span></div><span class="sval">默认仅本机</span></div>
-        <div class="srow2"><div class="st"><b>文档依据</b><span>飞牛开放平台开发者文档</span></div><span class="sval">官方文档</span></div>
+        <div class="srow2"><div class="st"><b>文档依据</b><span>飞牛应用开放平台开发文档</span></div><span class="about-feedback"><a class="sbtn" id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer" title="打开飞牛应用开放平台开发文档">官方文档</a></span></div>
         <div class="srow2">
-          <div class="st"><b>问题反馈</b><span>遇到问题或有建议，可在 GitHub Issues 反馈；附上本机摘要（不含主机名、IP 与序列号）更容易定位。</span></div>
+          <div class="st"><b>问题反馈</b><span>如遇问题或有建议，可在 GitHub Issues 反馈；附上本机摘要（不含主机名、IP 与序列号）有助于定位。</span></div>
           <span class="about-feedback">
             <button type="button" class="sbtn" id="copySummaryBtn" title="复制本机摘要（不含主机名、IP 与序列号）">复制本机摘要</button>
             <a class="sbtn" id="issuesLink" href="https://github.com/Silas0x00/maibo/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>
@@ -1623,7 +1623,7 @@
           <span class="ans-dot" id="answerDot" aria-hidden="true"></span>
           <h2 class="ans-label" id="answerLabel" aria-live="polite">正在读取本机数据…</h2>
           <button type="button" class="link ans-more" id="answerReasonsBtn" aria-expanded="false" aria-controls="answerReasons">依据</button>
-          <button type="button" class="link ans-health" id="healthBtn" title="一键体检：生成可分享的体检结论与体检卡">一键体检</button>
+          <button type="button" class="link ans-health" id="healthBtn" title="一键体检：检查本机当前状态">一键体检</button>
         </div>
         <p class="ans-stmt" id="answerStmt">—</p>
         <div class="ans-meta" id="answerMeta"></div>
@@ -1656,14 +1656,10 @@
       <div class="hm-title"><span class="chip c-sys"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><b id="healthTitle">一键体检</b><span class="hm-meta" id="healthMeta">—</span></div>
       <button type="button" class="am-close" id="healthClose" aria-label="关闭"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
     </header>
-    <div class="hm-stage" id="healthStage">
-      <canvas id="healthCanvas" width="720" height="470" aria-label="体检卡预览"></canvas>
-    </div>
-    <div class="hm-body" id="healthBody"><div class="gh-empty">正在体检…</div></div>
+    <div class="hm-body" id="healthBody"><div class="gh-empty">正在体检本机状态…</div></div>
     <div class="hm-actions">
-      <button type="button" class="btn primary" id="healthDownload">下载 PNG</button>
-      <button type="button" class="btn" id="healthCopyImg">复制图片</button>
-      <button type="button" class="btn" id="healthCopySummary">复制摘要</button>
+      <span class="hm-note">摘要不含主机名 / IP / 序列号</span>
+      <button type="button" class="btn" id="healthCopySummary" disabled>复制摘要</button>
     </div>
   </section>
 </div>
@@ -1711,11 +1707,11 @@
   <section class="firstrun glass" role="dialog" aria-modal="true" aria-labelledby="firstRunTitle" tabindex="-1">
     <header class="fr-head">
       <span class="chip c-sys"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>
-      <div class="fr-t"><b id="firstRunTitle">30 秒了解脉搏 Maibo</b><span id="firstRunSub">—</span></div>
+      <div class="fr-t"><b id="firstRunTitle">快速了解脉搏 Maibo</b><span id="firstRunSub">—</span></div>
     </header>
     <div class="fr-body" id="firstRunBody"></div>
     <footer class="fr-foot">
-      <button type="button" class="btn primary" id="firstRunOk">知道了</button>
+      <button type="button" class="btn primary" id="firstRunOk">关闭</button>
     </footer>
   </section>
 </div>

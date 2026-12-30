@@ -202,7 +202,7 @@ def sanitize_settings(raw, base=None):
     if "alert_profile" in raw:
         val = raw["alert_profile"]
         if not isinstance(val, str) or val not in ALERT_PROFILES:
-            raise ValueError("提醒档位只能是 安静 / 标准")
+            raise ValueError("提醒模式只能是 安静 / 标准")
         out["alert_profile"] = val
 
     if "notify" in raw:

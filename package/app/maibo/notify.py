@@ -56,9 +56,9 @@ ACTION_LABELS = {
     "docker_restart": "容器重启",
     "docker_oom": "容器内存耗尽",
     "docker_health": "容器健康异常",
-    "test": "测试发送",
+    "test": "测试消息",
 }
-KIND_LABELS = {"alert": "告警", "docker": "容器事件", "test": "测试发送"}
+KIND_LABELS = {"alert": "告警", "docker": "容器事件", "test": "测试消息"}
 JOB_STATUS_LABELS = {"pending": "待发送", "sent": "已发送", "failed": "发送失败", "skipped": "已跳过"}
 
 EMAIL_SECURITY = ("ssl", "starttls")
@@ -936,17 +936,30 @@ def _build_message(job, now):
     return {"subject": subject_line, "text": text, "payload": payload, "card": card, "html": html}
 
 
-def _build_test_message(now):
+TEST_MESSAGE_SAMPLE = {
+    "title": "测试通知",
+    "subject": "CPU 温度（示例）",
+    "detail": "这是一条测试消息，用于确认通知渠道配置可用；真实告警会显示当前值、阈值与持续时间。",
+}
+
+
+def _test_job(now):
+    """测试消息与测试记录共用的唯一任务样例（消息构建与日志写入同源）。"""
     now_i = int(now)
-    return _build_message({
+    return {
         "event_id": None,
         "action": "test",
         "severity": "severe",
-        "title": "测试通知",
-        "subject": "CPU（示例）",
-        "detail": "这是一条测试消息，用于确认通知渠道配置可用；真实告警会显示当前值、阈值与持续时间。",
+        "title": TEST_MESSAGE_SAMPLE["title"],
+        "subject": TEST_MESSAGE_SAMPLE["subject"],
+        "detail": TEST_MESSAGE_SAMPLE["detail"],
         "created_at": now_i,
-    }, now_i)
+    }
+
+
+def _build_test_message(now):
+    now_i = int(now)
+    return _build_message(_test_job(now_i), now_i)
 
 
 _SENDERS = {
@@ -1489,7 +1502,7 @@ class Notifier:
                         "UPDATE notify_jobs SET status='pending', attempts=?, "
                         "next_attempt_at=? WHERE id=?", (attempts, now_i + 60, job_id))
 
-    # ---------- 测试发送 ----------
+    # ---------- 发送测试 ----------
 
     def test(self, channel):
         if channel not in CHANNELS:
@@ -1508,10 +1521,8 @@ class Notifier:
             return {"ok": False, "channel": channel, "error": msg}
         now_i = int(time.time())
         epoch = self._epoch
-        message = _build_test_message(now_i)
-        job = {"event_id": None, "action": "test", "severity": "info",
-               "title": "测试通知", "subject": "CPU（示例）",
-               "detail": "这是一条测试消息，用于确认通知渠道配置可用；真实告警会显示当前值、阈值与持续时间。"}
+        job = _test_job(now_i)
+        message = _build_message(job, now_i)
         err = None
         try:
             _SENDERS[channel](ch_cfg, ch_secrets, message, now=now_i)
@@ -1529,12 +1540,25 @@ class Notifier:
                         self._log_row(now_i, "test", channel, ok, job, err))
                     self._prune_locked(now_i)
         except sqlite3.Error as exc:
-            log.warning("记录测试发送失败：%s", exc)
+            log.warning("记录发送测试失败：%s", exc)
         return {"ok": ok, "channel": channel, "error": err}
 
     # ---------- 发送记录与清理 ----------
 
-    def log_rows(self, limit=100, offset=0):
+    @staticmethod
+    def _decorate_log_row(row):
+        d = dict(row)
+        d["ok"] = bool(d.get("ok"))
+        d["channel_label"] = CHANNEL_LABELS.get(d.get("channel"), d.get("channel") or "")
+        d["kind_label"] = KIND_LABELS.get(d.get("kind"), d.get("kind") or "")
+        d["action_label"] = ACTION_LABELS.get(d.get("action"), d.get("action") or "")
+        if d.get("action") == "test":
+            d["severity_label"] = "测试"
+        else:
+            d["severity_label"] = SEVERITY_LABELS.get(d.get("severity"), d.get("severity") or "")
+        return d
+
+    def log_rows(self, limit=100, offset=0, channel=None, result=None):
         try:
             limit = max(1, min(200, int(limit)))
         except (TypeError, ValueError):
@@ -1543,37 +1567,52 @@ class Notifier:
             offset = max(0, int(offset))
         except (TypeError, ValueError):
             offset = 0
+        ch = channel if channel in CHANNELS else None
+        res = result if result in ("ok", "fail") else None
+        where = []
+        args = []
+        if ch:
+            where.append("channel=?")
+            args.append(ch)
+        if res == "ok":
+            where.append("ok=1")
+        elif res == "fail":
+            where.append("ok=0")
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
         try:
             with self._lock:
                 rows = self._conn.execute(
                     "SELECT id, ts, kind, channel, ok, event_id, action, severity, title, "
-                    "subject, detail, error FROM notify_log ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
-                    (limit, offset)).fetchall()
+                    "subject, detail, error FROM notify_log" + where_sql +
+                    " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                    args + [limit, offset]).fetchall()
                 total = self._conn.execute(
+                    "SELECT COUNT(*) FROM notify_log" + where_sql, args).fetchone()[0]
+                all_total = self._conn.execute(
                     "SELECT COUNT(*) FROM notify_log").fetchone()[0]
+                latest_row = self._conn.execute(
+                    "SELECT id, ts, kind, channel, ok, action, severity, title, subject "
+                    "FROM notify_log ORDER BY ts DESC, id DESC LIMIT 1").fetchone()
         except sqlite3.Error as exc:
             log.warning("读取通知发送记录失败：%s", exc)
             rows = []
             total = 0
-        items = []
-        for r in rows:
-            d = dict(r)
-            d["ok"] = bool(d.get("ok"))
-            d["channel_label"] = CHANNEL_LABELS.get(d.get("channel"), d.get("channel") or "")
-            d["kind_label"] = KIND_LABELS.get(d.get("kind"), d.get("kind") or "")
-            d["action_label"] = ACTION_LABELS.get(d.get("action"), d.get("action") or "")
-            if d.get("action") == "test" and d.get("severity") == "info":
-                d["severity_label"] = "测试"
-            else:
-                d["severity_label"] = SEVERITY_LABELS.get(d.get("severity"), d.get("severity") or "")
-            items.append(d)
+            all_total = 0
+            latest_row = None
+        items = [self._decorate_log_row(r) for r in rows]
+        latest = self._decorate_log_row(latest_row) if latest_row is not None else None
         total_i = int(total or 0)
+        all_total_i = int(all_total or 0)
         return {
             "items": items,
             "total": total_i,
+            "all_total": all_total_i,
+            "latest": latest,
             "offset": offset,
             "limit": limit,
             "has_more": (offset + len(items)) < total_i,
+            "channel": ch or "",
+            "result": res or "",
             "retention_days": LOG_RETENTION_DAYS,
             "max_rows": MAX_LOG_ROWS,
         }
@@ -1589,8 +1628,8 @@ class Notifier:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT id, ts, channel, ok, action, severity, error FROM notify_log "
-                    "WHERE event_id=? ORDER BY ts DESC, id DESC LIMIT ?",
+                    "SELECT id, ts, channel, ok, action, severity, title, subject, error "
+                    "FROM notify_log WHERE event_id=? ORDER BY ts DESC, id DESC LIMIT ?",
                     (eid, max(1, min(100, int(limit or 50))))).fetchall()
                 jobs = self._conn.execute(
                     "SELECT action, severity, attempts, next_attempt_at, last_error "
@@ -1601,12 +1640,7 @@ class Notifier:
             rows = []
             jobs = []
         for r in rows:
-            d = dict(r)
-            d["ok"] = bool(d.get("ok"))
-            d["channel_label"] = CHANNEL_LABELS.get(d.get("channel"), d.get("channel") or "")
-            d["action_label"] = ACTION_LABELS.get(d.get("action"), d.get("action") or "")
-            d["severity_label"] = SEVERITY_LABELS.get(d.get("severity"), d.get("severity") or "")
-            items.append(d)
+            items.append(self._decorate_log_row(r))
         for j in jobs:
             d = dict(j)
             d["action_label"] = ACTION_LABELS.get(d.get("action"), d.get("action") or "")

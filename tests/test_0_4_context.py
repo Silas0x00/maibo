@@ -410,6 +410,9 @@ def test_history_and_events():
             prof = h.time_profile(now=cur_ts + 1200)
             check(prof["enough"] is True and prof["coverage_hours"] == 30
                   and prof["window_days"] == 30, "覆盖 30 小时后时段画像 enough 为真")
+            check(prof["coverage_days"] == 1 and prof["days_needed"] == 6
+                  and prof["weekday_ready"] is False,
+                  "覆盖不足 7 天时一周规律未就绪并给出还需天数")
             check(len(prof["hourly"]) == 24 and len(prof["weekday"]) == 7,
                   "时段画像输出 24 小时与 7 天桶")
             h14 = prof["hourly"][14]
@@ -419,14 +422,15 @@ def test_history_and_events():
                   and h14["mem"]["med"] == 45.0 and h14["net"]["med"] == 9180
                   and h14["disk"]["med"] == 2250,
                   "小时桶给出中位数与 P25–P75 常态区间")
-            check(all("samples" in p and "cpu" in p for p in prof["weekday"])
+            check(all("samples" in p and "cpu" in p and "days" in p for p in prof["weekday"])
                   and [p["label"] for p in prof["weekday"]][:3] == ["周一", "周二", "周三"]
                   and any(p["cpu"] and p["cpu"]["med"] is not None for p in prof["weekday"]),
-                  "星期桶带中文标签与中位数")
+                  "星期桶带中文标签、中位数与覆盖天数")
             cmp_ = prof["compare"]
             check(cmp_["hour"] == 14 and cmp_["current_ts"] == cur_ts
-                  and cmp_["yesterday_ts"] == y_ts and cmp_["baseline_days"] == 1,
-                  "同时段对比给出当前 / 昨日 / 基线天数")
+                  and cmp_["yesterday_ts"] == y_ts and cmp_["baseline_days"] == 1
+                  and cmp_["enough_samples"] is False,
+                  "同时段对比给出当前 / 昨日 / 基线天数与样本是否充足")
             check(cmp_["baseline_scope"] in ("same_daytype", "all")
                   and cmp_["daytype"] in ("weekday", "weekend")
                   and cmp_["daytype_label"] in ("工作日", "周末"),
@@ -438,8 +442,8 @@ def test_history_and_events():
                   and cpu_cmp["delta_pct"] == 60.0,
                   "CPU 同时段涨幅按昨日与基线计算")
             check(cpu_cmp["p25"] == 25.0 and cpu_cmp["p75"] == 25.0
-                  and cpu_cmp["position"] == "above" and cpu_cmp["samples"] == 1,
-                  "常态区间与位置判定（当前高于常态区间）")
+                  and cpu_cmp["position"] is None and cpu_cmp["samples"] == 1,
+                  "同期样本少于 3 天时不给位置判定（不判异常）")
             check(cmp_["metrics"]["mem"]["delta_yesterday_pct"] == 25.0
                   and cmp_["metrics"]["net"]["delta_yesterday_pct"] == -58.3
                   and cmp_["metrics"]["disk"]["delta_yesterday_pct"] == -50.0,
@@ -964,11 +968,11 @@ def test_engine_context():
                   == (day_start, now_i, "今天 00:00 – 现在"),
                   "回放今天范围从本地零点开始")
             check(mon._replay_period("24h", now_i)
-                  == (now_i - 86400, now_i, "近 24 小时"),
-                  "回放近 24 小时范围")
+                  == (now_i - 86400, now_i, "过去 24 小时"),
+                  "回放过去 24 小时范围")
             check(mon._replay_period("7d", now_i)
-                  == (now_i - 7 * 86400, now_i, "近 7 天"),
-                  "回放近 7 天范围")
+                  == (now_i - 7 * 86400, now_i, "过去 7 天"),
+                  "回放过去 7 天范围")
             ln_start = int((now_dt - timedelta(days=1)).replace(hour=18).timestamp())
             ln_end = int(now_dt.replace(hour=6).timestamp())
             check(mon._replay_period("last_night", now_i)
@@ -1029,12 +1033,15 @@ def test_engine_context():
                   and rep["stats"]["cpu_avg"] == 20.0
                   and rep["stats"]["cpu_max"] == 50.0, "回放附带区间历史摘要")
             summ = rep["summary"]
-            check(summ["headline"] == "记录到 2 条事件；负载峰值落在「容器已停止 · web」触发时刻。",
-                  "回放结论指出峰值与事件重合")
-            check(summ["lead"] and summ["lead"]["label"] == "CPU 峰值"
+            check(summ["headline"].startswith("夜间 18:00 – 06:00：CPU 最高 50%")
+                  and "平均 20%" in summ["headline"]
+                  and "记录到 2 条事件" in summ["headline"]
+                  and "容器已停止 · web" in summ["headline"],
+                  "回放结论是一句人话并指出最高点与事件重合")
+            check(summ["lead"] and summ["lead"]["label"] == "CPU 最高"
                   and summ["lead"]["value"] == "50%"
                   and summ["lead"]["sub"] == "平均 20%",
-                  "回放结论给出主读数（CPU 峰值）")
+                  "回放结论给出主读数（CPU 最高）")
             check(summ["peak_ts"] == rep["stats"]["cpu_max_ts"]
                   and summ["peak_event"] is not None
                   and summ["peak_event"]["type_label"] == "容器停止",
@@ -1084,7 +1091,7 @@ def test_engine_context():
                     "name": cname, "image": img, "time": base + 30,
                 })
                 check(r == "docker_stop" and len(rec.calls) == 1,
-                      "容器主动停止只记录不通知")
+                      "容器主动停止仅记录不通知")
 
                 r = mon._on_docker_event({
                     "action": "restart", "container_id": cid, "short_id": cid[:12],
@@ -1139,7 +1146,7 @@ def test_engine_context():
                 check(r == "docker_health" and len(rec.calls) == 4
                       and rows[0]["level"] == "info"
                       and "健康状态变化 · web" in rows[0]["title"],
-                      "其他健康状态只记录不通知")
+                      "其他健康状态仅记录不通知")
                 check(mon._on_docker_event({"action": "pause"}) is None
                       and mon._on_docker_event("bad") is None,
                       "未知动作或非对象容器事件返回 None")
@@ -1327,7 +1334,7 @@ def test_engine_context():
             # --- 一键体检 ---
             with patched(mon, snapshot=lambda: {"loading": True}):
                 loading = mon.healthcheck(now=123)
-            check(loading["loading"] is True and loading["version"] == "0.6.5"
+            check(loading["loading"] is True and loading["version"] == "0.6.16"
                   and loading["generated_at"] == 123, "快照加载中体检返回 loading")
 
             full_snap = {
@@ -1370,7 +1377,7 @@ def test_engine_context():
             with patched(mon, snapshot=lambda: full_snap):
                 hc = mon.healthcheck(now=456)
             check(hc["loading"] is False and hc["generated_at"] == 456
-                  and hc["version"] == "0.6.5" and hc["level"] == "notice"
+                  and hc["version"] == "0.6.16" and hc["level"] == "notice"
                   and hc["label"] == "需要留意"
                   and hc["statement"] == "CPU 负载偏高，2 项待处理。"
                   and hc["pending_count"] == 2 and hc["watch_count"] == 6,
@@ -1406,8 +1413,8 @@ def test_engine_context():
                   "体检摘要包含容器与服务概况")
             check("需要处理：\n- CPU 负载\n- 存储空间\n- 温度" in share,
                   "体检摘要列出待办（最多 3 条）")
-            check("留意：内存、w0、w1、w2、w3" in share
-                  and "暂时看不到：硬盘健康、风扇转速" in share,
+            check("需留意：内存、w0、w1、w2、w3" in share
+                  and "暂无法读取：硬盘健康、风扇转速" in share,
                   "体检摘要列出留意与盲区")
             tail_line = "由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。"
             check(share.endswith(tail_line) and share.count(tail_line) == 1,
@@ -1539,13 +1546,13 @@ class _FakeCtxMon:
 
     def healthcheck(self):
         self.calls.append(("healthcheck",))
-        return {"loading": False, "label": "状态良好", "version": "0.6.5"}
+        return {"loading": False, "label": "状态良好", "version": "0.6.16"}
 
-    def replay(self, period="last_night"):
+    def replay(self, period="24h"):
         self.calls.append(("replay", period))
         if period == "today":
             raise ValueError("period 只能是 last_night / today / 24h / 7d")
-        return {"period": period, "label": "近 7 天", "start": 0, "end": 1,
+        return {"period": period, "label": "过去 7 天", "start": 0, "end": 1,
                 "events": [], "event_count": 0, "narrative": []}
 
     def profile(self):
@@ -1619,8 +1626,8 @@ def test_http_context():
               and ("healthcheck",) in fake.calls, "GET /api/healthcheck 返回体检报告")
 
         st, body = _http(opener, port, "GET", "/api/replay", headers=user_headers)
-        check(st == 200 and body["period"] == "last_night"
-              and ("replay", "last_night") in fake.calls, "GET /api/replay 默认夜间区间")
+        check(st == 200 and body["period"] == "24h"
+              and ("replay", "24h") in fake.calls, "GET /api/replay 默认过去 24 小时")
         st, body = _http(opener, port, "GET", "/api/replay?period=24h", headers=user_headers)
         check(st == 200 and body["period"] == "24h", "GET /api/replay 支持 24h")
         st, body = _http(opener, port, "GET", "/api/replay?period=bad", headers=user_headers)
@@ -1704,10 +1711,21 @@ def test_frontend_static():
     css = CSS_PATH.read_text(encoding="utf-8")
     manifest = MANIFEST_PATH.read_text(encoding="utf-8")
 
-    for hid in ("healthBtn", "healthModal", "healthCanvas", "healthDownload",
-                "healthCopyImg", "healthCopySummary", "healthClose",
+    for hid in ("healthBtn", "healthModal", "healthCopySummary", "healthClose",
                 "baselinePanel", "baselineTabs", "boxTabCatalog", "boxCatalog"):
         check(('id="%s"' % hid) in html, "HTML 含 #%s" % hid)
+    for gone in ("healthCanvas", "healthStage", "healthDownload", "healthCopyImg"):
+        check(('id="%s"' % gone) not in html,
+              "体检弹层不含 #%s（纯文字报告，无体检卡预览与图片导出）" % gone)
+    for fn in ("drawHealthCard", "healthCanvasBlob"):
+        check(("function %s(" % fn) not in js, "JS 不再包含 %s" % fn)
+    check("var loading = !h || !!h.loading;" in js and "正在体检本机状态…" in js
+          and "state.healthLoading ? ' · 更新中…'" in js,
+          "体检弹层处理快照未就绪与刷新中状态")
+    check('class="hm-note"' in html and "摘要不含主机名 / IP / 序列号" in html
+          and 'id="healthCopySummary" disabled' in html
+          and "? '正在体检…' : '—'" in js,
+          "体检弹层底栏保留摘要隐私提示与复制摘要（未加载时禁用）")
     for frag in ('data-baseline="replay"', 'data-baseline="profile"',
                  'data-box="catalog"', 'data-boxpanel="catalog"',
                  'data-collect="process_history"'):
@@ -1731,13 +1749,13 @@ def test_frontend_static():
                  "process_history: '记录进程历史'"):
         check(frag in js, "JS 含 %s" % frag)
 
-    for cls in (".healthmodal", ".bas-hours", ".cat-sum", ".dlogs", ".denv",
+    for cls in (".healthmodal", ".hm-note", ".bas-hours", ".cat-sum", ".dlogs", ".denv",
                 ".tag.is-watch"):
         check(cls in css, "CSS 含 %s" % cls)
     check(".baseline { order: 5; }" in css,
-          "回顾与基线在概览 flex 排序中固定排最后（order: 5）")
+          "回看在概览 flex 排序中固定排最后（order: 5）")
     check("evs.slice(-5).reverse()" in js and "bas-narr" not in js,
-          "事件回放只展示最近 5 条事件且不重复渲染 narrative")
+          "历史回放只展示最近 5 条事件且不重复渲染 narrative")
     check('id="worth"' in html and "function renderWorth(ctx) {" in js
           and ".worth { order: 2; }" in css
           and "worth: alerts.worth || []" in js and "worth.slice(0, 4)" in js
@@ -1782,16 +1800,16 @@ def test_frontend_static():
           "旧的「最近通知」胶囊（第二个铃铛）已移除，顶栏通知中心保留")
     check("function baselineTimelineHtml(" in js and "var BASELINE_METRICS" in js
           and "function baselineNowCard(" in js,
-          "回顾与基线使用时间轴与常态基线")
-    check("先看导航、时间范围、指标卡、系统结论与体检、传感与硬盘温度、每块盘一行、开始使用" in html,
+          "回看使用时间轴与平时规律")
+    check("页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用" in html,
           "设置 → 使用引导说明同步为系统结论与体检")
 
-    check('id="aboutVersion">0.6.5<' in html, "关于版本显示 0.6.5")
-    check("ctx.snap.version || '0.6.5'" in js, "JS 版本回退值为 0.6.5")
-    check(any(line.strip() == "version                    = 0.6.5"
-              for line in manifest.splitlines()), "manifest 版本为 0.6.5")
-    check(any(line.startswith("changelog") and "0.6.5：" in line
-              for line in manifest.splitlines()), "manifest changelog 以 0.6.5：开头")
+    check('id="aboutVersion">0.6.16<' in html, "关于版本显示 0.6.16")
+    check("ctx.snap.version || '0.6.16'" in js, "JS 版本回退值为 0.6.16")
+    check(any(line.strip() == "version                    = 0.6.16"
+              for line in manifest.splitlines()), "manifest 版本为 0.6.16")
+    check(any(line.startswith("changelog") and "0.6.16：" in line
+              for line in manifest.splitlines()), "manifest changelog 以 0.6.16：开头")
 
     check("var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };"
           in js, "COLLECT_LABELS 原有常量行保留并补充 wake_hdd 提示")
@@ -1802,7 +1820,7 @@ def test_frontend_static():
           "新样式不使用 is-more 类名")
     check("只读" not in _clean_readonly(js) and "只读" not in _clean_readonly(html),
           "新增前端文案不含定位性的「只读」（仅保留只读挂载状态）")
-    check(VERSION == "0.6.5", "后端 VERSION 为 0.6.5")
+    check(VERSION == "0.6.16", "后端 VERSION 为 0.6.16")
 
 
 def main():

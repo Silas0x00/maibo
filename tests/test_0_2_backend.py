@@ -2,9 +2,9 @@
 """0.2.0 后端底座回归测试（不依赖真机、不写仓库文件）。
 
 覆盖：
-1. 规则打扰模式（叫我 / 只记录 / 关闭）与提醒档位（安静 / 标准）
+1. 规则提醒方式（主动提醒 / 仅记录 / 关闭）与提醒模式（安静 / 标准）
 2. 配置升级：config_version / alert_profile、旧配置兼容
-3. 只记录策略：不增 pending、不进铃铛 / 值得关注 / 通知 / 最近恢复，记录冷却 6 小时
+3. 仅记录策略：不增 pending、不进铃铛 / 值得关注 / 通知 / 最近恢复，记录冷却 6 小时
 4. 系统事件表：告警钩子、保留上限、清理、datastats 登记
 5. 意外重启与阵列状态变化事件
 6. 答案层 judgment：与 pending_count 同源、盲区、待办、留意、依据
@@ -96,51 +96,51 @@ def _http(opener, port, method, path, body=None, headers=None):
         return st, raw
 
 
-# ---------- [1] 规则打扰模式与提醒档位 ----------
+# ---------- [1] 规则提醒方式与提醒模式 ----------
 
 def test_rules_modes_and_config():
-    print("[1] 规则打扰模式与提醒档位")
+    print("[1] 规则提醒方式与提醒模式")
     quiet = {r["id"]: r for r in effective_rules({}, "quiet")}
     std = {r["id"]: r for r in effective_rules({}, "standard")}
     check(all(quiet[rid]["mode"] == "record" and quiet[rid]["enabled"]
               for rid in RECORD_DEFAULT_RULES),
-          "安静档下网络流量 / 磁盘写入默认只记录")
+          "安静档下网络流量 / 磁盘写入默认仅记录")
     check(quiet["temp_high"]["mode"] == "call" and quiet["array_degraded"]["mode"] == "call",
-          "安静档下其它规则默认叫我")
+          "安静档下其它规则默认主动提醒")
     check(all(r["mode"] == "call" for r in std.values()),
-          "标准档下全部规则默认叫我")
-    check(quiet["temp_high"]["mode_label"] == "叫我"
+          "标准档下全部规则默认主动提醒")
+    check(quiet["temp_high"]["mode_label"] == "主动提醒"
           and {f["key"] for f in quiet["temp_high"]["fields"]} >= {"enabled", "mode", "severity"}
           and quiet["temp_high"]["defaults"]["mode"] == "call",
-          "规则输出打扰方式与模式字段 / 默认值")
+          "规则输出提醒方式与模式字段 / 默认值")
     check(quiet["net_io"]["defaults"]["mode"] == "record",
           "安静档规则默认值随档位变化")
 
     over = {r["id"]: r for r in effective_rules({"disk_write": {"mode": "call"}}, "quiet")}
     check(over["disk_write"]["mode"] == "call" and over["disk_write"]["enabled"],
-          "覆盖 mode=call 可退出默认只记录")
+          "覆盖 mode=call 可退出默认仅记录")
     over2 = {r["id"]: r for r in effective_rules({"temp_high": {"mode": "off"}}, "quiet")}
     check(over2["temp_high"]["mode"] == "off" and not over2["temp_high"]["enabled"],
           "mode=off 与 enabled=False 等价")
     over3 = {r["id"]: r for r in effective_rules({"mem_low": {"enabled": False}}, "quiet")}
     check(over3["mem_low"]["mode"] == "off" and not over3["mem_low"]["enabled"],
-          "旧 enabled=False 覆盖归一为关闭")
+          "旧 enabled=False 覆盖归一为停用")
     over4 = {r["id"]: r for r in effective_rules(
         {"net_io": {"enabled": False, "mode": "call"}}, "quiet")}
     check(over4["net_io"]["mode"] == "off" or not over4["net_io"]["enabled"],
           "enabled=False 与 mode 冲突时保持关闭")
     over5 = {r["id"]: r for r in effective_rules({"net_io": {"mode": "record"}}, "standard")}
-    check(over5["net_io"]["mode"] == "record", "标准档下可单独把规则改为只记录")
+    check(over5["net_io"]["mode"] == "record", "标准档下可单独把规则改为仅记录")
     check(sanitize_overrides({"net_io": {"mode": "record"}}) == {"net_io": {"mode": "record"}},
           "覆盖值校验接受 mode=record")
     expect_value_error(lambda: sanitize_overrides({"net_io": {"mode": "loud"}}),
-                       "非法打扰方式报错")
+                       "非法提醒方式报错")
     try:
         sanitize_overrides({"net_io": {"mode": "loud"}})
     except ValueError as exc:
-        check("叫我" in str(exc) and "只记录" in str(exc) and "关闭" in str(exc),
-              "打扰方式枚举错误文案使用中文标签")
-    check(ALERT_PROFILES == ("quiet", "standard"), "提醒档位只有安静 / 标准")
+        check("主动提醒" in str(exc) and "仅记录" in str(exc) and "停用" in str(exc),
+              "提醒方式枚举错误文案使用中文标签")
+    check(ALERT_PROFILES == ("quiet", "standard"), "提醒模式只有安静 / 标准")
 
     # 配置升级
     defaults = sanitize_settings({})
@@ -151,11 +151,11 @@ def test_rules_modes_and_config():
     check(sanitize_settings({"alert_profile": "standard"})["alert_profile"] == "standard",
           "可设置标准档")
     expect_value_error(lambda: sanitize_settings({"alert_profile": "loud"}),
-                       "非法提醒档位报错")
+                       "非法提醒模式报错")
     try:
         sanitize_settings({"alert_profile": "loud"})
     except ValueError as exc:
-        check("安静" in str(exc) and "标准" in str(exc), "提醒档位错误文案为中文")
+        check("安静" in str(exc) and "标准" in str(exc), "提醒模式错误文案为中文")
     with tempfile.TemporaryDirectory(prefix="maibo-0.2-cfg-") as tmp:
         etc = os.path.join(tmp, "etc")
         os.makedirs(etc)
@@ -173,30 +173,30 @@ def test_rules_modes_and_config():
         expect_value_error(lambda: sanitize_settings({"bogus": 1}), "未知设置项仍然拒绝")
 
 
-# ---------- [2] 只记录策略与系统事件钩子 ----------
+# ---------- [2] 仅记录策略与系统事件钩子 ----------
 
 def test_record_only_and_events():
-    print("[2] 只记录策略、记录冷却与系统事件钩子")
+    print("[2] 仅记录策略、记录冷却与系统事件钩子")
     with tempfile.TemporaryDirectory(prefix="maibo-0.2-rec-") as tmp:
         db = os.path.join(tmp, "a.db")
         ev = SystemEvents(db)
         eng = AlertEngine(db, on_event=ev.record_alert, profile="quiet")
         base = 1798000000
-        # 10 条只记录事件（不同对象，绕过同类冷却）
+        # 10 条仅记录事件（不同对象，绕过同类冷却）
         for i in range(10):
             eng._insert_event(
                 "disk_write", "磁盘写入量突增", "磁盘", "", "window", 6.0 + i * 0.1,
                 "GB", 5, base + i * 10, "detail", now=base + i * 10, record_only=True)
         s = eng.summary(days=365, now=base + 100)
-        check(s["pending_count"] == 0, "10 条只记录事件后 pending_count 仍为 0")
-        check(s["unread_count"] == 0, "只记录事件不进未读铃铛")
-        check(s["attention"] == [] and s["worth"] == [], "只记录事件不进值得关注 / 待处理")
-        check(s["recently_recovered"] == [], "只记录事件不进最近恢复")
+        check(s["pending_count"] == 0, "10 条仅记录事件后 pending_count 仍为 0")
+        check(s["unread_count"] == 0, "仅记录事件不进未读铃铛")
+        check(s["attention"] == [] and s["worth"] == [], "仅记录事件不进值得关注 / 待处理")
+        check(s["recently_recovered"] == [], "仅记录事件不进最近恢复")
         notif = eng.notifications()
-        check(notif["total"] == 0 and notif["items"] == [], "只记录事件不进通知中心")
+        check(notif["total"] == 0 and notif["items"] == [], "仅记录事件不进通知中心")
         check(len(s["events"]) >= 10 and all(e["record_only"] for e in s["events"][:10]),
-              "只记录事件仍保留在告警记录列表（带 record_only 标记）")
-        check(ev.count() == 0, "只记录事件不写系统事件表")
+              "仅记录事件仍保留在告警记录列表（带 record_only 标记）")
+        check(ev.count() == 0, "仅记录事件不写系统事件表")
         check(eng.get_event(s["events"][0]["id"], now=base + 100)["record_only"] is True,
               "事件详情带 record_only 字段")
 
@@ -215,29 +215,29 @@ def test_record_only_and_events():
         check(types[:2] == ["alert_recover", "alert_trigger"],
               "告警恢复追加 alert_recover 事件")
 
-        # 旧库补列后事件仍按非只记录处理（兼容路径）
+        # 旧库补列后事件仍按非仅记录处理（兼容路径）
         old = eng._insert_event(
             "mem_low", "可用内存低于 5%", "内存", "内存", "mem", 3.0, "%", 5,
             base + 400, "detail", now=base + 400, record_only=True)
         eng._resolve_event({"id": old, "peak": 3.0, "detail": "x"}, base + 500)
         check(len([e for e in ev.query(limit=10)["events"]
                    if e["type"] == "alert_recover"]) == 1,
-              "只记录事件恢复不写恢复事件")
+              "仅记录事件恢复不写恢复事件")
 
-        # 窗口规则：安静档默认只记录 → 不增 pending；切标准档 → 叫我
+        # 窗口规则：安静档默认仅记录 → 不增 pending；切标准档 → 主动提醒
         eng._eval_window_rule("disk_write", True, 6.0, "磁盘写入量突增", "磁盘",
                               "detail", base + 1000)
         check(eng.summary(days=365, now=base + 1010)["pending_count"] == 0,
-              "安静档窗口规则默认只记录（_eval_window_rule 不产生 pending）")
+              "安静档窗口规则默认仅记录（_eval_window_rule 不产生 pending）")
         eng._eval_window_rule("disk_write", False, 0, "磁盘写入量突增", "磁盘",
                               "detail", base + 1060)
         eng.set_rules({}, "standard")
         eng._eval_window_rule("net_io", True, 2.0, "网络流量突增", "网络",
                               "detail", base + 1100)
         check(eng.summary(days=365, now=base + 1110)["pending_count"] == 1,
-              "标准档窗口规则默认叫我")
+              "标准档窗口规则默认主动提醒")
         check(RECORD_COOLDOWN == 6 * 3600 and COOLDOWN == 3600,
-              "只记录记录冷却 6 小时，普通冷却保持 1 小时")
+              "仅记录记录冷却 6 小时，普通冷却保持 1 小时")
 
         # 记录冷却：6 小时内同规则不重复记录（普通冷却 1 小时就会重复）
         with tempfile.TemporaryDirectory(prefix="maibo-0.2-cd-") as tmp2:
@@ -246,13 +246,13 @@ def test_record_only_and_events():
             eng2._eval_window_rule("net_io", True, 2.0, "网络流量突增", "网络", "d", t0)
             eng2._eval_window_rule("net_io", False, 0, "网络流量突增", "网络", "d", t0 + 60)
             eng2._eval_window_rule("net_io", True, 2.0, "网络流量突增", "网络", "d", t0 + 3601)
-            check(eng2.notifications()["total"] == 0, "只记录不产生通知")
+            check(eng2.notifications()["total"] == 0, "仅记录不产生通知")
             total_after_one_hour = eng2.summary(days=30, now=t0 + 3700)["filtered_total"]
             eng2._eval_window_rule("net_io", False, 0, "网络流量突增", "网络", "d", t0 + 3700)
             eng2._eval_window_rule("net_io", True, 2.0, "网络流量突增", "网络", "d", t0 + RECORD_COOLDOWN + 120)
             total_after_six = eng2.summary(days=30, now=t0 + RECORD_COOLDOWN + 200)["filtered_total"]
             check(total_after_one_hour == 1 and total_after_six == 2,
-                  "只记录同一规则在 1 小时后仍被 6 小时记录冷却拦住，6 小时后才再记一条")
+                  "仅记录同一规则在 1 小时后仍被 6 小时记录冷却拦住，6 小时后才再记一条")
             eng2.close()
         eng.close()
         ev.close()
@@ -487,12 +487,12 @@ def test_exports():
         "unit": "°C", "started_at": 1798000000, "ended_at": None,
         "duration_seconds": 300, "detail": "当前 93.0°C",
     }
-    body = export_alerts_csv([ev], "近 30 天 · 只看会叫我", now=1798000300)
+    body = export_alerts_csv([ev], "近 30 天 · 仅看主动提醒", now=1798000300)
     check(body[:3] == b"\xef\xbb\xbf", "CSV 以 UTF-8 BOM 开头")
     text = body.decode("utf-8-sig")
     lines = text.splitlines()
     check(lines[0].startswith("# 脉搏 Maibo 告警记录导出")
-          and "范围：近 30 天 · 只看会叫我" in lines[0]
+          and "范围：近 30 天 · 仅看主动提醒" in lines[0]
           and "条数：1" in lines[0] and "UTC" in lines[0],
           "首行元数据写明范围 / 条数 / 时区")
     check("开始时间（UTC" in lines[1] and "峰值" in lines[1] and "单位" in lines[1],
@@ -645,11 +645,11 @@ def test_http_routes():
             check(st == 400, "GET /api/events since 非法返回 400")
 
             st, body = _http(opener, port, "GET", "/api/alerts?days=365")
-            check(st == 200 and len(body["events"]) == 2, "GET /api/alerts 默认包含只记录")
+            check(st == 200 and len(body["events"]) == 2, "GET /api/alerts 默认包含仅记录")
             st, body = _http(opener, port, "GET", "/api/alerts?days=365&call=1")
             check(st == 200 and len(body["events"]) == 1
                   and body["events"][0]["id"] == id_call,
-                  "GET /api/alerts?call=1 只返回会叫我的事件")
+                  "GET /api/alerts?call=1 只返回会主动提醒的事件")
 
             st, hdrs, raw = _http_json(
                 opener, port, "GET", "/api/alerts/export?days=365&call=1")
@@ -657,7 +657,7 @@ def test_http_routes():
             check(st == 200 and "text/csv" in hdrs.get("Content-Type", "")
                   and "attachment" in hdrs.get("Content-Disposition", "")
                   and raw[:3] == b"\xef\xbb\xbf"
-                  and "只看会叫我" in text.splitlines()[0]
+                  and "仅看主动提醒" in text.splitlines()[0]
                   and "温度超过" in text and "磁盘写入量" not in text
                   and hdrs.get("X-Maibo-Rows") == "1",
                   "GET /api/alerts/export 按筛选导出 CSV（BOM / 附件 / 行数头）")
@@ -677,7 +677,7 @@ def test_http_routes():
             st, body = _http(opener, port, "GET", "/api/settings")
             check(st == 200 and any(p["key"] == "quiet" for p in body.get("alert_profiles", []))
                   and body["settings"].get("alert_profile") == "quiet",
-                  "GET /api/settings 返回提醒档位选项与当前值")
+                  "GET /api/settings 返回提醒模式选项与当前值")
 
             st, body = _http(opener, port, "POST", "/api/data/clear", {"scope": "events"})
             check(st == 200 and body["result"]["scope"] == "events"
@@ -691,7 +691,7 @@ def test_http_routes():
             st, body = _http(opener, port, "PUT", "/api/settings",
                              {"alert_profile": "standard"})
             check(st == 200 and body["settings"]["alert_profile"] == "standard",
-                  "PUT /api/settings 支持切换提醒档位")
+                  "PUT /api/settings 支持切换提醒模式")
             check({r["id"]: r for r in mon.alerts.rules()}["net_io"]["mode"] == "call"
                   and mon.alerts._profile == "standard",
                   "设置切换热更新到告警引擎")

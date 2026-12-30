@@ -1,7 +1,7 @@
 """采集内核：/proc、/sys、statfs、/proc/net/*。
 
 所有数据都来自本机系统接口，不调用特权命令，不对 NAS 做任何写操作。
-读不到的字段返回 None（前端显示「—」），不用 0 代替。
+无法读取的字段返回 None（前端显示「—」），不用 0 代替。
 """
 import fcntl
 import json
@@ -76,7 +76,7 @@ def _fetch_platform_system_version(timeout=0.7):
     依据 https://developer.fnnas.com/api/calling 与 /api/platform-config：
     POST /api/v1/trimapp over Unix Socket /var/run/trim_open_gateway_apiscope.socket，
     Authorization: Bearer $TRIM_API_TOKEN，请求 trim.system.getPlatformConfig。
-    token 每次从环境变量读取，不落盘、不返回给前端；读不到返回 None。
+    token 每次从环境变量读取，不落盘、不返回给前端；无法读取返回 None。
     """
     token = os.environ.get("TRIM_API_TOKEN")
     sock_path = os.environ.get("MAIBO_API_SOCKET") or FNOS_API_SOCKET
@@ -371,7 +371,7 @@ def _parse_smartctl_output(stdout, returncode, stderr=""):
     """解析 smartctl -j 输出；失败归类为权限 / 休眠 / 无法打开 / 超时。
 
     只有拿到实质数据（健康结论、ATA 属性表或 NVMe 健康日志）才算 ok=True；
-    空 JSON、全 null 或仅剩消息一律视为未读到。平台权限边界下读不到 SMART
+    空 JSON、全 null 或仅剩消息一律视为未获取。平台权限边界下无法读取 SMART
     一律归类「需要系统权限」，避免与权限说明 / 存储页出现两套说法。
     """
     data = None
@@ -411,7 +411,7 @@ def _parse_smartctl_output(stdout, returncode, stderr=""):
     if open_failed:
         return {"ok": False, "error": "无法打开设备"}
     if not isinstance(data, dict):
-        # 退出码非零（SMART / ATA 命令失败等）同样属于「读不到」：普通应用账号
+        # 退出码非零（SMART / ATA 命令失败等）同样属于「无法读取」：普通应用账号
         # 下内核会拦截 ATA 透传与 NVMe 管理命令，统一按需要系统权限呈现。
         return {"ok": False, "error": "需要系统权限"}
     status = data.get("smart_status")
@@ -683,6 +683,8 @@ class CoreCollector:
         self._proc_group_cache = {"ts": 0, "hints": {}}
         self._cpu_gov = {}
         self._cpu_gov_ts = 0.0
+        self._cpu_topo = None
+        self._cpu_topo_n = 0
         self._disks_meta = None
         self._last_static_load = 0
         self._volstat_loaded = False
@@ -777,7 +779,7 @@ class CoreCollector:
             except (AttributeError, OSError):
                 uptime = None
         now = time.time()
-        # fnOS 版本号：官方环境变量 TRIM_SYS_VERSION 优先，缺失时用平台配置 API；读不到保持 None，前端回退 os-release
+        # fnOS 版本号：官方环境变量 TRIM_SYS_VERSION 优先，缺失时用平台配置 API；无法读取保持 None，前端回退 os-release
         if self._fnos_version is None and (self._fnos_version_at == 0.0 or now - self._fnos_version_at >= 300):
             self._fnos_version_at = now
             self._fnos_version = _read_fnos_version()
@@ -834,7 +836,7 @@ class CoreCollector:
         return out
 
     def _read_cpu_governors(self, n):
-        """每核调频策略；60 秒内复用缓存，读不到返回空（不报错）。"""
+        """每核调频策略；60 秒内复用缓存，无法读取返回空（不报错）。"""
         now = time.time()
         if now - self._cpu_gov_ts > 60:
             govs = {}
@@ -845,6 +847,124 @@ class CoreCollector:
             self._cpu_gov = govs
             self._cpu_gov_ts = now
         return self._cpu_gov
+
+    def _parse_cpu_list(self, raw):
+        """解析 sysfs CPU 列表（如 0,8 或 0-3）。"""
+        out = set()
+        for part in (raw or "").strip().split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "-" in part:
+                a, _, b = part.partition("-")
+                lo, hi = _to_int(a), _to_int(b)
+                if lo is not None and hi is not None and lo <= hi and hi - lo <= 4096:
+                    out.update(range(lo, hi + 1))
+            else:
+                v = _to_int(part)
+                if v is not None:
+                    out.add(v)
+        return sorted(out)
+
+    def _cpuinfo_core_map(self):
+        """逻辑核 → (physical id, core id) 兜底映射。"""
+        mapping = {}
+        cur = None
+        pkg = None
+        core = None
+        for line in read_lines(self.proc / "cpuinfo"):
+            if not line.strip():
+                cur = None
+                pkg = None
+                core = None
+                continue
+            if ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k = k.strip().lower()
+            v = v.strip()
+            if k == "processor":
+                cur = _to_int(v)
+                pkg = None
+                core = None
+            elif k == "physical id":
+                pkg = v
+            elif k == "core id":
+                core = v
+                if cur is not None:
+                    mapping[cur] = (pkg, core)
+        return mapping
+
+    def _read_cpu_topology(self, n):
+        """每核物理核配对 / 同核线程 / 核心类型；只读 sysfs，失败降级为不标注。"""
+        if self._cpu_topo is not None and self._cpu_topo_n == n:
+            return self._cpu_topo
+        n = max(0, n)
+        cpuinfo_map = self._cpuinfo_core_map()
+        raw = {}
+        caps = {}
+        for i in range(n):
+            base = self.sys / ("devices/system/cpu/cpu%d" % i)
+            sibs = self._parse_cpu_list(read_text(base / "topology/thread_siblings_list"))
+            core_raw = read_text(base / "topology/core_id").strip()
+            pkg_raw = read_text(base / "topology/physical_package_id").strip()
+            key = None
+            if core_raw:
+                key = (pkg_raw or "0", core_raw)
+            elif i in cpuinfo_map and cpuinfo_map[i][1]:
+                pkg_fb, core_fb = cpuinfo_map[i]
+                key = (pkg_fb or pkg_raw or "0", core_fb)
+            elif sibs:
+                key = ("sib", str(min(sibs)))
+            cap_raw = read_text(base / "cpu_capacity").strip() or read_text(
+                base / "topology/cpu_capacity").strip()
+            cap = _to_float(cap_raw)
+            if cap is not None and cap > 0:
+                caps[i] = cap
+            raw[i] = {"key": key, "siblings": sibs}
+        group_of = {}
+        topo = {}
+        for i in range(n):
+            key = raw[i]["key"]
+            if key is not None:
+                if key not in group_of:
+                    group_of[key] = len(group_of)
+                pc = group_of[key]
+            else:
+                pc = None
+            topo[i] = {
+                "physical_core": pc,
+                "siblings": list(raw[i]["siblings"]),
+                "core_type": None,
+            }
+        if group_of:
+            members = {}
+            for i in range(n):
+                pc = topo[i]["physical_core"]
+                if pc is not None:
+                    members.setdefault(pc, []).append(i)
+            for i in range(n):
+                pc = topo[i]["physical_core"]
+                if pc is not None and not topo[i]["siblings"]:
+                    topo[i]["siblings"] = sorted(members.get(pc, []))
+        if len(caps) >= 2:
+            group_cap = {}
+            for i, cap in caps.items():
+                pc = topo[i]["physical_core"]
+                key = pc if pc is not None else ("cpu", i)
+                if key not in group_cap or cap > group_cap[key]:
+                    group_cap[key] = cap
+            vals = list(group_cap.values())
+            hi, lo = max(vals), min(vals)
+            if hi > lo:
+                for i in range(n):
+                    pc = topo[i]["physical_core"]
+                    key = pc if pc is not None else ("cpu", i)
+                    if key in group_cap:
+                        topo[i]["core_type"] = "performance" if group_cap[key] >= hi else "efficiency"
+        self._cpu_topo = topo
+        self._cpu_topo_n = n
+        return topo
 
     def _sample_cpu(self, host):
         cur = self._read_cpu_stats()
@@ -865,13 +985,18 @@ class CoreCollector:
             core_keys = sorted(
                 (k for k in cur if k.startswith("cpu") and k != "cpu" and k[3:].isdigit()),
                 key=lambda k: int(k[3:]))
-            # 每核频率 / 调频器：优先 sysfs cpufreq，读不到退回 /proc/cpuinfo 的 cpu MHz
+            # 每核频率 / 调频器：优先 sysfs cpufreq，无法读取退回 /proc/cpuinfo 的 cpu MHz
             core_freqs = self._read_core_freqs(len(core_keys))
             govs = self._read_cpu_governors(len(core_keys))
+            topo = self._read_cpu_topology(len(core_keys))
             for k in core_keys:
                 cid = int(k[3:])
+                t = topo.get(cid) or {}
                 item = {"id": cid, "pct": None,
-                        "freq_mhz": core_freqs.get(cid), "governor": govs.get(cid)}
+                        "freq_mhz": core_freqs.get(cid), "governor": govs.get(cid),
+                        "physical_core": t.get("physical_core"),
+                        "siblings": t.get("siblings") or [],
+                        "core_type": t.get("core_type")}
                 if k in prev:
                     cd = cur[k]["total"] - prev[k]["total"]
                     if cd > 0:
@@ -3207,7 +3332,7 @@ def scan_socket_inodes(proc_root, timeout=1.0):
 
 
 def _passwd_users(etc_root=None):
-    """读取 /etc/passwd 的 uid → 账号名映射；读不到返回空表（不阻断端口采集）。"""
+    """读取 /etc/passwd 的 uid → 账号名映射；无法读取返回空表（不阻断端口采集）。"""
     path = Path(etc_root) / "passwd" if etc_root else Path("/etc/passwd")
     users = {}
     try:

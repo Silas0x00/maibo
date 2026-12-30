@@ -122,16 +122,16 @@ def test_docs_and_version():
     check("0.6.4 已交付" in ROADMAP and "无填充双折线" in ROADMAP
           and "**真机待确认**" in ROADMAP.split("0.6.4 已交付", 1)[1].split("\n", 1)[0],
           "roadmap 记录 0.6.4 交付与真机待确认项")
-    check("当前版本：**0.6.5**" in AGENTS
+    check("当前版本：**0.6.16**" in AGENTS
           and "0.6.4 改版页首" in AGENTS
           and "tests/test_0_6_network.py" in AGENTS,
           "AGENTS 更新当前版本、网络页约定与测试命令")
-    check("version                    = 0.6.5" in MANIFEST
-          and 'VERSION = "0.6.5"' in INIT
-          and 'id="aboutVersion">0.6.5<' in HTML
-          and "ctx.snap.version || '0.6.5'" in JS
-          and "TRIM_APPVER:-0.6.5" in CMDM,
-          "五处版本同步为 0.6.5")
+    check("version                    = 0.6.16" in MANIFEST
+          and 'VERSION = "0.6.16"' in INIT
+          and 'id="aboutVersion">0.6.16<' in HTML
+          and "ctx.snap.version || '0.6.16'" in JS
+          and "TRIM_APPVER:-0.6.16" in CMDM,
+          "五处版本同步为 0.6.16")
 
 
 def main():

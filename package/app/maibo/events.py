@@ -1,8 +1,8 @@
 """系统事件表（最小事件源）：告警触发 / 升级 / 恢复、系统重启、阵列状态变化。
 
 独立 SQLite 表 system_events，与历史 / 告警同库。
-- 只记录事实与时间，不做推断；
-- 只记录模式的告警不写入事件表（不打扰、不进「最近变化」）；
+- 仅记录事实与时间，不做推断；
+- 仅记录模式的告警不写入事件表（不打扰、不进「最近变化」）；
 - 保留近 365 天且最多 1000 条。
 """
 import logging
@@ -154,7 +154,7 @@ class SystemEvents:
         return event_id
 
     def record_alert(self, action, payload):
-        """告警引擎事件钩子：把非只记录告警的触发 / 升级 / 恢复写入系统事件。"""
+        """告警引擎事件钩子：把非仅记录告警的触发 / 升级 / 恢复写入系统事件。"""
         if action not in ALERT_EVENT_TYPES or not isinstance(payload, dict):
             return None
         if payload.get("record_only"):

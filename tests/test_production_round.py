@@ -8,7 +8,7 @@
 4. HTTP API：/api/rules、/api/alerts/state、/api/alerts/heatmap、/api/data/clear 与管理员门控
 5. 历史分层聚合的 enough 标记、清理与空间回收
 6. 能力项失败文案（不含开发术语）
-7. 参数说明气泡（#infoPop）静态约束：41 条已挂载、结构、禁用旧标签 / 重复尾巴
+7. 参数说明气泡（#infoPop）静态约束：42 条已挂载、结构、禁用旧标签 / 重复尾巴
 8. 概览卡片网格：宽屏三列、无四列特判、7 卡健康卡跨 2 列
 9. 概览「此刻」环形卡静态约束：三张环形卡、SVG 环图、进程内存合计字段与旧列表样式移除
 10. 概览「硬件」分组与「随时间变化」趋势面板：可切换指标页签、面板内时间范围、峰值与侧栏、响应式
@@ -625,8 +625,8 @@ def test_capabilities_wording():
                           ("md 软", "smartctl", "Docker API", "sysfs", "/proc", "hwmon")),
                   "能力项失败文案不含开发术语")
             smart = {it["id"]: it for it in items}["smart"]
-            check(smart["label"] == "未读到" and "权限" not in smart["note"],
-                  "SMART 无读取能力时标为未读到")
+            check(smart["label"] == "无法读取" and "权限" not in smart["note"],
+                  "SMART 无读取能力时标为无法读取")
             sample2 = dict(sample)
             sample2["storage"] = {"arrays": [], "smart": {"available": False,
                                                          "reason": "需要系统权限"}}
@@ -661,17 +661,18 @@ def test_info_pop_copy():
     block = js[start:end]
     rest = js[:start] + js[end:]
     keys = re.findall(r"^    ([a-z_]+): \{$", block, re.M)
-    check(len(keys) == 41, "INFO 为 41 条已挂载参数")
+    check(len(keys) == 42, "INFO 为 42 条已挂载参数")
     check("fstype" not in keys and "disk_health" not in keys,
           "未挂载的 fstype / disk_health 已删除")
     mounted = []
     for k in keys:
         if k.startswith("mem_type_"):
             continue
-        if ('data-info="%s"' % k) in html or ("'%s'" % k) in rest:
+        if (('data-info="%s"' % k) in html or ("'%s'" % k) in rest
+                or ('data-info="%s"' % k) in js):
             mounted.append(k)
-    check(len(mounted) == 36 and "data-memcat" in js and "'mem_type_' + cat" in js,
-          "36 个 data-info 条目与 5 个内存分类均有挂载入口")
+    check(len(mounted) == 37 and "data-memcat" in js and "'mem_type_' + cat" in js,
+          "37 个 data-info 条目与 5 个内存分类均有挂载入口")
     check('class="ip-def"' in js and "<em>为什么重要</em>" in js and "<em>怎么看</em>" in js
           and "<em>是什么</em>" not in js and "为什么关注" not in js,
           "infoRowsHtml 为定义段 + 为什么重要 + 怎么看，无旧标签")
@@ -729,7 +730,7 @@ def test_overview_now_donuts():
           "运行中容器 ≥ 2 个才切容器视角")
     for kw in ("内存构成", "各容器 CPU", "各进程 CPU", "各容器内存", "各进程内存",
                "procs.mem_total_bytes", "data-memcat=", "data-entity=",
-               "当前没有明显占用", "暂未读到进程内存数据", "正在采集进程与容器数据…"):
+               "当前没有明显占用", "暂未获取进程内存数据", "正在采集进程与容器数据…"):
         check(kw in now, "此刻实现包含：%s" % kw)
     check("#nowGrid [data-memcat]" in js and "INFO['mem_type_' + cat]" in js,
           "此刻内存分类复用 #infoPop 内存说明")
@@ -903,7 +904,7 @@ def test_storage_page():
           and "(smartAny ? '<span class=\"pro-only\">健康</span><span class=\"tnum pro-only\">通电时长</span>' : '')" in js
           and "fmtPowerShort(sm.power_on_hours)" in js,
           "物理磁盘表：繁忙度带说明，健康 / 通电列仅 SMART 可读时出现")
-    check("SMART 需系统权限 · 如何获取" in js and "为什么读不到 · 如何获取" in js
+    check("SMART 需系统权限 · 如何获取" in js and "无法读取的原因与获取方式" in js
           and "健康、寿命、通电时长与坏道计数" in js,
           "SMART 不可读时给出一处说明与获取方式，不逐行堆「需要系统权限」")
     check("if (!boxes.available || !items.length)" in js
@@ -920,10 +921,10 @@ def test_storage_page():
           and "'读 ' + (it.disk_read_mbps != null ? fmtRate(it.disk_read_mbps) : '—')" in js
           and "如何获取 SMART 数据" in js,
           "容器抽屉补充磁盘读写与累计磁盘行，磁盘抽屉补权限按钮")
-    check("title: '权限说明：哪些能读，需要权限的怎么看'" in js
+    check("title: '权限说明：可读取项与需系统权限项'" in js
           and "界面里也没有单独开启它的开关" in js
           and "不会猜测或补 0" in js
-          and "为什么不申请 root" in js
+          and "不申请 root 权限的原因" in js
           and "具体入口以你的系统版本为准" in js,
           "权限说明弹框说明当前边界、系统侧查看方式与不申请 root 的原因")
     check("function storageModeHintText(mode)" in js
@@ -1265,11 +1266,11 @@ def test_alerts_page_v2():
           "格子状态写入 data-state，悬停提示区分未监测 / 未到")
 
     # ---- 前端：自绘年份浮层与记录侧年月 ----
-    check("function openPickPop(trigger, buildHtml, onPick) {" in js
-          and "pop.className = 'pick-pop';" in js
+    check("function openPickPop(trigger, buildHtml, onPick, opts) {" in js
+          and "pop.className = 'pick-pop' + (opts && opts.className ? ' ' + opts.className : '');" in js
           and "closePickPop(true);" in js
           and "positionPickPop(trigger, pop);" in js,
-          "自绘选择器浮层组件（胶囊触发器 + 浮层卡 + 焦点归还）")
+          "自绘选择器浮层组件（胶囊触发器 + 浮层卡 + 样式变体 + 焦点归还）")
     check("function yearOptionHtml(y, selected, months) {" in js
           and "'<span class=\"po-bars\" aria-hidden=\"true\">' + bars + '</span></button>'" in js
           and "if (c > 0) p = max > 0 ? Math.max(18, Math.round(c / max * 100)) : 18;" in js,
@@ -1776,7 +1777,7 @@ def test_rules_severity_enum_control():
           and "state.rulesDirty = dirty;" in js,
           "点选分段即改值并立即保存，重算条件句并按草稿差异刷新状态")
     check("(admin ? '' : ' disabled') + '>' +" in js
-          and ".rseg-btn:disabled { opacity: .5; cursor: not-allowed; }" in css,
+          and ".rseg-btn:disabled { opacity: .45; cursor: not-allowed; }" in css,
           "非管理员时枚举项禁用")
     check(".rseg { display: flex;" in css
           and "background: var(--seg-bg);" in css
@@ -2247,7 +2248,7 @@ def test_sensors_page_layout():
     check('<section class="panel glass fanblock" id="fanPanel" aria-labelledby="fanTitle" hidden>' in sec
           and "if (fanPanel) fanPanel.hidden = !fans.length;" in js
           and "if (!fans.length) {" in js and "fanGrid.innerHTML = '';" in js
-          and "风扇转速由飞牛系统内部管理，读到才显示风扇面板" in sec,
+          and "风扇转速由飞牛系统内部管理，读取成功后显示风扇面板" in sec,
           "风扇面板仍只在读到风扇时显示，无风扇不占主区")
     check("if (fanGrid.dataset.sig !== fanSig)" in js,
           "风扇网格按签名缓存，不随每次刷新重建")
@@ -2355,14 +2356,14 @@ def test_sensors_page_layout():
           and '<img class="tour-logo" src="logo.png"' in html
           and 'id="onboard"' not in html and "ONBOARD_STEPS" not in js
           and "var TOUR_STEPS = [" in js
-          and "title: '先看导航：选一个分区'" in js
+          and "title: '页面导航：切换分区'" in js
           and "page: 'cpu'," in js and "targets: ['#rangeSeg']," in js
-          and "title: '时间范围：决定趋势看多久'" in js
-          and "title: '指标卡：先看大数字，再看分项'" in js
+          and "title: '时间范围：控制趋势时长'" in js
+          and "title: '指标卡：当前值、分项与趋势'" in js
           and "title: '系统结论与体检'" in js
           and "targets: ['#ovStatBtn']," in js
-          and "title: '传感：先看当前最高温'" in js
-          and "title: '硬盘温度：每块盘一行'" in js
+          and "title: '传感：当前最高温'" in js
+          and "title: '硬盘温度：逐盘查看'" in js
           and "title: '开始使用'" in js
           and "function updateTourGeometry()" in js and "function maybeShowTour()" in js
           and "function openTour(index)" in js and "function closeTour(mark)" in js
@@ -2724,7 +2725,7 @@ def test_settings_p0_ux():
           and "data-rule-revert=\"" in js and "恢复此条默认" in js
           and "function ruleDefaultsText(rule)" in js
           and "'默认：' + (hasNum ? ruleSummaryText(rule.id, d) : '启用') +" in js
-          and ".rc-foot { display: flex;" in css and ".rc-revert {" in css
+          and ".rc-foot { display: flex;" in css and 'class="sbtn" data-rule-revert="' in js
           and "revert.disabled = (state.admin === false) || atDefault;" in js
           and "revert.title = atDefault ? '当前已是默认值' : '把这张卡片恢复为默认值（立即保存并生效）';" in js,
           "每卡底部显示默认条件句与「恢复此条默认」（重置该卡为默认并立即保存生效），已是默认时禁用")
@@ -2750,7 +2751,7 @@ def test_settings_p0_ux():
           and "setRuleEnumSelection(rcard, 'mode', 'off');" in js
           and "setRuleSwitchState(card, btn.getAttribute('data-rule-enum-val') !== 'off');" in js
           and "if (fieldEl.classList.contains('is-err') || inp.getAttribute('aria-invalid') === 'true') return;" in js,
-          "规则保存成功后按服务端结果回写控件（关闭规则同步打扰方式为 off、重新启用回到默认打扰方式），跳过聚焦与报错字段，避免启停与打扰方式不一致导致反复保存")
+          "规则保存成功后按服务端结果回写控件（停用规则同步提醒方式为 off、重新启用回到默认提醒方式），跳过聚焦与报错字段，避免启用状态与提醒方式不一致导致反复保存")
     check("if (rule) refreshRuleCard(rule, card);\n        updateRulesStatus();" in js
           and "refreshAllRuleCards();" in js
           and "function syncRuleState()" in js
@@ -3254,12 +3255,12 @@ def test_0_1_29_prelaunch_fixes():
             }
             items = mon._build_capabilities(sample, {"available": False}, None, [])
             note = {it["id"]: it for it in items}["raid"]["note"]
-            check(note == "读到 2 个单盘存储空间" and "md" not in note and "RAID" not in note,
-                  "P0-01 能力项：单盘只写「读到 2 个单盘存储空间」，不出现 md / RAID")
+            check(note == "已获取 2 个单盘存储空间" and "md" not in note and "RAID" not in note,
+                  "P0-01 能力项：单盘只写「已获取 2 个单盘存储空间」，不出现 md / RAID")
             sample["storage"]["arrays"].append(
                 {"name": "md2", "single_disk": False, "raid_label": "RAID 5", "level": "raid5"})
             note2 = {it["id"]: it for it in mon._build_capabilities(sample, {"available": False}, None, [])}["raid"]["note"]
-            check(note2 == "读到 2 个单盘存储空间、1 个 RAID 阵列：md2（RAID 5）",
+            check(note2 == "已获取 2 个单盘存储空间、1 个 RAID 阵列：md2（RAID 5）",
                   "P0-01 能力项：单盘与多成员阵列混合时分别计数")
             # 历史告警标题归一
             e = AlertEngine(os.path.join(tmp, "alerts.db"), now=1800000000)
@@ -3426,7 +3427,7 @@ def test_0_1_30_containers_services_page():
           and "setText('boxHeroSvc', sv.available ? String(sv.count || 0) : '—');" in js
           and "'运行中的系统服务'" in js and "运行中的系统服务 · 只读查询" not in js
           and "setText('boxHeroPorts', String(byPort.length));" in js
-          and "setText('boxHeroPortsSub', ports.length ? (ports.length + ' 条监听') : '未读取到监听端口');" in js
+          and "setText('boxHeroPortsSub', ports.length ? (ports.length + ' 条监听') : '暂未获取监听端口');" in js
           and "setText('boxStatRunning'" not in js and "setText('boxStatSvc'" not in js,
           "三数概览取值：容器运行 / 已停止、系统服务可用性、去重端口数与监听条数")
 
@@ -3435,7 +3436,7 @@ def test_0_1_30_containers_services_page():
           and ".hkpi + .hkpi { border-left: 1px solid var(--hairline); }" in css
           and ".hero-kpis .hnum { font-size: 40px; }" in css
           and ".hk-sub {" in css
-          and "#page-containers .hero { align-items: stretch; }" in css
+          and "#page-containers .hero, #page-cpu .hero { align-items: stretch; }" in css
           and "#page-containers .hero { align-items: start; }" not in css
           and ".hero-kpis { grid-template-columns: 1fr; gap: 10px; }" in css
           and ".hero-kpis .hnum { font-size: 30px; }" in css,
@@ -3472,11 +3473,11 @@ def test_0_1_31_containers_layout_and_footnote():
     css = (ROOT / "package" / "app" / "www" / "maibo.css").read_text(encoding="utf-8")
     spec = (ROOT / "docs" / "ui-spec.md").read_text(encoding="utf-8")
 
-    check("#page-containers .hero { align-items: stretch; }" in css
+    check("#page-containers .hero, #page-cpu .hero { align-items: stretch; }" in css
           and "#page-containers .hero { align-items: start; }" not in css
-          and "#page-containers .hero > article.dcard .herochart { flex: 1; display: flex; flex-direction: column; }" in css
-          and "#page-containers .hero > article.dcard .hc-plot { height: auto; flex: 1; min-height: 150px; }" in css
-          and "#page-containers .hero > article.dcard .hc-plot { min-height: 108px; }" in css,
+          and "#page-containers .hero > article.dcard .herochart,\n#page-cpu .hero > article.dcard .herochart { flex: 1; display: flex; flex-direction: column; }" in css
+          and "#page-containers .hero > article.dcard .hc-plot,\n#page-cpu .hero > article.dcard .hc-plot { height: auto; flex: 1; min-height: 150px; }" in css
+          and "#page-containers .hero > article.dcard .hc-plot,\n  #page-cpu .hero > article.dcard .hc-plot { min-height: 108px; }" in css,
           "容器页主卡与侧栏恢复等高对齐；主卡图表占满剩余高度（桌面 min-height 150px，≤760px 108px）")
 
     check('<section class="panel glass tablecard" id="boxTableCard" aria-labelledby="boxTableTitle">' in html
@@ -3753,12 +3754,15 @@ def test_0_1_33_copy_no_readonly():
 
     check(no_readonly_positioning(html) and no_readonly_positioning(js),
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
-    check('<p class="sd">系统监控，给飞牛 fnOS 用。</p>' in html
-          and "本机监控服务，界面随应用内置" in html
-          and 'id="aboutVersion">0.6.5<' in html
+    check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' in html
+          and "本机运行，界面内置于应用" in html
+          and 'id="aboutVersion">0.6.16<' in html
           and "默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。" in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于称「系统监控」，版本 0.6.5；页脚与边界行不再以只读作定位")
+          "设置 → 关于称「面向飞牛 fnOS 的系统监控应用」，版本 0.6.16；页脚与边界行不再以只读作定位")
+    check('id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer"' in html
+          and "飞牛应用开放平台开发文档" in html,
+          "设置 → 关于「文档依据」提供飞牛应用开放平台开发文档跳转链接")
     check("只看，不动 NAS" not in html
           and "不做写操作" not in html and "不修改 NAS" not in html
           and "默认仅本机运行：不需要账号，也不做多机纳管；外部通知默认关闭" in html,
@@ -3780,7 +3784,7 @@ def test_0_1_33_copy_no_readonly():
           and "dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务')" in js,
           "阵列 readonly 状态展示为「写保护」；引导 / 来源说明 / 服务抽屉改用中性表述")
     check("## 对外称呼与实现边界" in spec
-          and "系统监控，给飞牛 fnOS 用。" in spec
+          and "面向飞牛 fnOS 的系统监控应用。" in spec
           and "写保护" in spec
           and "当前版本实现仍保持只读采集" in spec,
           "规范同步 0.1.33：对外称「系统监控」、写保护状态与实现边界说明")

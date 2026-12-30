@@ -114,7 +114,7 @@ def test_group_resources():
           and "dheroHtml('CPU', 'i-cpu', 'c-cpu', svHasCpu" in JS
           and "dminiHtml('i-proc', 'c-gray', '进程'" in JS
           and "dminiHtml('i-rings', 'c-gray', '线程'" in JS
-          and "未读到分组占用" in JS
+          and "暂未获取分组占用" in JS
           and "svBits" not in JS,
           "服务抽屉主卡改为内存 / CPU，小卡展示状态 / 进程 / 线程 / 类型，meta 不再重复资源占用")
     check(process_group_resources({"cpu_pct": 5.0, "mem_bytes": 2048, "threads": 12, "count": 3})

@@ -940,6 +940,9 @@ class History:
             "now": now_i,
             "window_days": int(window_days),
             "coverage_hours": 0,
+            "coverage_days": 0,
+            "days_needed": 7,
+            "weekday_ready": False,
             "enough": False,
             "reason": None,
             "hourly": [],
@@ -962,6 +965,7 @@ class History:
             return result
         hour_buckets = {}
         weekday_buckets = {}
+        weekday_days = {}
         kind_buckets = {}
         by_ts = {}
         for r in rows:
@@ -970,6 +974,7 @@ class History:
             dt = datetime.fromtimestamp(ts)
             h = dt.hour
             wd = dt.weekday()
+            weekday_days.setdefault(wd, set()).add(dt.date())
             kind = "weekend" if wd >= 5 else "weekday"
             metrics = self._hour_metrics(r)
             targets = (hour_buckets.setdefault(h, {}), weekday_buckets.setdefault(wd, {}),
@@ -997,6 +1002,7 @@ class History:
             weekday_out.append({
                 "weekday": wd, "label": weekday_names[wd],
                 "samples": len(bucket.get("cpu") or []),
+                "days": len(weekday_days.get(wd) or ()),
                 "cpu": self._bucket_stat(bucket.get("cpu")),
                 "mem": self._bucket_stat(bucket.get("mem")),
                 "net": self._bucket_stat(bucket.get("net"), 0),
@@ -1006,6 +1012,10 @@ class History:
         first_ts = rows[0]["ts"]
         result["coverage_hours"] = int(rows[-1]["ts"] - first_ts) // 3600 + 1
         result["enough"] = result["coverage_hours"] >= 24 and len(rows) >= 12
+        coverage_days = int(result["coverage_hours"]) // 24
+        result["coverage_days"] = coverage_days
+        result["days_needed"] = max(0, 7 - coverage_days)
+        result["weekday_ready"] = coverage_days >= 7
 
         # 当前小时 vs 昨日同时段 vs 近 7 天同时段基线
         cur_row = rows[-1]
@@ -1048,29 +1058,34 @@ class History:
             med = stat["med"] if stat else None
             p25 = stat["p25"] if stat else None
             p75 = stat["p75"] if stat else None
+            # 判定与展示统一按 1 位小数：0.94 与 0.90 界面上都是 0.9%，不能判成「超出」
+            cur_r = round(float(cur_val), 1) if cur_val is not None else None
+            y_r = round(float(y_val), 1) if y_val is not None else None
 
             def delta(base):
-                if cur_val is None or base is None or abs(base) < 1e-9:
+                if cur_r is None or base is None or abs(float(base)) < 1e-9:
                     return None
-                return round((float(cur_val) - float(base)) / float(base) * 100.0, 1)
+                return round((cur_r - float(base)) / float(base) * 100.0, 1)
 
+            # 同期样本少于 3 天时不给位置判定，避免用 1~2 天样本下「异常」结论
+            enough_samples = len(base_rows) >= 3
             position = None
-            if cur_val is not None and p25 is not None and p75 is not None:
-                if cur_val > p75:
+            if enough_samples and cur_r is not None and p25 is not None and p75 is not None:
+                if cur_r > p75:
                     position = "above"
-                elif cur_val < p25:
+                elif cur_r < p25:
                     position = "below"
                 else:
                     position = "within"
             return {
                 "label": label,
-                "current": round(cur_val, 1) if cur_val is not None else None,
-                "yesterday": round(y_val, 1) if y_val is not None else None,
+                "current": cur_r,
+                "yesterday": y_r,
                 "baseline": med,
                 "p25": p25,
                 "p75": p75,
                 "delta_pct": delta(med),
-                "delta_yesterday_pct": delta(y_val),
+                "delta_yesterday_pct": delta(y_r),
                 "position": position,
                 "samples": len(vals),
             }
@@ -1080,6 +1095,7 @@ class History:
             "current_ts": cur_ts,
             "yesterday_ts": int(y_row["ts"]) if y_row is not None else None,
             "baseline_days": len(base_rows),
+            "enough_samples": len(base_rows) >= 3,
             "baseline_scope": scope,
             "daytype": cur_kind,
             "daytype_label": "周末" if cur_kind == "weekend" else "工作日",

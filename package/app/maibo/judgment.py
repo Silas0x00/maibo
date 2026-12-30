@@ -160,22 +160,22 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
         label = "%d 项需要处理" % pending_count
         statement = "有 %d 项需要处理" % pending_count
         if pending_items:
-            statement += "，先看「%s」" % pending_items[0]["rule_name"]
+            statement += "，请先查看「%s」" % pending_items[0]["rule_name"]
         if watch_total:
             statement += "；另有 %d 项留意" % watch_total
     elif watch_total > 0:
         level = "notice"
         label = "%d 项留意" % watch_total
         first = (watch_items or service_items)[0]
-        statement = "没有需要处理的事，%d 项留意：%s" % (watch_total, first["rule_name"])
+        statement = "暂无需要处理项，%d 项留意：%s" % (watch_total, first["rule_name"])
     else:
         level = "ok"
         if blind_spots:
             label = "暂无异常"
-            statement = "已监控的项目暂无异常，有 %d 项暂时看不到" % len(blind_spots)
+            statement = "已监控项暂无异常，%d 项暂无法读取" % len(blind_spots)
         else:
             label = "一切正常"
-            statement = "已监控的项目一切正常"
+            statement = "已监控项一切正常"
 
     reasons = pending_items + watch_items
     if len(reasons) > 20:

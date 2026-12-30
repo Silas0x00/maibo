@@ -196,9 +196,9 @@ def test_settings_consistency():
           and "重置本机显示偏好清 6 个 key" in SPEC,
           "S-05 重置本机显示偏好包含 6 个键并与文档一致")
     # S-06 恢复默认规则含严重程度
-    check("持续时间、严重程度、打扰方式与启停状态恢复为默认值" in JS
-          and "告警规则（阈值、持续、严重程度、打扰方式与启停）恢复默认" in HTML,
-          "S-06 恢复默认规则的确认文案补齐严重程度与打扰方式")
+    check("持续时间、严重程度、提醒方式与启用状态恢复为默认值" in JS
+          and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML,
+          "S-06 恢复默认规则的确认文案补齐严重程度与提醒方式")
     # S-07 设置改为即时保存：关闭时不拦截未保存规则改动
     check("function closeSettings(force)" in JS
           and "function scheduleRulesSave(delay)" in JS
@@ -212,7 +212,7 @@ def test_settings_consistency():
     check("写入突增" not in JS and "暂无足够聚合数据" not in JS,
           "S-08 INFO 不再引用已废弃的旧文案")
     # S-09 首次引导补全与措辞
-    check("先看导航、时间范围、指标卡、系统结论与体检、传感与硬盘温度、每块盘一行、开始使用" in HTML
+    check("页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用" in HTML
           and "title: '开始使用'" in JS
           and "普通应用账号无法读取" in JS
           and "风扇转速由飞牛系统内部管理" in JS

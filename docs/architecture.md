@@ -62,10 +62,10 @@ maibo/
 | `maibo/history.py` | SQLite 历史库、多级聚合、逐传感器温度聚合、保留期裁剪、清理与损坏库隔离 |
 | `maibo/events.py` | 系统事件表 `system_events`（告警触发 / 升级 / 恢复、意外重启、阵列状态变化），保留 365 天 / 最多 1000 条 |
 | `maibo/judgment.py` | 生成答案层 `judgment`（状态级别 / 结论句 / 待办 / 留意 / 最近变化 / 盲区），与 `pending_count` 同源 |
-| `maibo/rules.py` | 9 条内置告警规则的默认值、字段定义、校验、文案格式化；提醒档位（`quiet` / `standard`）与规则打扰方式（`call` / `record` / `off`） |
-| `maibo/alerts.py` | 告警判定、事件生成与恢复、四态处置、稍后提醒、严重程度、只记录冷却（6 小时）、通知已读、年度/月度计数 |
+| `maibo/rules.py` | 9 条内置告警规则的默认值、字段定义、校验、文案格式化；提醒模式（`quiet` / `standard`）与规则提醒方式（`call` / `record` / `off`） |
+| `maibo/alerts.py` | 告警判定、事件生成与恢复、四态处置、稍后提醒、严重程度、仅记录冷却（6 小时）、通知已读、年度/月度计数 |
 | `maibo/exports.py` | 告警与历史聚合 CSV 导出（UTF-8 BOM、首行范围元数据、公式注入防护、行数上限：告警 5000 / 历史 50000） |
-| `maibo/notify.py` | 多渠道通知：渠道配置校验（`min_severity` / `recovered` / `channels`）、凭据独立文件读写（0600）、飞书一键授权设备流（begin / poll、`tenant_access_token` 内存缓存、open_id 私聊）与群机器人 Webhook 签名兜底、Webhook HMAC、SMTP、任务队列与有限重试、清空代次（epoch）防在途写回、发送记录与清理 |
+| `maibo/notify.py` | 多渠道通知：渠道配置校验（`min_severity` / `recovered` / `channels`）、凭据独立文件读写（0600）、飞书一键授权设备流（begin / poll、`tenant_access_token` 内存缓存、open_id 私聊）与群机器人 Webhook（备选）签名、Webhook HMAC、SMTP、任务队列与有限重试、清空代次（epoch）防在途写回、发送记录与清理 |
 | `maibo/schema.py` | SQLite 结构版本与幂等迁移（`PRAGMA user_version`，当前 v3：`record_only` 列、系统事件表、通知任务与发送记录表） |
 | `maibo/datastats.py` | 本机 SQLite 与日志占用统计（`GET /api/data/stats`，含 `system_events` / `notify_jobs` / `notify_log`），不返回绝对路径 |
 
@@ -86,14 +86,14 @@ maibo/
 
 ## HTTP API
 
-所有 `/api/*` 请求都要求网关注入的身份头：`X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin`。本地调试（`MAIBO_DEV=1`）自动视为管理员 `dev`。写接口（设置 / 规则 / 通知 / 告警处置）与清理接口做管理员校验，非管理员返回 403 中文提示；通知配置、测试发送与发送记录仅管理员（非管理员 `GET /api/notify` 只返回 `{admin:false}`）；通知已读、读取与 CSV 导出对所有登录用户开放；非管理员读取进程详情时命令行参数被省略。
+所有 `/api/*` 请求都要求网关注入的身份头：`X-Trim-Userid`、`X-Trim-Username`、`X-Trim-Isadmin`。本地调试（`MAIBO_DEV=1`）自动视为管理员 `dev`。写接口（设置 / 规则 / 通知 / 告警处置）与清理接口做管理员校验，非管理员返回 403 中文提示；通知配置、发送测试与发送记录仅管理员（非管理员 `GET /api/notify` 只返回 `{admin:false}`）；通知已读、读取与 CSV 导出对所有登录用户开放；非管理员读取进程详情时命令行参数被省略。
 
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /api/snapshot` | 最新完整快照（系统、硬件、容器、服务、端口、告警摘要、`judgment` 答案层等；`settings` 剔除 `notify`） |
 | `GET /api/history?range=1h\|24h\|7d\|30d` | 主指标历史桶与 `sensor_series`（含 `coverage_seconds` / `range_seconds` / `enough`） |
 | `GET /api/history/export?granularity=minute\|hour\|day` | 历史聚合 CSV 导出（所有登录用户） |
-| `GET /api/alerts?days=&limit=&offset=&date=&month=&year=&rule=&call=1` | 告警记录与筛选（`call=1` 只看会叫我；支持分页与按日 / 月 / 年 / 规则过滤） |
+| `GET /api/alerts?days=&limit=&offset=&date=&month=&year=&rule=&call=1` | 告警记录与筛选（`call=1` 仅看主动提醒；支持分页与按日 / 月 / 年 / 规则过滤） |
 | `GET /api/alerts/export?days=&month=&year=&rule=&call=1` | 告警记录 CSV 导出（按当前筛选，最多 5000 行） |
 | `GET /api/alerts/heatmap?year=` | 年度告警日历数据（每日计数、严重程度、监测 / 未来标记） |
 | `GET /api/events?limit=&since=` | 系统事件时间线（告警触发 / 升级 / 恢复、系统重启、阵列状态变化） |
@@ -102,8 +102,8 @@ maibo/
 | `POST /api/alerts/state` | 告警处置：`handled` / `watching` / `snoozed` / `cleared`（仅管理员） |
 | `GET /api/notify` | 通知配置、渠道 `configured` / 标志位（含 `app_set` / `open_id_set` / `brand` / `mode`）与保留策略（管理员；非管理员只返回 `{admin:false}`） |
 | `PUT /api/notify` | 保存通知配置与凭据（`config` / `secrets` / `clear_secrets`，仅管理员；凭据不回显） |
-| `POST /api/notify/test` | 对指定渠道测试发送（`channel` = `feishu` / `email` / `webhook`，仅管理员） |
-| `GET /api/notify/log?limit=` | 通知发送记录（`limit` 1–200，仅管理员） |
+| `POST /api/notify/test` | 对指定渠道发送测试消息（`channel` = `feishu` / `email` / `webhook`，仅管理员） |
+| `GET /api/notify/log?limit=&offset=&channel=&result=` | 通知发送记录（`limit` 1–200、`offset`、`channel` / `result` 筛选，返回 `all_total` 与 `latest`，仅管理员） |
 | `POST /api/notify/feishu/auth/start` | 发起飞书一键授权设备流，返回授权链接 / 用户码 / 有效期 / 轮询间隔（仅管理员） |
 | `GET /api/notify/feishu/auth/status` | 按间隔轮询飞书授权结果；成功后写凭据并启用渠道（仅管理员） |
 | `GET /api/processes?sort=&limit=` | 全部进程按容器 / 服务 / 内核线程 / 程序分组（含组汇总与组键，组汇总含组内线程合计 `threads`；`sort` = `cpu` / `mem` / `pid` / `name`；`limit` 截断并回写 `shown` / `truncated`，上限 5000） |
@@ -144,7 +144,7 @@ SQLite 表与保留期：
 | `sensor_minutes` | 48 小时 | 逐传感器温度分钟聚合 |
 | `sensor_hours` | 1 年 | 逐传感器温度小时聚合 |
 | `meta` | — | 运行元数据（如累计观测时长、首次采样时间） |
-| `alert_events` | 365 天、最多 5000 条 | 告警事件（`record_only` 标记只记录） |
+| `alert_events` | 365 天、最多 5000 条 | 告警事件（`record_only` 标记仅记录） |
 | `alert_daily` | 1 年 | 每日告警计数 |
 | `alert_reads` | 随事件 | 通知已读状态 |
 | `alert_acks` | 随事件 | 处置状态（已处理 / 长期关注） |
@@ -172,7 +172,7 @@ SQLite 表与保留期：
 - 概览首屏为硬件图表卡，其后为「值得关注」面板（`#worth`，`alerts.worth` 最多 4 条）；原答案层（`judgment` 状态句 / 依据 / 待办 / 留意 / 最近变化 / 盲区）收进标题旁「系统结论」状态按钮（显示 `judgment.label`）与弹框 `#conclModal`，顶栏铃铛仍是通知中心。首次访问弹出 30 秒首启卡替代默认 7 步导览（导览保留在设置 → 通用 → 使用引导）。
 - 分享面板包含状态图（Canvas 自绘，默认隐藏主机名 / IP / 序列号）与页面截图（克隆 DOM 内联样式后经 SVG `foreignObject` 绘制到 Canvas；预览用 FileReader data URL，不放宽 CSP）；CSV 导出走统一 `fetchCsv` 并解析 `X-Maibo-Rows` / `X-Maibo-Truncated`。
 - 事件驱动 UI：快照轮询、历史加载、抽屉按刷新间隔节流刷新、浮层与设置弹层独立管理焦点归还；移动端底部「更多」打开页面网格（当前页高亮，含设置与搜索入口）。
-- 设置采用即时保存：告警规则与通知分区的开关、分段、下拉与恢复此条默认点击即写入，文本与数值输入失焦或回车自动提交；无全局保存按钮、未保存徽标与关闭拦截，切换分区或关闭设置时刷新仍在提交的修改。设置 → 通知面板（管理员）：推送级别分段、恢复通知开关、飞书 / 邮件 / 通用 Webhook 三张渠道卡（启用开关、已配置状态、字段输入、测试发送、清除凭据）、自动保存状态与最近发送记录；凭据输入框不回显已保存内容，非管理员只显示无权限说明。
+- 设置采用即时保存：告警规则与通知分区的开关、分段、下拉与恢复此条默认点击即写入，文本与数值输入失焦或回车自动提交；无全局保存按钮、未保存徽标与关闭拦截，切换分区或关闭设置时刷新仍在提交的修改。设置 → 通知面板（管理员）：推送级别分段、恢复通知开关、飞书 / 邮件 / 通用 Webhook 三张渠道卡（启用开关、已配置状态、字段输入、发送测试、清除凭据）、自动保存状态与最近发送（默认折叠、每页 20 条、按渠道 / 结果筛选、摘要显示总数与最新状态，带事件的记录可跳转告警抽屉）；凭据输入框不回显已保存内容，非管理员只显示无权限说明。
 
 ## 生命周期
 

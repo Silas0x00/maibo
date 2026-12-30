@@ -10,7 +10,7 @@
 - 存储空间容量：≥ 85% 留意 / ≥ 95% 告警，持续 5 分钟
 - 阵列降级：RAID 阵列降级或成员故障，立即记录
 - 硬盘健康：SMART 健康失败或重映射 / 待映射 / 离线不可修正 / 介质错误 / 严重警告 > 0，立即记录
-  （仅在 SMART 可读时判定，读不到不误报）
+  （仅在 SMART 可读时判定，无法读取不误报）
 冷却：同一规则（按对象）每小时最多记录 1 次；保留近 365 天且最多 5000 条记录。
 通知已读状态与四态处置（待处理 / 长期关注 / 已处理 / 已恢复）及稍后提醒存应用自己的 SQLite；事件删除时同步清理。
 """
@@ -90,7 +90,7 @@ def _fmt_bytes(n):
     return "%.1f %s" % (x, units[i])
 
 COOLDOWN = 3600
-# 只记录模式（不打断）的同类事件记录冷却更长，避免刷屏污染记录
+# 仅记录模式（不打断）的同类事件记录冷却更长，避免刷屏污染记录
 RECORD_COOLDOWN = 6 * 3600
 MAX_EVENTS = 5000
 RETENTION_DAYS = 365
@@ -152,7 +152,7 @@ def _create_table(conn):
 
 
 def _ensure_columns(conn):
-    """旧库补列（严重程度 severity / 只记录 record_only 为后加字段）。"""
+    """旧库补列（严重程度 severity / 仅记录 record_only 为后加字段）。"""
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_events)")}
     except sqlite3.Error:
@@ -238,7 +238,7 @@ class AlertEngine:
         self._window = deque()   # (ts, dr, dw, rx, tx)
 
     def set_rules(self, overrides=None, profile=None):
-        """应用规则覆盖值与提醒档位（热更新，无需重启）。非法覆盖值时保持现有规则。"""
+        """应用规则覆盖值与提醒模式（热更新，无需重启）。非法覆盖值时保持现有规则。"""
         if profile is None:
             profile = self._profile
         if profile not in ("quiet", "standard"):
@@ -675,7 +675,7 @@ class AlertEngine:
             if not name:
                 continue
             info = smart_disks.get(name) or {}
-            # 仅在 SMART 可读时判定；读不到保持沉默，不误报
+            # 仅在 SMART 可读时判定；无法读取保持沉默，不误报
             if not info.get("ok"):
                 continue
             signals = []

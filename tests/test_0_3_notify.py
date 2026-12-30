@@ -485,7 +485,7 @@ def test_webhook_and_retry():
                   "调高到仅故障后 severe 不推送")
             notifier.save({"config": {"min_severity": "severe"}})
 
-            # 只记录 / 恢复开关
+            # 仅记录 / 恢复开关
             rec_payload = dict(payload, id=10, title="温度超过 90°C 已恢复")
             rec_payload["severity"] = "severe"
             notifier.save({"config": {"recovered": False}})
@@ -499,7 +499,7 @@ def test_webhook_and_retry():
             check(rec_body["event"] == "alert_recover" and "已恢复" in rec_body["title"],
                   "恢复通知以 alert_recover 发送")
             check(notifier.submit("alert_trigger", dict(payload, id=11, record_only=True)) is None,
-                  "只记录模式的告警不推送")
+                  "仅记录模式的告警不推送")
             check(notifier.submit("reboot", payload) is None, "非告警动作不入队")
 
             # 发送记录保留上限 1000 条
@@ -911,9 +911,12 @@ class _FakeMon:
             return {"ok": False, "channel": channel, "error": "发送失败"}
         return {"ok": True, "channel": channel, "error": None}
 
-    def notify_log(self, limit=100, offset=0):
-        self.calls.append(("log", limit))
-        return {"items": [], "total": 0, "retention_days": 365, "max_rows": 1000}
+    def notify_log(self, limit=100, offset=0, channel=None, result=None):
+        self.calls.append(("log", limit, offset, channel, result))
+        return {"items": [], "total": 0, "all_total": 0, "latest": None,
+                "channel": channel or "", "result": result or "",
+                "offset": offset, "limit": limit, "has_more": False,
+                "retention_days": 365, "max_rows": 1000}
 
 
 def _http(opener, port, method, path, body=None, headers=None):
@@ -959,8 +962,19 @@ def test_http_routes():
         check(st == 200 and body.get("admin") is True and "min_severity" in body,
               "GET /api/notify（管理员）返回通知描述")
         st, body = _http(opener, port, "GET", "/api/notify/log?limit=999")
-        check(st == 200 and body["max_rows"] == 1000 and fake.calls[-1] == ("log", 200),
+        check(st == 200 and body["max_rows"] == 1000
+              and fake.calls[-1] == ("log", 200, 0, None, None),
               "GET /api/notify/log 夹紧 limit 上限 200")
+        st, body = _http(opener, port, "GET",
+                         "/api/notify/log?limit=20&offset=40&channel=feishu&result=fail")
+        check(st == 200 and fake.calls[-1] == ("log", 20, 40, "feishu", "fail")
+              and body["channel"] == "feishu" and body["result"] == "fail",
+              "GET /api/notify/log 透传 channel / result 筛选与分页")
+        st, body = _http(opener, port, "GET",
+                         "/api/notify/log?channel=sms&result=bogus&offset=-5")
+        check(st == 200 and fake.calls[-1] == ("log", 100, 0, None, None)
+              and body["channel"] == "" and body["result"] == "",
+              "GET /api/notify/log 非法筛选参数回退为空与 offset 夹紧 0")
         st, body = _http(opener, port, "PUT", "/api/notify", {"config": {"min_severity": "warning"}})
         check(st == 200 and body.get("admin") is True
               and fake.calls[-1][0] == "save",
@@ -1029,7 +1043,7 @@ def test_monitor_schema_and_stats():
                   "通知配置写入设置存储")
             check(os.path.isfile(paths.notify_secrets_path), "凭据写入独立文件")
 
-            # 告警钩子：非只记录 → 系统事件 + 通知任务
+            # 告警钩子：非仅记录 → 系统事件 + 通知任务
             base = int(time.time()) + 1000
             payload = {"id": 101, "rule": "temp_high", "title": "温度超过 90°C",
                        "subject": "CPU 封装", "kind": "temp", "subject_id": "cpu",
@@ -1041,7 +1055,7 @@ def test_monitor_schema_and_stats():
                   "告警钩子提交通知任务")
             mon._on_alert_event("alert_trigger", dict(payload, record_only=True))
             check(mon.notify_describe()["pending_jobs"] == 1,
-                  "只记录事件不提交通知任务")
+                  "仅记录事件不提交通知任务")
             mon.notifier.process_pending(now=base + 1)
             check(len(server.requests) == 1, "告警钩子任务经后台处理发送 Webhook")
             body = json.loads(server.requests[0]["body"].decode("utf-8"))

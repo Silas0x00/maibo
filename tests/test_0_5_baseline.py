@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""0.5.0「回顾与基线」重做回归测试（不依赖真机、不访问外网、不写仓库文件）。
+"""「回看」板块（原 0.5.0 回顾与基线，0.6.10 改版、0.6.11 调整用词）回归测试。
 
 覆盖：
-1. 基线口径：中位数（抗单次尖峰）、P25–P75 常态区间、工作日 / 周末同类日分组、
-   位置判定（above / within / below）与样本数
-2. 事件回放时间轴：区间降采样、缺测保留、事发时刻指标回填
-3. 回放结论：主读数（lead）、一句话结论（headline）、峰值与事件重合判定
-4. 前端静态断言：结论 / 时间轴 / 指标条 / 可点事件 / 常态图结构、旧版式已移除、
-   涨跌不再用告警红
+1. 基线口径：中位数（抗单次尖峰）、P25–P75 波动范围、工作日 / 周末同类日分组、
+   位置判定（above / within / below）与样本数；0.6.10 起按展示精度判定、
+   同期样本少于 3 天不判异常、历史覆盖不足 7 天不画一周规律
+2. 事件回放时间轴：区间降采样、缺测保留、事发时刻指标回填、默认过去 24 小时
+3. 回放结论：主读数（lead）、一句人话结论（headline）、峰值与事件重合判定
+4. 前端静态断言：结论 / 时间轴 / 指标条 / 可点事件 / 小时柱与星期圆点、
+   跟随气泡、Y 轴单位、当前小时高亮、右侧卡片细节折叠与通俗文案
 
 运行：python3 tests/test_0_5_baseline.py
 """
@@ -96,6 +97,9 @@ def test_time_profile_baseline():
         prof = h.time_profile(now=now)
         check(prof["enough"] is True, "覆盖足够时画像可用")
         check(prof["baseline_kind"] == "median", "基线口径标记为中位数")
+        check(prof["coverage_days"] >= 7 and prof["weekday_ready"] is True
+              and prof["days_needed"] == 0,
+              "覆盖满 7 天后才标为一周规律就绪")
         h14 = prof["hourly"][14]
         check(h14["cpu"]["med"] is not None and h14["cpu"]["p25"] is not None
               and h14["cpu"]["p75"] is not None and h14["cpu"]["n"] == h14["samples"],
@@ -111,8 +115,9 @@ def test_time_profile_baseline():
         check(cpu["baseline"] is not None and cpu["p25"] is not None
               and cpu["p75"] is not None,
               "对比项给出基线与常态区间")
-        check(cpu["position"] in ("above", "within", "below"),
-              "对比项给出相对常态区间的位置")
+        check(cpu["position"] in ("above", "within", "below")
+              and cmp_["enough_samples"] is True,
+              "对比项给出相对波动范围的位置")
         check(cpu["samples"] == cmp_["baseline_days"],
               "对比项样本数与基线天数一致")
         # 中位数不应被单次尖峰拉偏：把某一天改成 1000 后中位数不变
@@ -123,6 +128,40 @@ def test_time_profile_baseline():
         prof2 = h.time_profile(now=now)
         check(prof2["compare"]["metrics"]["cpu"]["baseline"] == cpu["baseline"],
               "单次尖峰不改变中位数基线（均值口径会被拉偏）")
+
+
+def test_profile_precision_and_samples():
+    print("— 时段画像精度与样本门槛 —")
+    now = int(datetime(2026, 12, 30, 14, 0, 0).timestamp())  # 周三
+    with tempfile.TemporaryDirectory(prefix="maibo-0.5-prec-") as tmp:
+        h = History(os.path.join(tmp, "a.db"))
+        with h._lock, h._conn:
+            for back in range(1, 7):
+                ts = now - back * 86400
+                if datetime.fromtimestamp(ts).weekday() < 5:
+                    insert_hour(h._conn, ts, 0.9, 50.0)
+            insert_hour(h._conn, now, 0.94, 50.0)
+        prof = h.time_profile(now=now)
+        cpu = prof["compare"]["metrics"]["cpu"]
+        check(cpu["samples"] >= 3 and prof["compare"]["enough_samples"] is True,
+              "同类日样本够 3 天后才给位置判定")
+        check(cpu["current"] == 0.9 and cpu["baseline"] == 0.9
+              and cpu["p25"] == 0.9 and cpu["p75"] == 0.9
+              and cpu["position"] == "within" and cpu["delta_pct"] == 0.0,
+              "0.94 与 0.90 展示都是 0.9% 时判为差不多，不再误报超出")
+        check(prof["coverage_days"] < 7 and prof["weekday_ready"] is False
+              and prof["days_needed"] >= 1,
+              "历史覆盖不足 7 天时一周规律未就绪并给出还需天数")
+    with tempfile.TemporaryDirectory(prefix="maibo-0.5-few-") as tmp:
+        h2 = History(os.path.join(tmp, "b.db"))
+        with h2._lock, h2._conn:
+            insert_hour(h2._conn, now - 86400, 25.0, 50.0)
+            insert_hour(h2._conn, now, 90.0, 50.0)
+        prof2 = h2.time_profile(now=now)
+        cpu2 = prof2["compare"]["metrics"]["cpu"]
+        check(cpu2["samples"] < 3 and prof2["compare"]["enough_samples"] is False
+              and cpu2["position"] is None,
+              "同期样本少于 3 天时即使当前值很高也不判异常")
 
 
 def test_timeline_and_summary():
@@ -164,18 +203,32 @@ def test_timeline_and_summary():
         check(near["metrics"]["gap_seconds"] <= 3600,
               "事发指标取 1 小时内的最近采样")
         summ = rep["summary"]
-        check(summ["lead"] and summ["lead"]["label"] == "CPU 峰值"
+        check(summ["lead"] and summ["lead"]["label"] == "CPU 最高"
               and summ["lead"]["value"].endswith("%"),
-              "结论给出主读数（CPU 峰值）")
+              "结论给出主读数（CPU 最高）")
         check(Monitor._pct(100.0) == "100%" and Monitor._pct(33.4) == "33.4%",
               "主读数整数值不带 .0 尾巴")
-        check(isinstance(summ["headline"], str) and summ["headline"],
-              "结论给出一句话说明")
+        check(isinstance(summ["headline"], str) and summ["headline"]
+              and "CPU 最高" in summ["headline"] and "平均" in summ["headline"],
+              "结论先给一句人话（最高多少、平均多少）")
         check("narrative" not in rep, "0.5.0 移除 narrative 字段")
         # 峰值落在告警时刻附近 → headline 指出重合
         if summ["peak_event"]:
             check(summ["peak_event"]["title"] in summ["headline"],
                   "峰值与事件重合时结论点出该事件")
+        # 有采样但无事件：一句话里直接说明没有事件
+        db3 = os.path.join(tmp, "c.db")
+        mon3 = Monitor.__new__(Monitor)
+        mon3.history = History(db3)
+        mon3.events = SystemEvents(db3)
+        with mon3.history._lock, mon3.history._conn:
+            insert_minute(mon3.history._conn, now - 3600, 12.0, 40.0)
+        rep3 = mon3.replay(now=now)
+        check(rep3["period"] == "24h" and rep3["label"] == "过去 24 小时",
+              "回放默认看过去 24 小时")
+        check(rep3["summary"]["headline"].startswith("过去 24 小时：CPU 最高")
+              and "没有记录到系统事件" in rep3["summary"]["headline"],
+              "有采样无事件时结论文案直接说明没有事件")
         # 无事件时结论不编造
         ev2 = SystemEvents(os.path.join(tmp, "b.db"))
         mon2 = Monitor.__new__(Monitor)
@@ -229,7 +282,7 @@ def test_release_fixes_static():
           and "sv.state === 'active' ? '运行中' : (sv.state || '—')" not in js,
           "失败服务抽屉状态映射中文，名称解析并入 failed_items")
     # F9 关于页无 fnOS 版本号时不重复行标题
-    check("'未读取到 fnOS 版本号'" in js and "'系统 ' + (ctx.host.os_name" not in js,
+    check("'暂未获取 fnOS 版本号'" in js and "'系统 ' + (ctx.host.os_name" not in js,
           "关于页缺少 fnOS 版本号时给出明确说明而非重复系统名")
     # F10 PUT /api/settings 响应脱敏
     check('{"settings": self._sanitize_settings(updated), "admin": True}' in server,
@@ -252,8 +305,8 @@ def test_frontend_static():
         check(fn in js, "JS 含 %s" % fn)
     for cls in (".bas-verdict", ".bv-val", ".bas-tl", ".btl-line", ".btl-tip",
                 ".bas-tl-mark", ".bas-strip", ".bsi-val", ".bas-ev", ".bev-dot",
-                ".bas-hband", ".bas-nowtag", ".bas-nowcard", ".bn-pos",
-                ".btl-peak", ".btl-peakline"):
+                ".bas-hband", ".bas-nowtag", ".bas-nowcard", ".bn-say", ".bn-detail",
+                ".bas-tip", ".bas-hy", ".btl-peak", ".btl-peakline"):
         check(cls in css, "CSS 含 %s" % cls)
     check("data-baseline-metric" in js and "data-baseline-ev=" in js
           and "data-baseline-evrow=" in js,
@@ -286,13 +339,54 @@ def test_frontend_static():
           "面板副标题并入当前时间段")
     check("h.hour % 3 === 0" not in js and "bas-hcol em" not in css,
           "柱图上方重复的小时刻度已移除")
-    check('id="baselinePanel"' in html and 'data-baseline="profile"' in html,
-          "概览保留回顾与基线面板与两个页签")
+    check('id="baselinePanel"' in html and 'data-baseline="profile"' in html
+          and '<h2 id="baselineTitle">回看</h2>' in html
+          and 'data-baseline="replay">历史回放<' in html
+          and 'data-baseline="profile">时段规律<' in html
+          and 'aria-label="查看方式"' in html,
+          "概览保留回看面板，页签为「历史回放 / 时段规律」")
     check("prefers-reduced-motion" in js and "focusBaselineEvent" in js,
           "时间轴定位尊重减少动效偏好")
-    # 0.5.0 复核：时段命名、指标配色、异常区分、一周常态密度
+    # 0.6.10 通俗化改版：默认过去 24 小时、术语、交互与判定
     check("'last_night', '夜间'" in js and "昨晚" not in js,
-          "回放区间改称「夜间」（跨天的 18:00–06:00 不再用「昨晚」含糊表述）")
+          "回放区间保留「夜间」（跨天的 18:00–06:00 不用「昨晚」含糊表述）")
+    check("replayPeriod: '24h'" in js and "state.replayPeriod || '24h'" in js
+          and "['24h', '过去 24 小时']" in js and "['7d', '过去 7 天']" in js,
+          "回放默认改为过去 24 小时，选项写「过去 24 小时 / 过去 7 天」")
+    check("一天内的常态" not in js and "一周常态" not in js
+          and "常态区间" not in js and "常态中位数" not in js and "P25–P75" not in js,
+          "旧版术语（一天内的常态 / 一周常态 / 常态区间 / P25–P75）已从界面移除")
+    check("每小时规律（0–23 点）" in js and "每周规律（周一到周日）" in js
+          and "日常波动范围" in js and "同期日常约" in js
+          and "处于日常波动范围内。" in js
+          and "发生了什么" not in js and "平时什么样" not in js
+          and "发生过的事" not in js and 'aria-label="看什么"' not in html,
+          "面板文案使用专业表述（历史回放 / 时段规律、事件记录、每小时 / 每周规律、日常波动范围）")
+    check("bas-hnow" not in js and "bas-hnow" not in css
+          and "data-bas-tip" in js and "function initBaselineTips(" in js
+          and ".bas-tip" in css and "data-bas-y" in js,
+          "去掉黑色短横线，小时柱与星期圆点改为悬停 / 点按跟随气泡")
+    check("当前 ' + esc(basMetricFmt(metric, cur))" in js
+          and ".bas-hcol:hover" in css and ".bas-hcol.is-now" in css
+          and ".bas-hcol.is-abnormal {" in css,
+          "当前小时整列高亮并在柱顶标「当前 X%」，确实超出时整列与标签转红")
+    check('class="bas-hy"' in js and ".bas-hy" in css,
+          "24 小时柱图补齐带单位的 Y 轴刻度")
+    check("<details class=\"bn-detail\"><summary>细节</summary>" in js
+          and ".bn-detail" in css and "样本不足，暂不判定" in js
+          and "enough_samples" in js,
+          "当前卡片默认只给一句结论、细节收进「细节」，样本不足不判异常")
+    check("历史数据覆盖不足，再积累 ' + Math.max(1, daysNeed)" in js
+          and "weekday_ready" in js,
+          "历史覆盖不足 7 天时不画每周规律，提示还需积累天数")
+    check("这段时间的汇总" in js and "整段平均 · 最高 · 总量" in js
+          and "没有记录到告警、重启或其他系统事件" in js
+          and "事件记录" in js,
+          "回放汇总区写清整段平均 / 最高 / 总量，无事件时用一句说明替代「0 条」")
+    check("function baselineWeekChart(" in js and "bas-wdot" in js
+          and "data-bas-tip=\"' + esc(tip)" in js
+          and ".bas-wdot:hover i" in css,
+          "星期圆点同样接入跟随气泡并高亮")
     check("function basRangeText(" in js and "basRangeText(r.start, r.end)" in js,
           "回放副标题给出绝对日期区间")
     for m, c in (("'cpu'", "var(--cpu)"), ("'mem'", "var(--mem)"),
@@ -347,9 +441,10 @@ def test_frontend_static():
 
 
 def main():
-    print("0.5.0 回顾与基线回归测试")
+    print("回看（原回顾与基线）回归测试")
     test_baseline_stats()
     test_time_profile_baseline()
+    test_profile_precision_and_samples()
     test_timeline_and_summary()
     test_history_peak_ts()
     test_frontend_static()

@@ -10,7 +10,7 @@ import sqlite3
 
 log = logging.getLogger("maibo.schema")
 
-# v1：0.1.x 历史 + 告警基础表；v2：0.2.0 增加告警打扰方式列与系统事件表；
+# v1：0.1.x 历史 + 告警基础表；v2：0.2.0 增加告警提醒方式列与系统事件表；
 # v3：0.3.0 增加通知任务与发送记录表；v4：0.4.0 增加进程历史表
 SCHEMA_VERSION = 4
 

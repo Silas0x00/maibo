@@ -41,7 +41,7 @@
 | fnOS 系统版本号 | 优先 `TRIM_SYS_VERSION`；兜底官方 API `trim.system.getPlatformConfig`（Unix Socket `/var/run/trim_open_gateway_apiscope.socket`，`POST /api/v1/trimapp`，`Authorization: Bearer $TRIM_API_TOKEN`，`config/resource` 声明 `api-scope`）；仍读不到回退 `/etc/os-release` | 可用；token 每次从环境变量读取、不落盘、不暴露前端；仅读取 `systemVersion` |
 | 运行时间 / 负载 | `/proc/uptime`、`/proc/loadavg` | 可用 |
 | CPU 型号 / 核心 / 线程 | `/proc/cpuinfo`、`/sys/devices/system/cpu/` | 可用 |
-| 每核频率 / 调频策略 | `/sys/devices/system/cpu/cpuN/cpufreq/scaling_cur_freq`（MHz，读不到回退 `/proc/cpuinfo` 的 `cpu MHz`）与 `scaling_governor`（60 秒缓存） | 可用性取决于内核；读不到时字段为 `null`，界面显示「—」，不报错；`cpu.cores[]` 含 `{id, pct, freq_mhz, governor}`，`cpu.freq_mhz` 在两处都读不到时取各核均值 |
+| 每核频率 / 调频策略 / 拓扑 | `/sys/devices/system/cpu/cpuN/cpufreq/scaling_cur_freq`（MHz，无法读取时回退 `/proc/cpuinfo` 的 `cpu MHz`）、`scaling_governor`（60 秒缓存）、`topology/thread_siblings_list` / `core_id` / `physical_package_id`（缺失时由 `/proc/cpuinfo` 的 physical id / core id 配对兜底）与 `cpu_capacity`（仅用于判断异构核心） | 可用性取决于内核；无法读取时字段为 `null` 或空列表，界面降级不标注，不报错。`cpu.cores[]` 含 `{id, pct, freq_mhz, governor, physical_core, siblings, core_type}`：`physical_core` 为按物理核顺序编号的分组，`siblings` 为同物理核线程号（含自身），`core_type` 仅在 `cpu_capacity` 可读且各物理核存在差异时为 `performance` / `efficiency`，否则为 `null`；`cpu.freq_mhz` 优先取 `cpu0` 当前频率，读不到时依次回退 `/proc/cpuinfo` 与各核均值 |
 | CPU 使用率（合计 / 每核 / 用户 / 系统） | `/proc/stat` | 可用 |
 | 进程列表 / 进程内存合计 | `/proc/[pid]/{stat,status,statm}`、`/proc/[pid]/cgroup`、`/proc/[pid]` 属主 | 可用；快照里的 `processes.top_cpu` 保留有内存占用的进程前 15 项（每条含 `pid/name/ppid/uid/cpu_pct/mem_bytes/threads/state/started_at`）；进程内存合计 `processes.mem_total_bytes` 供概览环形图作分母；进程 CPU 上限按逻辑核数 ×100%，多核进程可超过 100%；全部进程与归组走按需接口 `GET /api/processes`（见下节） |
 | 进程 / 容器近 1 小时趋势 | 采样循环与 Docker 轮询的内存滚动缓存（每 5 秒记录 top 进程与运行中容器的 CPU、内存） | 可用（本地夹具验证）；不写 SQLite，重启后从零积累；按 30 秒 / 桶重采样为 120 桶，空桶为 `null`；只覆盖 top 进程与运行中容器 |
@@ -125,8 +125,8 @@
 
 ## 状态结论与系统事件
 
-- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，只记录事件不计入；`todo`（≤3 条，只来自待处理告警）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，`watch_count` 等于 `watch` 条数）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
-- 系统事件表 `system_events`：写入告警触发 / 升级 / 恢复（由告警钩子产生）、意外重启（boot time 与上次记录对比）、阵列降级 / 恢复 / 同步开始 / 完成（状态变化时）与容器事件（`docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，来自 Docker 事件轮询）；只记录模式的告警事件不写入。保留 365 天且最多 1000 条；清空系统事件只清 `system_events`，不影响告警记录与历史。
+- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，仅记录事件不计入；`todo`（≤3 条，只来自待处理告警）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，`watch_count` 等于 `watch` 条数）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
+- 系统事件表 `system_events`：写入告警触发 / 升级 / 恢复（由告警钩子产生）、意外重启（boot time 与上次记录对比）、阵列降级 / 恢复 / 同步开始 / 完成（状态变化时）与容器事件（`docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，来自 Docker 事件轮询）；仅记录模式的告警事件不写入。保留 365 天且最多 1000 条；清空系统事件只清 `system_events`，不影响告警记录与历史。
 
 ## 告警规则与处置
 
@@ -147,14 +147,14 @@
 严重程度为展示层分级（故障 `critical` / 严重 `severe` / 警告 `warning`），管理员可在设置中覆盖；默认分级见上表，规则级默认定义在 `rules.py`。分级不改变触发阈值、冷却与记录逻辑。
 
 - 窗口规则使用 `GB = 1000 ** 3`（与全站十进制容量口径一致），告警详情中的字节数按十进制格式化。
-- 同一规则（按对象）每小时最多记录 1 次；只记录模式冷却为 6 小时；`cpu_high` 按进程 / 容器主体独立冷却；事件保留近 1 年（365 天）、最多 5000 条；应用启动时把遗留的「持续中」事件标为已结束。
+- 同一规则（按对象）每小时最多记录 1 次；仅记录模式冷却为 6 小时；`cpu_high` 按进程 / 容器主体独立冷却；事件保留近 1 年（365 天）、最多 5000 条；应用启动时把遗留的「持续中」事件标为已结束。
 - 规则覆盖只保存与默认值的差异并做范围 / 跨字段校验（如 `warn < crit`）；规则名与事件标题统一，读取旧库时按规则归一化历史标题（如「写入磁盘量突增」→「磁盘写入量突增」）。
 
-### 提醒档位与打扰方式
+### 提醒模式与提醒方式
 
-- 提醒档位 `alert_profile` 存在 `config.json`（`config_version = 4`）：`quiet` 安静（默认）与 `standard` 标准。设置中只暴露这两档，切换后各规则显示当前生效的打扰方式。
-- 每条规则有打扰方式 `mode`（字段标签「打扰方式」）：`call` 叫我 / `record` 只记录 / `off` 关闭。安静档下 `disk_write`（写入磁盘）与 `net_io`（发送或接收）默认 `record`，其余规则默认 `call`；标准档全部默认 `call`。历史 `enabled: false` 仍兼容并映射为 `off`。
-- 只记录（`record`）的告警写入告警记录并标 `record_only=1`、在告警页显示「只记录」标签，但不进入 `pending_count`、铃铛、紧急弹框、「值得关注」、通知、最近恢复与系统事件；`pending_count` 与铃铛计数只统计 `call` 规则产生的待处理事件。告警页提供「只看会叫我」筛选（`call=1`），导出也沿用该筛选。
+- 提醒模式 `alert_profile` 存在 `config.json`（`config_version = 4`）：`quiet` 安静（默认）与 `standard` 标准。设置中只暴露这两种模式；档位只决定未单独修改过的规则的默认提醒方式，已单独修改的规则不受影响，界面显示当前生效的提醒方式。
+- 每条规则有提醒方式 `mode`（字段标签「提醒方式」）：`call` 主动提醒 / `record` 仅记录 / `off` 停用。安静模式下 `disk_write`（磁盘写入量）与 `net_io`（网络流量）默认 `record`，其余规则默认 `call`；标准模式全部默认 `call`。历史 `enabled: false` 仍兼容并映射为 `off`。
+- 仅记录（`record`）的告警写入告警记录并标 `record_only=1`、在告警页显示「仅记录」标签，但不进入 `pending_count`、铃铛、紧急弹框、「值得关注」、通知、最近恢复与系统事件；`pending_count` 与铃铛计数只统计 `call` 规则产生的待处理事件。告警页提供「仅看主动提醒」筛选（`call=1`），导出也沿用该筛选。
 
 ### 四态处置与稍后提醒
 
@@ -169,23 +169,24 @@
 
 ### 外部通知渠道（0.3.0）
 
-- 用途：把应用内告警（触发 / 升级 / 恢复）与容器事件（退出 / 重启 / OOM / 健康异常，动作 `docker_die` / `docker_restart` / `docker_oom` / `docker_health`，类别显示「容器事件」）推送到管理员配置的外部渠道：飞书（`feishu`：一键授权应用私聊为主，群自定义机器人 Webhook 为高级兜底）、邮件 SMTP（`email`）与通用 Webhook（`webhook`）。外部渠道**默认全部关闭**；只有管理员可在 设置 → 通知 中配置并开启，非管理员只看到无权限说明；`settings.notify` 不再出现在 `/api/snapshot` 与 `/api/settings`，`PUT /api/settings` 携带 `notify` 一律返回 400「通知配置请通过通知设置接口保存」。
-- 推送策略：`notify.min_severity` 取 `critical`（仅故障）/ `severe`（故障与严重，默认）/ `warning`（全部告警），等于或高于门槛才推送；`notify.recovered` 控制是否发送恢复通知；只记录模式（`record_only`）的告警不推送；同一事件动作严重程度按 `job_key = event_id|action|severity` 去重。
+- 用途：把应用内告警（触发 / 升级 / 恢复）与容器事件（退出 / 重启 / OOM / 健康异常，动作 `docker_die` / `docker_restart` / `docker_oom` / `docker_health`，类别显示「容器事件」）推送到管理员配置的外部渠道：飞书（`feishu`：一键授权应用私聊为主，群自定义机器人 Webhook 为备选）、邮件 SMTP（`email`）与通用 Webhook（`webhook`）。外部渠道**默认全部关闭**；只有管理员可在 设置 → 通知 中配置并开启，非管理员只看到无权限说明；`settings.notify` 不再出现在 `/api/snapshot` 与 `/api/settings`，`PUT /api/settings` 携带 `notify` 一律返回 400「通知配置请通过通知设置接口保存」。
+- 推送策略：`notify.min_severity` 取 `critical`（仅故障）/ `severe`（故障与严重，默认）/ `warning`（全部告警），等于或高于门槛才推送；`notify.recovered` 控制是否发送恢复通知；仅记录模式（`record_only`）的告警不推送；同一事件动作严重程度按 `job_key = event_id|action|severity` 去重。
 - 渠道配置与校验：
   - 飞书一键授权（设备流，推荐）：管理员 `POST /api/notify/feishu/auth/start` 由后端向 `https://accounts.feishu.cn/oauth/v1/app/registration`（Lark 为 `https://accounts.larksuite.com/oauth/v1/app/registration`）发送表单 `action=begin&archetype=PersonalAgent&auth_method=client_secret&request_user_info=open_id tenant_brand`，返回 `verification_uri_complete` / `user_code` / `expires_in` / `interval` 并只保存在进程内存（重启后需重新发起）；前端按 `interval` 轮询管理员接口 `GET /api/notify/feishu/auth/status`，后端以 `action=poll&device_code=…` 换取结果：`authorization_pending` 继续等待、`slow_down` 增大间隔、`access_denied` / `expired_token` 结束并给出中文原因；成功后把 `{app_id, app_secret, open_id, brand}` 写入 `notify-secrets.json`（0600）并在 `config.json` 启用飞书渠道，配置写入失败会回滚凭据文件；`tenant_brand=lark` 且缺凭据时自动改走 Lark 端点重试一次。应用凭据只能由该流程写入，通用 `PUT /api/notify` 拒绝注入 `app_id` / `app_secret` / `open_id`。
   - 飞书发送：已授权应用时优先用应用私聊——先调 `POST {open.feishu.cn|open.larksuite.com}/open-apis/auth/v3/tenant_access_token/internal` 换取并内存缓存 `tenant_access_token`（约 2 小时，提前 60 秒刷新，不落盘），再 `POST /open-apis/im/v1/messages?receive_id_type=open_id`，`msg_type="interactive"`、`content` 为交互卡片 JSON（标题、对象、严重程度、时间、详情与页脚注）；遇到 token 失效错误码（99991661 / 99991663 / 99991664 / 99991668）强制刷新后重试一次。
-  - 飞书群机器人 Webhook（高级兜底）：地址必须是 `https://open.feishu.cn/open-apis/bot/v2/hook/…` 或 `https://open.larksuite.com/…`，不含查询参数与账号信息；签名密钥可选。请求体为 `msg_type: "interactive"` + `card`（与应用私聊同一张卡片结构），设置密钥时加 `timestamp` 与 `sign`（`string_to_sign = "{timestamp}\n{secret}"`，空消息 HMAC-SHA256 后 Base64）；响应 `code` 或 `StatusCode` 非 0 视为失败；未授权应用时才使用 Webhook。
+  - 飞书群机器人 Webhook（备选）：地址必须是 `https://open.feishu.cn/open-apis/bot/v2/hook/…` 或 `https://open.larksuite.com/…`，不含查询参数与账号信息；签名密钥可选。请求体为 `msg_type: "interactive"` + `card`（与应用私聊同一张卡片结构），设置密钥时加 `timestamp` 与 `sign`（`string_to_sign = "{timestamp}\n{secret}"`，空消息 HMAC-SHA256 后 Base64）；响应 `code` 或 `StatusCode` 非 0 视为失败；未授权应用时才使用 Webhook。
   - 邮件：SMTP 服务器、端口（1–65535）、加密方式 `ssl`（默认，通常 465）或 `starttls`（通常 587）、发件人、1–10 个收件人（逗号 / 分号分隔）；SMTP 账号与密码同时填写或同时留空（支持不认证中继）；使用标准库 `smtplib` 与 `EmailMessage`，超时 10 秒。
   - 通用 Webhook：`http://` 或 `https://` 地址，POST JSON（含 `source` / `version` / `event` / `event_id` / `severity` / `title` / `subject` / `detail` / `triggered_at` / `sent_at` / `text`）；设置签名密钥时带请求头 `X-Maibo-Signature: sha256=<HMAC-SHA256(密钥, 原始请求体) 十六进制>`。
 - 凭据与边界：飞书应用凭据（`app_id` / `app_secret` / `open_id` / `brand`）、Webhook 地址与密钥、邮箱账号密码、通用 Webhook 地址与密钥只保存在 `${TRIM_PKGETC}/notify-secrets.json`（权限 0600），不写入 `config.json`；`GET /api/notify`（仅管理员）只返回 `configured` / `webhook_url_set` / `secret_set` / `app_set` / `open_id_set` / `brand` / `mode`（`app` 或 `webhook`）/ `auth_set` 等标志，绝不回显凭据；保存凭据时留空表示保持不变，`clear_secrets` 清除该渠道全部凭据（含飞书授权凭据）并自动关闭渠道。发送记录只写渠道、事件、标题 / 对象、结果与中文错误摘要，不记录地址与凭据；日志同样不打印凭据。
-- 投递与重试：告警钩子只提交本地任务（`notify_jobs`），独立后台线程 `maibo-notify` 发送，不阻塞采样；每次渠道尝试写 `notify_log`（保留 365 天、最多 1000 条）；渠道失败最多尝试 3 次，退避 60 秒 / 5 分钟，重试只发送上次未成功的渠道；部分渠道成功时已送达渠道记入 `delivered`，重启后仅恢复未完成任务；已完成任务保留 30 天。单次 HTTP / 飞书请求超时 8 秒（授权设备流 10 秒）。清空通知记录时递增清理代次（epoch）：正在发送中的任务或测试发送返回后检测到代次变化会直接放弃写回，不会把记录或任务写回刚清空的表。
-- 测试发送：`POST /api/notify/test`（仅管理员）对指定渠道使用已保存配置同步发送一条测试消息并记入 `notify_log`（`kind = test`）；未配置时返回中文提示；地址 / 服务器 / 设备错误统一转为中文摘要，不包含 URL 与凭据；前端请求超时 30 秒（覆盖最慢 SMTP 路径）。
+- 投递与重试：告警钩子只提交本地任务（`notify_jobs`），独立后台线程 `maibo-notify` 发送，不阻塞采样；每次渠道尝试写 `notify_log`（保留 365 天、最多 1000 条）；渠道失败最多尝试 3 次，退避 60 秒 / 5 分钟，重试只发送上次未成功的渠道；部分渠道成功时已送达渠道记入 `delivered`，重启后仅恢复未完成任务；已完成任务保留 30 天。单次 HTTP / 飞书请求超时 8 秒（授权设备流 10 秒）。清空通知记录时递增清理代次（epoch）：正在发送中的任务或发送测试返回后检测到代次变化会直接放弃写回，不会把记录或任务写回刚清空的表。
+- 发送测试：`POST /api/notify/test`（仅管理员）对指定渠道使用已保存配置同步发送一条测试消息并记入 `notify_log`（`kind = test`）；测试消息样例与测试记录同源（`TEST_MESSAGE_SAMPLE` / `_test_job`：标题「测试通知」、对象「CPU 温度（示例）」、严重程度 `severe`，记录 `action = test` 的 `severity_label` 固定显示「测试」）；未配置时返回中文提示；地址 / 服务器 / 设备错误统一转为中文摘要，不包含 URL 与凭据；前端请求超时 30 秒（覆盖最慢 SMTP 路径）。
+- 发送记录查询：`GET /api/notify/log?limit=100&offset=0&channel=&result=`（仅管理员）返回 `items`（每行含 `channel_label` / `kind_label` / `action_label` / `severity_label` / `title` / `subject` / `error` 等）、筛选后 `total`、全量 `all_total`、全量最新一条 `latest`、`has_more` 与回显的 `channel` / `result`；`limit` 夹紧 1–200、`offset` ≥ 0，`channel` 仅接受 `feishu|email|webhook`、`result` 仅接受 `ok|fail`（非法值视为不筛选）。告警抽屉通过 `event_deliveries` 读取该事件的外发记录（含 `title` / `subject` / 标签字段）与等待发送任务。
 - 清理与占用：`POST /api/data/clear` 新增 `scope: "notify"`，清空 `notify_jobs` 与 `notify_log`（不影响告警记录、系统事件与已保存的渠道设置）；`GET /api/data/stats` 新增「通知发送」分组（`notify_log` / `notify_jobs`）。
 - 数据来源边界：未开启外部渠道时不发起任何外部网络请求；开启后仅访问管理员保存的渠道地址，不上报遥测、不拉取远端内容。
 
 ### CSV 导出
 
-- 告警导出：`GET /api/alerts/export?days=&month=&year=&rule=&call=1`，按当前告警页筛选（时间范围、类别 / 规则、月份 / 年份、只看会叫我）流式生成；最多 5000 行，超出时截断并返回 `X-Maibo-Truncated: 1`。
+- 告警导出：`GET /api/alerts/export?days=&month=&year=&rule=&call=1`，按当前告警页筛选（时间范围、类别 / 规则、月份 / 年份、仅看主动提醒）流式生成；最多 5000 行，超出时截断并返回 `X-Maibo-Truncated: 1`。
 - 历史聚合导出：`GET /api/history/export?granularity=minute|hour|day`，对应分钟 / 小时 / 日聚合表（上限 50000 行）；从设置 → 数据分区触发。
 - 两处导出均为 UTF-8 BOM、`text/csv; charset=utf-8`，首行 `#` 元数据写明范围、条数、导出时间与时区；所有文本单元格做公式注入防护（`= + - @`、制表符、回车开头前加单引号）；`X-Maibo-Rows` 返回数据行数，`Content-Disposition` 写文件名。所有登录用户可用，不额外返回原始主机信息；不写临时文件、不联网。
 
@@ -209,15 +210,15 @@
 ### Docker 事件与按需日志
 
 - 事件轮询 `DockerEventWatcher` 每 5 秒调用一次 `GET /events?since=<ts>&until=<ts>&filters={"type":["container"],"event":["start","die","stop","restart","oom","health_status"]}`；首次从当前秒开始、不回放历史；每次只拉有限区间，下次 `since` 取上次 `until - 1` 秒（同秒边界重叠由 LRU 去重），不建立长连接；失败静默降级（同类错误 60 秒最多记一条 debug 日志），不阻塞采样。规范化动作：`health_status` 拆出 `health`（`healthy` / `unhealthy`）并归为健康变化，退出码从事件属性 `exitCode` 读取。
-- 事件写入 `system_events`（新增 `docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，类型中文标签与严重级别由 `events.py` 统一生成），进入事件回放与概览「最近变化」；`docker_die` / `docker_restart` / `docker_oom` / `docker_health`（仅 `unhealthy`）按事件源提交通知任务，动作名 `docker_*`，通知类别显示「容器事件」；OOM 为故障级，其余为警告级。只记录模式与通知门槛仍由通知管线决定。
+- 事件写入 `system_events`（新增 `docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，类型中文标签与严重级别由 `events.py` 统一生成），进入事件回放与概览「最近变化」；`docker_die` / `docker_restart` / `docker_oom` / `docker_health`（仅 `unhealthy`）按事件源提交通知任务，动作名 `docker_*`，通知类别显示「容器事件」；OOM 为故障级，其余为警告级。仅记录模式与通知门槛仍由通知管线决定。
 - 按需日志 `GET /api/container/logs?id=<容器 id>&tail=<1–300>`（**仅管理员**，非管理员 403；容器不存在 404；`tail` 越界 400）：通过 `GET /containers/{id}/logs?stdout=1&stderr=1&timestamps=1&tail=…` 读取一次，不落盘、不缓存。响应 `{available, error, container, id, lines[], count, total, masked, truncated}`：`lines` 为字符串数组（最近 `tail` 行）；支持 Docker 8 字节多路复用头（stdout / stderr 合并）与 TTY 原始文本；每行截断 500 字符；脱敏规则覆盖 `password/passwd/pwd/secret/token/api_key/access_key/auth_key/authorization/cookie/session` 后的 `:` / `=` 值、`Bearer` 令牌、URL 中的 `user:pass@`、常见 `sk-` / `ghp_` / `xox?-` 密钥前缀，替换为 `***`；`masked` 为发生脱敏的行数；`truncated` 在行数达到上限时为真。日志失败返回中文原因（不含路径与凭据）。
 
 ### 进程历史与时段画像
 
 - `process_history(pid, ts, cpu_pct, mem_bytes, PRIMARY KEY(pid, ts))`（`SCHEMA_VERSION = 4`）：辅助循环每 30 秒记录一次 `top_cpu` 前 10 + 前 8 内存进程（按 PID 去重，≤16 条；受 `collect.process_history` 开关控制，默认开启）；保留 7 天、最多 20000 条，超限按时间裁剪；纳入 `history` 分组与清空 `scope: "history"`，数据占用统计显示「进程历史 · 保留 7 天 · 最多 20000 条」。
 - 进程详情 `GET /api/entity/process/<pid>` 追加 `history{pid, hours, points:[[ts, cpu_pct, mem_bytes]], count}`：默认近 24 小时、最多 120 个降采样点（每桶取平均，缺测保留 `null`），样本超过 120 时按时间分桶。
-- 时段画像 `GET /api/profile`（近 30 天窗口）：`coverage_hours` / `enough`（至少覆盖 24 小时）/ `hourly[24]` / `weekday[7]` / `compare{hour, baseline_days, baseline_scope, daytype, daytype_label, metrics{cpu, mem, net, disk}}`。**基线口径（0.5.0）**：基线取**中位数**而不是均值，避免一次备份尖峰把常态拉偏；常态区间取 P25–P75（线性插值），指标带 `position`（`above` 高于常态区间 / `within` 区间内 / `below` 低于区间）；基线样本优先取**近 7 天同时段的同类日**（工作日与周末分开，`baseline_scope="same_daytype"`），同类日样本不足 2 个时退回近 7 天全部同时段（`baseline_scope="all"`）。每个小时桶与星期桶返回 `{med, p25, p75, n}`（`hourly` 另带 `samples` 天数）；数据不足时给出 `reason` 与空数组，不伪造基线。
-- 事件回放 `GET /api/replay?period=last_night|today|24h|7d`（其它值 400）：`last_night`（前端显示为「夜间」）为昨天 18:00 至今天 06:00（若当前早于 06:00 则为昨天 18:00 至当前）；`label` 是给人看的区间名（`夜间 18:00 – 06:00` / `今天 00:00 – 现在` / `近 24 小时` / `近 7 天`），跨天区间不用「昨晚」这类含糊说法，前端副标题另按 `start` / `end` 渲染绝对日期区间，`today` 为今天 00:00 至当前，`24h` / `7d` 为近 24 小时 / 近 7 天；`events` 来自 `system_events.between(start, end, limit=200)`（含类型与级别中文标签），`stats` 来自 `range_summary`（区间 ≤72 小时读分钟表，否则读小时表；给出 `available` / `reason` 与 CPU、内存、温度峰值及网络 / 磁盘累计），`timeline` 为同区间降采样到最多 60 点的负载曲线（`{ts, cpu, cpu_max, cpu_max_ts, mem, temp, net, disk}`）。**时间轴两套 CPU 读数口径不同、不能混用**：`cpu` 是区间平均（画负载曲线用，降采样按桶取平均），`cpu_max` 是区间内的瞬时峰值（结论里的「CPU 峰值」用它，取桶内 `cpu_max` 的最大值并记 `cpu_max_ts`）；因为峰值不被平均抹平，**结论里的峰值数在曲线轴上一定标得出来**，不会出现「结论 100% 但曲线最高 88%」的对不上。每条事件附 `metrics`（离事发时刻最近一个采样点，超过 1 小时不附，长区间按采样间隔放宽到 1.5 倍中位间隔；同附 `cpu_max` / `cpu_max_ts`）。`summary` 为结构化结论：`headline`（一句话结论）、`lead`（`{label, value, at, sub}`，本段 CPU 峰值，整数值不带小数尾巴）、`peak_ts` 与 `peak_event`（峰值 ±30 分钟内的事件，告警类优先）；0.4.0 的 `narrative` 字段已移除。
+- 时段画像 `GET /api/profile`（近 30 天窗口）：`coverage_hours` / `coverage_days` / `days_needed` / `weekday_ready` / `enough`（至少覆盖 24 小时）/ `hourly[24]` / `weekday[7]` / `compare{hour, baseline_days, enough_samples, baseline_scope, daytype, daytype_label, metrics{cpu, mem, net, disk}}`。**基线口径（0.5.0 起，0.6.10 校准）**：基线取**中位数**而不是均值，避免一次备份尖峰把平时水平拉偏；平时波动范围取 P25–P75（线性插值），指标带 `position`（`above` 高于波动范围 / `within` 范围内 / `below` 低于范围），但**同期样本少于 3 天时 `enough_samples=false` 且 `position=null`，不判异常**；0.6.10 起 `current` / `yesterday` / 基线 / 分位均按 1 位小数四舍五入后再比较并计算 `delta_pct`（界面同为 0.9% 时判 `within`、差值 0.0%，不会误报超出）；基线样本优先取**近 7 天同时段的同类日**（工作日与周末分开，`baseline_scope="same_daytype"`），同类日样本不足 2 个时退回近 7 天全部同时段（`baseline_scope="all"`）。每个小时桶与星期桶返回 `{med, p25, p75, n}`（`hourly` 另带 `samples` 天数，`weekday` 另带 `samples` 条数与 `days` 覆盖天数）；历史覆盖不足 7 天时 `coverage_days < 7`、`weekday_ready=false`、`days_needed = 7 - coverage_days`，前端据此不画「每周规律（周一到周日）」并提示还需天数；数据不足时给出 `reason` 与空数组，不伪造基线。
+- 事件回放 `GET /api/replay?period=last_night|today|24h|7d`（省略 `period` 默认 `24h`，其它值 400）：`last_night`（前端显示为「夜间」）为昨天 18:00 至今天 06:00（若当前早于 06:00 则为昨天 18:00 至当前）；`label` 是给人看的区间名（`夜间 18:00 – 06:00` / `今天 00:00 – 现在` / `过去 24 小时` / `过去 7 天`），跨天区间不用「昨晚」这类含糊说法，前端副标题另按 `start` / `end` 渲染绝对日期区间，`today` 为今天 00:00 至当前，`24h` / `7d` 为过去 24 小时 / 过去 7 天；`events` 来自 `system_events.between(start, end, limit=200)`（含类型与级别中文标签），`stats` 来自 `range_summary`（区间 ≤72 小时读分钟表，否则读小时表；给出 `available` / `reason` 与 CPU、内存、温度峰值及网络 / 磁盘累计），`timeline` 为同区间降采样到最多 60 点的负载曲线（`{ts, cpu, cpu_max, cpu_max_ts, mem, temp, net, disk}`）。**时间轴两套 CPU 读数口径不同、不能混用**：`cpu` 是区间平均（画负载曲线用，降采样按桶取平均），`cpu_max` 是区间内的瞬时峰值（结论里的「CPU 最高」用它，取桶内 `cpu_max` 的最大值并记 `cpu_max_ts`）；因为峰值不被平均抹平，**结论里的峰值数在曲线轴上一定标得出来**，不会出现「结论 100% 但曲线最高 88%」的对不上。每条事件附 `metrics`（离事发时刻最近一个采样点，超过 1 小时不附，长区间按采样间隔放宽到 1.5 倍中位间隔；同附 `cpu_max` / `cpu_max_ts`）。`summary` 为结构化结论：`headline`（一句人话结论，如「过去 24 小时：CPU 最高 31.9%（23:00），平均 1%；没有记录到系统事件。」）、`lead`（`{label, value, at, sub}`，`label` 为「CPU 最高」，整数值不带小数尾巴）、`peak_ts` 与 `peak_event`（峰值 ±30 分钟内的事件，告警类优先）；0.4.0 的 `narrative` 字段已移除。
 
 ### 关注对象与别名
 
