@@ -5,7 +5,7 @@
 ## 环境要求
 
 - Python 3（应用目标运行时为 fnOS 的 `python312`，后端只使用标准库）。
-- Node.js（仅用于 `node --check` 校验前端语法，无构建步骤、无 npm 依赖）。
+- Node.js（仅用于 `node --check` 校验前端语法，无 npm 依赖；前端源码分片由 `scripts/build_frontend.py` 纯文本拼接为 `package/app/www/maibo.js`）。
 - `fnpack`（仅打包时需要；本地默认在 `PATH` 或 `~/.local/bin/fnpack` 查找）。
 - 可选：Chrome / Chromium（`scripts/store_shots.py` 生成 1920×1080 截图时使用）。
 
@@ -49,7 +49,8 @@ MAIBO_DEV=1 MAIBO_DATA_DIR=../../.tmp/dev python3 server.py
 ### 快速检查
 
 ```bash
-python3 scripts/preflight.py         # 版本一致性、Python / JS 语法、包内容
+python3 scripts/preflight.py         # 版本一致性、前端产物、规模预算、Python / JS 语法、包内容
+python3 scripts/build_frontend.py --check   # 前端分片与 package/app/www/maibo.js 是否一致
 node --check package/app/www/maibo.js
 ```
 
@@ -59,13 +60,22 @@ node --check package/app/www/maibo.js
 python3 tests/test_0_2_backend.py             # 0.2.0 后端底座：规则模式、事件、答案层、导出
 python3 tests/test_0_2_frontend.py            # 0.2.0 前端静态回归：答案层、首启卡、拓扑、分享、导出、UI 微调
 python3 tests/test_0_3_notify.py              # 0.3.0 多渠道通知：配置 / 凭据 / 签名 / 发送 / 重试 / 权限 / 迁移 / 前端
-python3 tests/test_0_3_rework.py             # 0.3.0 返工：进程归组、飞书一键授权、settings 脱敏、清空竞态与前端新交互
+python3 tests/test_0_3_rework.py              # 0.3.0 返工：进程归组、飞书一键授权、settings 脱敏、清空竞态与前端新交互
+python3 tests/test_0_4_context.py             # 0.4.0 监控上下文：目录 / 日志脱敏 / 事件 / 体检 / 画像 / 进程历史 / 关注别名
+python3 tests/test_0_5_baseline.py            # 0.6.10–0.6.11 回看板块：历史回放、时段规律与基线口径
+python3 tests/test_0_6_cpu.py                 # 0.6.15 CPU 页每内核区域与调频策略摘要
+python3 tests/test_0_6_hdd.py                 # 0.6.0 机械硬盘休眠保护、颜色语义与进程 / 网络列表
+python3 tests/test_0_6_icons.py               # 0.6.1 统一实体图标、品牌主色与系统服务角色
+python3 tests/test_0_6_network.py             # 0.6.4 网络板块页首改版
+python3 tests/test_0_6_notify_log.py          # 0.6.6–0.6.7 通知文案、最近发送筛选与关于页文档链接
+python3 tests/test_0_6_press_modal.py         # 0.6.5 按压反馈、禁用态、弹层动效与设置控件统一（0.6.12–0.6.13）
+python3 tests/test_0_6_process.py             # 0.6.2–0.6.3 进程分组行交互、抽屉展示与分组资源
 python3 tests/test_alert_disposition.py       # 告警四态处置、稍后提醒、恢复回音
-python3 tests/test_production_round.py        # 主回归：规则、HTTP、历史、前端静态约束与各页细节
 python3 tests/test_parameter_iteration.py     # 参数口径与页面细节
-python3 tests/test_review_round.py            # 审查轮回归（含 AF_UNIX 本地服务测试）
 python3 tests/test_production_hardening.py    # 数据口径、错误态、可访问性、后端健壮性与版本一致性
-python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行 tests/test_*.py
+python3 tests/test_production_round.py        # 主回归：规则、HTTP、历史、前端静态约束与各页细节
+python3 tests/test_review_round.py            # 审查轮回归（含 AF_UNIX 本地服务测试）
+python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行全部 tests/test_*.py
 ```
 
 - 每个测试文件可单独运行，末尾打印检查数；失败时以非 0 退出。
@@ -86,8 +96,10 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行 t
 1. `package/manifest` → `version` 与 `changelog`
 2. `package/app/maibo/__init__.py` → `VERSION`
 3. `package/app/www/index.html` → `#aboutVersion` 静态值
-4. `package/app/www/maibo.js` → `ctx.snap.version || '<x.y.z>'` 回退值
+4. `frontend/src/settings.js`（生成到 `package/app/www/maibo.js`）→ `ctx.snap.version || '<x.y.z>'` 回退值（改分片后运行 `python3 scripts/build_frontend.py`）
 5. `package/cmd/main` → `TRIM_APPVER:-<x.y.z>` 回退值
+
+另：`frontend/src/settings-notify.js` 中 Webhook 请求示例的 `"version"` 字段会被部分回归测试断言为当前版本号，属于手工同步项；`scripts/preflight.py` 目前只校验以上五处。
 
 版本策略：0.x 阶段用户可感知的大更新升次版本、修复升补丁版本，不复用已发布版本号（0.1.x → 0.2.0 起按次版本里程碑交付）；不兼容的数据或配置变更需在 `changelog` 写明并在后端做兼容（旧 `config.json` 与旧库结构升级不丢配置）。发布时同步更新仓库根 `CHANGELOG.md`。
 
@@ -105,14 +117,14 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 
 ### 包内容检查
 
-- `preflight.py` 检查版本一致性、Python / JS 语法与包内容：`package/` 只包含 `manifest`、`app/`、`cmd/`、`config/`、`ui/`、`wizard/`、`LICENSE` 与图标等打包必需文件。
+- `preflight.py` 检查版本一致性、前端产物新鲜度、规模预算、Python / JS 语法与包内容：`package/` 只包含 `manifest`、`app/`、`cmd/`、`config/`、`ui/`、`wizard/`、`LICENSE` 与图标等打包必需文件。
 - 不包含 `docs/`、`tests/`、`scripts/`、`.tmp/`、`developer.crt`、本地数据库 / 日志。
 - `package/config/privilege` 必须保持 `run-as=package`，`join-groups` 仅 `docker`；新增系统权限需有官方文档依据并同步文档。
 - `ICON.PNG`（64×64）与 `ICON_256.PNG`（256×256）存在且 ≤1024 KB。
 
 ### 发布步骤（人工）
 
-1. 更新五处版本号、`package/manifest` 的 `changelog` 与 `CHANGELOG.md`。
+1. 更新五处版本号（并同步通知 Webhook 示例中的版本号）、`package/manifest` 的 `changelog` 与 `CHANGELOG.md`。
 2. 运行 `python3 scripts/preflight.py --tests` 与 `bash scripts/package.sh --test`，确认全部通过并记下产物 SHA-256。
 3. 检查签名状态；如需真机验证，通过应用中心手动安装 / 覆盖升级并逐项复验。
 4. 由人决定提交审核、面向用户发布或在 GitHub 创建 Release；AI 不代做发布决定。
@@ -134,7 +146,9 @@ python3 scripts/store_shots.py verify --out dist/store-shots
 ## 代码约定
 
 - **后端**：Python 标准库，不新增第三方依赖；模块职责见 [`architecture.md`](architecture.md)。所有对外可见的错误信息用中文用户语言，原始异常写日志。
-- **前端**：`index.html` / `maibo.css` / `maibo.js` 单文件结构，不引入打包器；函数按区段组织，样式全部走 CSS 变量与动效 token；任何新增交互都需覆盖 hover / 按压 / 键盘焦点三态与 `prefers-reduced-motion`。
+- **前端**：运行时仍是 `index.html` / `maibo.css` / `maibo.js` 单文件、单 IIFE、零打包器零依赖；源码拆成 `frontend/src/*.js` 分片（每个分片是同一 IIFE 内的连续代码段，文件名用小写 kebab-case 语义名、不带序号，按 `frontend/manifest.json` 声明的顺序由 `scripts/build_frontend.py` 纯文本拼接为 `package/app/www/maibo.js`，产物提交入库）。改前端只改分片，改完运行 `python3 scripts/build_frontend.py` 重建产物；新增分片必须登记进 `frontend/manifest.json`（preflight 校验清单与 `src/` 双向一致）；不要直接编辑 `maibo.js`。样式全部走 CSS 变量与动效 token；任何新增交互都需覆盖 hover / 按压 / 键盘焦点三态与 `prefers-reduced-motion`。
+- **代码风格**：Python 按 PEP 8 主体（模块与公共类 / 函数写中文 docstring，2–5 行且显然的读取包装可省；新增代码行宽 ≤99 列，存量长行随改动逐步收敛、不强制一次性重排，注释与 docstring 尽量 ≤72 列）；前端锁定 ES5 语法（`var` / `function` / 单引号字符串，不用箭头函数与模板字符串，保留 `$` / `$$` 简写与单 IIFE）；Shell 2 空格缩进、`[[ ]]` 条件测试、`$()` 命令替换，`package/cmd/*` 按 fnOS 生命周期约定可无 `.sh` 后缀、不强制 `set -e` 或 `main()`，长函数补函数头注释；新增 HTML `id` 用 `data-*` 或含连字符的值（存量不回溯），新增 CSS 优先 class 与特异度、避免 `#id` 选择器与 `!important`；注释用中文说明「为什么」，存量格式按改动范围逐步收敛。
+- **规模预算**：前端分片 ≤1200 行、Python 模块 ≤1500 行、单函数 ≤120 行；`preflight.py` 强制执行（前端按列 2 缩进的顶层函数声明量到下一个顶层函数声明）。存量超限项登记在 `scripts/size_baseline.json`，只降不升：拆分后同步删除对应基线，新文件 / 新函数超限直接失败。
 - **权限**：不新增 root / sudo / setuid / setcap；不改只读边界；不绕过平台限制。`run-as=package` 与 `TRIM_*` 路径约定见 `AGENTS.md`。
 - **文案**：对外统一称「系统监控」，不出现内部路径 / 命令 / 规则 id；单位、术语与加载文案遵守 [`ui-spec.md`](ui-spec.md)。
 - **文档同步**：数据口径变化更新 `docs/data-sources.md`，界面变化更新 `docs/ui-spec.md`，发布记录写入 `CHANGELOG.md`，未完成项与限制写入 `docs/roadmap.md`；不在文档里追加逐版本开发日志。

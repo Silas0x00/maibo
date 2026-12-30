@@ -23,11 +23,11 @@ fail() {
 
 check_process() {
   local pid="$1"
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
 status_app() {
-  if [ -f "$PID_FILE" ]; then
+  if [[ -f "$PID_FILE" ]]; then
     local pid
     pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -d '[:space:]')"
     if check_process "$pid"; then
@@ -38,6 +38,7 @@ status_app() {
   return 1
 }
 
+# 启动服务：缺少运行时或入口文件时失败退出；等待 Socket 就绪（最多 12 秒）。
 start_app() {
   mkdir -p "$TRIM_PKGVAR" "$TRIM_PKGETC" "$TRIM_PKGTMP" 2>/dev/null || true
 
@@ -46,10 +47,10 @@ start_app() {
   fi
 
   # 日志超过 5 MB 时轮转，保留最近 3 份（.1 最新）
-  if [ -f "$LOG_FILE" ]; then
+  if [[ -f "$LOG_FILE" ]]; then
     local size
     size="$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d '[:space:]')"
-    if [ -n "$size" ] && [ "$size" -gt 5242880 ]; then
+    if [[ -n "$size" && "$size" -gt 5242880 ]]; then
       mv -f "${LOG_FILE}.2" "${LOG_FILE}.3" 2>/dev/null || true
       mv -f "${LOG_FILE}.1" "${LOG_FILE}.2" 2>/dev/null || true
       mv -f "$LOG_FILE" "${LOG_FILE}.1" 2>/dev/null || true
@@ -57,12 +58,12 @@ start_app() {
   fi
 
   command -v python3 >/dev/null 2>&1 || fail "缺少 Python 3.12 运行时（python312），无法启动脉搏 Maibo。"
-  if [ ! -f "${TRIM_APPDEST}/server.py" ]; then
+  if [[ ! -f "${TRIM_APPDEST}/server.py" ]]; then
     fail "应用文件不完整：找不到 server.py，请重新安装应用。"
   fi
 
   rm -f "$SOCKET_PATH" 2>/dev/null || true
-  log_msg "Starting Maibo ${TRIM_APPVER:-0.6.16} (user=${TRIM_RUN_USERNAME:-unknown})"
+  log_msg "Starting Maibo ${TRIM_APPVER:-0.6.18} (user=${TRIM_RUN_USERNAME:-unknown})"
 
   cd "$TRIM_APPDEST" || fail "无法进入应用目录 ${TRIM_APPDEST}。"
   PYTHONUNBUFFERED=1 \
@@ -73,12 +74,12 @@ start_app() {
   echo "$pid" > "$PID_FILE"
 
   local count=0
-  while [ "$count" -lt 12 ]; do
+  while [[ "$count" -lt 12 ]]; do
     if ! check_process "$pid"; then
       rm -f "$PID_FILE" "$SOCKET_PATH" 2>/dev/null || true
       fail "脉搏 Maibo 服务启动失败：进程提前退出。请查看应用日志。"
     fi
-    if [ -S "$SOCKET_PATH" ]; then
+    if [[ -S "$SOCKET_PATH" ]]; then
       log_msg "Started Maibo (pid $pid)"
       return 0
     fi
@@ -91,23 +92,24 @@ start_app() {
   fail "脉搏 Maibo 启动超时：服务未在 12 秒内就绪。请查看应用日志。"
 }
 
+# 停止服务：先发 TERM 并等待最多 10 秒，仍未退出则发送 KILL；清理 pid 与 Socket。
 stop_app() {
   log_msg "Stopping Maibo..."
-  if [ ! -f "$PID_FILE" ]; then
+  if [[ ! -f "$PID_FILE" ]]; then
     rm -f "$SOCKET_PATH" 2>/dev/null || true
     return 0
   fi
 
   local pid
   pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -d '[:space:]')"
-  if [ -z "$pid" ] || ! check_process "$pid"; then
+  if [[ -z "$pid" ]] || ! check_process "$pid"; then
     rm -f "$PID_FILE" "$SOCKET_PATH" 2>/dev/null || true
     return 0
   fi
 
   kill -TERM "$pid" 2>> "$LOG_FILE" || true
   local count=0
-  while check_process "$pid" && [ "$count" -lt 10 ]; do
+  while check_process "$pid" && [[ "$count" -lt 10 ]]; do
     sleep 1
     count=$((count + 1))
   done

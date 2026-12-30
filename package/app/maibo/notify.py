@@ -128,6 +128,7 @@ def _empty_secrets():
 
 
 def parse_recipients(raw):
+    """把逗号 / 分号 / 换行分隔的收件人文本拆为去空白地址列表。"""
     if not isinstance(raw, str):
         return []
     parts = re.split(r"[,;\n，；]+", raw)
@@ -234,6 +235,7 @@ def sanitize_notify_config(raw, base=None):
 
 
 def validate_feishu_url(url):
+    """校验飞书群机器人 Webhook 地址（仅 https 官方域名与路径）；非法时抛 ValueError。"""
     if not isinstance(url, str):
         raise ValueError("飞书 Webhook 地址格式不正确")
     url = url.strip()
@@ -255,6 +257,7 @@ def validate_feishu_url(url):
 
 
 def validate_webhook_url(url):
+    """校验通用 Webhook 地址（http / https 且不含账号信息）；非法时抛 ValueError。"""
     if not isinstance(url, str):
         raise ValueError("Webhook 地址格式不正确")
     url = url.strip()
@@ -422,8 +425,7 @@ def _describe_flags(channel, ch_cfg, ch_secrets):
                 "brand": s.get("brand") if s.get("brand") in ("feishu", "lark") else "",
                 "mode": mode}
     if channel == "webhook":
-        return {"url_set": bool(s.get("url")),
-                "secret_set": bool(s.get("secret"))}
+        return {"url_set": bool(s.get("url")), "secret_set": bool(s.get("secret"))}
     return {"auth_set": bool(s.get("username") and s.get("password"))}
 
 
@@ -438,6 +440,7 @@ def feishu_sign(secret, timestamp):
 
 
 def webhook_signature(secret, body_bytes):
+    """计算通用 Webhook 请求体的 HMAC-SHA256 签名（sha256=<hex>）。"""
     return "sha256=" + hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
 
 
@@ -973,6 +976,7 @@ _SENDERS = {
 
 
 class Notifier:
+    """通知器：通知任务队列、后台发送线程、失败重试与发送记录。"""
     def __init__(self, paths, settings):
         self.paths = paths
         self.settings = settings
@@ -1004,8 +1008,7 @@ class Notifier:
             log.warning("初始化通知表清理失败（不影响启动）：%s", exc)
 
     def _connect_db(self):
-        self._conn = sqlite3.connect(str(self.db_path), timeout=5,
-                                     check_same_thread=False)
+        self._conn = sqlite3.connect(str(self.db_path), timeout=5, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         try:
             self._conn.execute("PRAGMA journal_mode=WAL")
@@ -1027,8 +1030,7 @@ class Notifier:
             except sqlite3.Error:
                 pass
             moved = quarantine_corrupt_db(self.db_path)
-            log.error("通知库文件损坏，已隔离重建：%s（%s；原文件：%s）",
-                      self.db_path, exc, moved or "隔离失败")
+            log.error("通知库文件损坏，已隔离重建：%s（%s；原文件：%s）", self.db_path, exc, moved or "隔离失败")
             self._connect_db()
 
     def close(self):
@@ -1045,8 +1047,7 @@ class Notifier:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._worker_loop, name="maibo-notify",
-                                        daemon=True)
+        self._thread = threading.Thread(target=self._worker_loop, name="maibo-notify", daemon=True)
         self._thread.start()
 
     def stop(self):
@@ -1588,8 +1589,7 @@ class Notifier:
                     args + [limit, offset]).fetchall()
                 total = self._conn.execute(
                     "SELECT COUNT(*) FROM notify_log" + where_sql, args).fetchone()[0]
-                all_total = self._conn.execute(
-                    "SELECT COUNT(*) FROM notify_log").fetchone()[0]
+                all_total = self._conn.execute("SELECT COUNT(*) FROM notify_log").fetchone()[0]
                 latest_row = self._conn.execute(
                     "SELECT id, ts, kind, channel, ok, action, severity, title, subject "
                     "FROM notify_log ORDER BY ts DESC, id DESC LIMIT 1").fetchone()

@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS system_events(
 
 
 class SystemEvents:
+    """系统事件表：告警与容器事件的写入、查询、清理与保留期维护。"""
+
     def __init__(self, db_path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

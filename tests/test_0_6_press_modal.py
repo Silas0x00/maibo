@@ -369,9 +369,9 @@ def test_settings_unified():
 
 def test_docs_release():
     print("[6] 文档与版本同步")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.16 — 2026-12-30"),
-          "CHANGELOG 顶部记录 0.6.16（2026-12-30）")
-    check("## 0.6.11 — 2026-12-30" in CHANGELOG and "## 0.6.10 — 2026-12-30" in CHANGELOG
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.18 — 2026-12-31"),
+          "CHANGELOG 顶部记录 0.6.18（2026-12-31）")
+    check("## 0.6.17 — 2026-12-30" in CHANGELOG and "## 0.6.11 — 2026-12-30" in CHANGELOG and "## 0.6.10 — 2026-12-30" in CHANGELOG
           and "## 0.6.9 — 2026-12-30" in CHANGELOG
           and "## 0.6.8 — 2026-12-30" in CHANGELOG
           and "## 0.6.7 — 2026-12-30" in CHANGELOG
@@ -400,18 +400,18 @@ def test_docs_release():
           and "刷新频率（0.6.13）" in SPEC and "设置控件统一（0.6.13）" in SPEC
           and ".rinput.is-select" not in SPEC,
           "ui-spec 同步 0.6.13 设置控件统一、开关 token 与按压名单")
-    check("当前版本：**0.6.16**" in AGENTS
+    check("当前版本：**0.6.18**" in AGENTS
           and "tests/test_0_6_press_modal.py" in AGENTS
           and "--dur-out" in AGENTS
           and "设置弹框七分区（通用 / 告警规则 / 通知 / 采集 / 传感支持 / 数据 / 关于）共用一套控件与卡片规格（0.6.13）" in AGENTS,
           "AGENTS 更新当前版本、测试命令、动效与设置控件约定")
-    check("version                    = 0.6.16" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.16：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.16"' in INIT
-          and 'id="aboutVersion">0.6.16<' in HTML
-          and "ctx.snap.version || '0.6.16'" in JS
-          and "TRIM_APPVER:-0.6.16" in CMDM,
-          "五处版本同步为 0.6.16")
+    check("version                    = 0.6.18" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.18：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.18"' in INIT
+          and 'id="aboutVersion">0.6.18<' in HTML
+          and "ctx.snap.version || '0.6.18'" in JS
+          and "TRIM_APPVER:-0.6.18" in CMDM,
+          "五处版本同步为 0.6.18")
 
 
 def main():

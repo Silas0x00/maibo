@@ -127,6 +127,7 @@ def _blind_spots(capabilities):
 
 def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
                    failed_units=None, now=None, first_sample_ts=None):
+    """汇总采样、告警与能力项，生成概览「系统结论」及分区判断。"""
     now = int(now or 0)
     host = (sample or {}).get("host") or {}
     alerts_data = alerts_data or {}

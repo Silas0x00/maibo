@@ -91,6 +91,7 @@ def _fmt_bytes_short(n):
 
 
 class Monitor:
+    """监控引擎：周期采样、历史与告警联动、辅助线程轮询与快照生成。"""
     def __init__(self, paths: Paths, settings: SettingsStore):
         self.paths = paths
         self.settings = settings
@@ -102,8 +103,7 @@ class Monitor:
         except Exception:
             initial = {}
         profile = initial.get("alert_profile") or "quiet"
-        self.alerts = AlertEngine(paths.db_path, on_event=self._on_alert_event,
-                                  profile=profile)
+        self.alerts = AlertEngine(paths.db_path, on_event=self._on_alert_event, profile=profile)
         try:
             self.alerts.set_rules(initial.get("rule_overrides"), profile)
         except Exception:

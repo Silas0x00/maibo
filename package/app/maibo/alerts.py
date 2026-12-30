@@ -169,7 +169,16 @@ def _ensure_columns(conn):
             pass
 
 
+_EVENT_SELECT = (
+    "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until "
+    "FROM alert_events e LEFT JOIN alert_reads r ON r.event_id = e.id "
+    "LEFT JOIN alert_acks a ON a.event_id = e.id "
+    "LEFT JOIN alert_snoozes s ON s.event_id = e.id"
+)
+
+
 class AlertEngine:
+    """告警引擎：规则求值、事件落库、通知回调与四态处置查询。"""
     def _connect_db(self):
         self._conn = sqlite3.connect(str(self.db_path), timeout=5, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -194,8 +203,7 @@ class AlertEngine:
             except sqlite3.Error:
                 pass
             moved = quarantine_corrupt_db(self.db_path)
-            log.error("告警库文件损坏，已隔离重建：%s（%s；原文件：%s）",
-                      self.db_path, exc, moved or "隔离失败")
+            log.error("告警库文件损坏，已隔离重建：%s（%s；原文件：%s）", self.db_path, exc, moved or "隔离失败")
             self._connect_db()
 
     def __init__(self, db_path, now=None, on_event=None, profile="quiet"):
@@ -478,8 +486,7 @@ class AlertEngine:
                     active["title"] = title
                     active["unit"] = rule["unit"]
                     active["severity"] = sev
-                    self._update_event_fields(active, title, thr, active.get("peak"),
-                                              detail, sev)
+                    self._update_event_fields(active, title, thr, active.get("peak"), detail, sev)
                     if (not record_only and old_sev in SEVERITY_RANK and sev in SEVERITY_RANK
                             and SEVERITY_RANK[sev] > SEVERITY_RANK[old_sev]):
                         self._emit_hook("alert_escalate", {
@@ -729,8 +736,7 @@ class AlertEngine:
             return "可用内存低于 %s%%" % _fmt_rule_num(rule["threshold"])
 
         def detail(v):
-            return "可用内存仅占 %.1f%%（%.1f GB / %.1f GB）。" % (
-                v, avail / GB, total / GB)
+            return "可用内存仅占 %.1f%%（%.1f GB / %.1f GB）。" % (v, avail / GB, total / GB)
 
         self._eval_sustained("mem_low", "mem", avail_pct < float(rule["threshold"]),
                              round(avail_pct, 2), now, title, detail, "内存", "内存", "mem")
@@ -1311,14 +1317,13 @@ class AlertEngine:
         try:
             with self._lock:
                 row = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM alert_events WHERE COALESCE(record_only, 0)=0").fetchone()
+                    "SELECT COUNT(*) AS n FROM alert_events "
+                    "WHERE COALESCE(record_only, 0)=0").fetchone()
                 total = int(row["n"]) if row and row["n"] is not None else 0
                 unread = self._unread_count_locked()
                 rows = self._conn.execute(
-                    "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
-                    "LEFT JOIN alert_reads r ON r.event_id = e.id "
-                    "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE COALESCE(e.record_only, 0)=0 "
+                    _EVENT_SELECT +
+                    " WHERE COALESCE(e.record_only, 0)=0 "
                     "ORDER BY e.started_at DESC, e.id DESC LIMIT ? OFFSET ?",
                     (limit, offset)).fetchall()
             for r in rows:
@@ -1485,10 +1490,8 @@ class AlertEngine:
                         "last_ts": row["last_ts"],
                     }
                 rows = self._conn.execute(
-                    "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
-                    "LEFT JOIN alert_reads r ON r.event_id = e.id "
-                    "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE " + where_sql +
+                    _EVENT_SELECT +
+                    " WHERE " + where_sql +
                     " ORDER BY e.started_at DESC, e.id DESC LIMIT ? OFFSET ?",
                     list(where_params) + [limit, offset]).fetchall()
                 cnt_row = self._conn.execute(
@@ -1496,17 +1499,14 @@ class AlertEngine:
                     list(where_params)).fetchone()
                 filtered_total = int(cnt_row["n"] or 0) if cnt_row else 0
                 worth_rows = self._conn.execute(
-                    "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
-                    "LEFT JOIN alert_reads r ON r.event_id = e.id "
-                    "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE COALESCE(e.record_only, 0)=0 AND (e.status='ongoing' OR e.started_at >= ?) "
+                    _EVENT_SELECT +
+                    " WHERE COALESCE(e.record_only, 0)=0 "
+                    "AND (e.status='ongoing' OR e.started_at >= ?) "
                     "ORDER BY CASE WHEN e.status='ongoing' THEN 0 ELSE 1 END, "
                     "e.started_at DESC, e.id DESC LIMIT 4", (last24,)).fetchall()
                 attention_rows = self._conn.execute(
-                    "SELECT e.*, r.read_at AS read_at, a.state AS ack_state, s.until_ts AS snoozed_until FROM alert_events e "
-                    "LEFT JOIN alert_reads r ON r.event_id = e.id "
-                    "LEFT JOIN alert_acks a ON a.event_id = e.id LEFT JOIN alert_snoozes s ON s.event_id = e.id "
-                    "WHERE e.status='ongoing' AND COALESCE(e.record_only, 0)=0 "
+                    _EVENT_SELECT +
+                    " WHERE e.status='ongoing' AND COALESCE(e.record_only, 0)=0 "
                     "ORDER BY e.started_at DESC, e.id DESC LIMIT 20").fetchall()
                 worth_count_row = self._conn.execute(
                     "SELECT COUNT(*) AS n FROM alert_events "

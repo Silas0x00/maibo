@@ -78,6 +78,7 @@ def ensure_process_history_table(conn):
 
 
 def current_version(conn):
+    """读取 SQLite 的 PRAGMA user_version；读取失败返回 0。"""
     try:
         row = conn.execute("PRAGMA user_version").fetchone()
         return int(row[0]) if row and row[0] is not None else 0

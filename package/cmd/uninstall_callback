@@ -4,12 +4,12 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 app_root="$(cd "$here/.." && pwd)"
-if [ -n "${TRIM_APPDEST:-}" ]; then
-    appdest="$TRIM_APPDEST"
-elif [ -d "$here/../target" ]; then
-    appdest="$(cd "$here/../target" && pwd)"
+if [[ -n "${TRIM_APPDEST:-}" ]]; then
+  appdest="$TRIM_APPDEST"
+elif [[ -d "$here/../target" ]]; then
+  appdest="$(cd "$here/../target" && pwd)"
 else
-    appdest="$app_root"
+  appdest="$app_root"
 fi
 var="${TRIM_PKGVAR:-$app_root/var}"
 rm -f "$appdest/app.sock" "$var/app.pid" 2>/dev/null || true

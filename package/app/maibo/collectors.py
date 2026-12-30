@@ -30,6 +30,7 @@ except (ValueError, OSError):
 
 
 def read_text(path, default=""):
+    """读取 UTF-8 文本文件（容错替换）；失败时返回默认值。"""
     try:
         return Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -37,6 +38,7 @@ def read_text(path, default=""):
 
 
 def read_bytes(path, limit=4096):
+    """读取最多 limit 字节的二进制内容；失败时返回空字节串。"""
     try:
         with open(path, "rb") as f:
             return f.read(limit)
@@ -45,6 +47,7 @@ def read_bytes(path, limit=4096):
 
 
 def read_lines(path):
+    """按行读取文本文件；读取失败时返回空列表。"""
     text = read_text(path)
     return text.splitlines() if text else []
 
@@ -196,9 +199,11 @@ _CONTAINER_CGROUP_RE = re.compile(
 _LONG_ID_CGROUP_RE = re.compile(r"/([0-9a-f]{64})(?:\.scope)?(?:/|$)")
 _UNIT_CGROUP_RE = re.compile(r"/([A-Za-z0-9@._\-]+\.service)(?:/|$)")
 _GENERIC_UNITS = ("init.scope",)
+_PCI_SLOT_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]$")
 
 
 def min_pid_of(group, entries):
+    """返回进程组内最小 PID；没有匹配进程时返回 0。"""
     pids = [e.get("pid") or 0 for e in entries if e.get("group_key") == group.get("key")]
     return min(pids) if pids else 0
 
@@ -296,11 +301,8 @@ def parse_mdstat(text):
                 mm = re.match(r"^(\S+?)\[(\d+)\]((?:\([A-Za-z]\))*)$", tok)
                 if mm:
                     flags = re.findall(r"\(([A-Za-z])\)", tok)
-                    members.append({
-                        "name": mm.group(1),
-                        "index": int(mm.group(2)),
-                        "flags": flags,
-                    })
+                    members.append({"name": mm.group(1), "index": int(mm.group(2)),
+                                    "flags": flags})
                     continue
                 low = tok.lower()
                 if level is None and (re.match(r"^raid\d+$", low) or low in ("linear", "multipath")):
@@ -405,8 +407,7 @@ def _parse_smartctl_output(stdout, returncode, stderr=""):
     if power_mode in ("standby", "sleep", "sleeping") or any(k in text for k in (
             "standby", "sleep mode", "sleeping", "low-power",
             "low power", "suspended", "device is in sleep")):
-        return {"ok": False, "error": "休眠中（未唤醒）", "asleep": True,
-                "power_state": "sleeping"}
+        return {"ok": False, "error": "休眠中（未唤醒）", "asleep": True, "power_state": "sleeping"}
     open_failed = bool(rc & 2) if rc else False
     if open_failed:
         return {"ok": False, "error": "无法打开设备"}
@@ -663,6 +664,7 @@ def _other_sensor_class(*names):
 
 
 class CoreCollector:
+    """本机指标采集器：CPU、内存、网络、存储、传感器与进程数据。"""
     def __init__(self, paths):
         self.paths = paths
         self.proc = paths.proc
@@ -932,11 +934,8 @@ class CoreCollector:
                 pc = group_of[key]
             else:
                 pc = None
-            topo[i] = {
-                "physical_core": pc,
-                "siblings": list(raw[i]["siblings"]),
-                "core_type": None,
-            }
+            topo[i] = {"physical_core": pc, "siblings": list(raw[i]["siblings"]),
+                       "core_type": None}
         if group_of:
             members = {}
             for i in range(n):
@@ -1597,8 +1596,7 @@ class CoreCollector:
                 continue
             cls, ifname = other_meta.get(it.get("id"), ("other", ""))
             other_groups.setdefault(cls, []).append((it, ifname))
-        other_base = {"wifi": "无线网卡", "wired": "有线网卡",
-                      "mem": "内存条", "other": "其它温度传感器"}
+        other_base = {"wifi": "无线网卡", "wired": "有线网卡", "mem": "内存条", "other": "其它温度传感器"}
         for cls, entries in other_groups.items():
             base = other_base.get(cls, "其它温度传感器")
             use_num = len(entries) > 1
@@ -2541,8 +2539,7 @@ class CoreCollector:
         total = sum(v["total"] for v in volumes)
         used = sum(v["used"] for v in volumes)
         avail = sum(v["avail"] for v in volumes)
-        smart = self._smart_snapshot(now, disk_names, with_smart,
-                                     wake_hdd=wake_hdd, meta=meta)
+        smart = self._smart_snapshot(now, disk_names, with_smart, wake_hdd=wake_hdd, meta=meta)
         return {
             "volumes": volumes,
             "disks": disks,
@@ -2601,7 +2598,8 @@ class CoreCollector:
                 continue
             name, rest = line.split(":", 1)
             name = name.strip()
-            if name in ("Inter-| sta-|   Quality        |   Discarded packets  | Missed | WE",) or name.lower().startswith("face"):
+            if (name == "Inter-| sta-|   Quality        |   Discarded packets  | Missed | WE"
+                    or name.lower().startswith("face")):
                 continue
             parts = rest.split()
             if len(parts) >= 2:
@@ -3043,7 +3041,7 @@ class CoreCollector:
             if metric in ("rc6_residency", "gt_idle_residency"):
                 notes.append("利用率由空闲驻留时间差分估算")
             pci_slot = (ue.get("PCI_SLOT_NAME") or "").strip()
-            if not pci_slot and re.match(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]$", os.path.basename(real)):
+            if not pci_slot and _PCI_SLOT_RE.match(os.path.basename(real)):
                 pci_slot = os.path.basename(real)
             item = {
                 "index": len(items),
@@ -3163,7 +3161,7 @@ class CoreCollector:
             if metric == "npu_busy_time_us":
                 notes.append("利用率由累计忙碌时间两次采样差分估算")
             pci_slot = (ue.get("PCI_SLOT_NAME") or "").strip()
-            if not pci_slot and re.match(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]$", os.path.basename(real)):
+            if not pci_slot and _PCI_SLOT_RE.match(os.path.basename(real)):
                 pci_slot = os.path.basename(real)
             item = {
                 "index": len(items),
@@ -3347,6 +3345,7 @@ def _passwd_users(etc_root=None):
 
 
 def read_listening_ports(proc_root, inode_map=None, etc_root=None):
+    """读取 /proc/net 的 TCP / UDP 监听表，合并同端口并附带进程归属。"""
     proc_root = Path(proc_root)
     inode_map = inode_map or {}
     users = _passwd_users(etc_root)

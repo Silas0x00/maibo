@@ -19,20 +19,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Frontend bundle
+        run: python3 scripts/build_frontend.py --check
       - name: JS syntax
         run: node --check package/app/www/maibo.js
-      - name: Preflight
-        run: python3 scripts/preflight.py
-      - name: Regression tests
-        run: |
-          python3 tests/test_0_2_backend.py
-          python3 tests/test_0_2_frontend.py
-          python3 tests/test_0_3_notify.py
-          python3 tests/test_0_3_rework.py
-          python3 tests/test_0_4_context.py
-          python3 tests/test_0_5_baseline.py
-          python3 tests/test_alert_disposition.py
-          python3 tests/test_parameter_iteration.py
-          python3 tests/test_production_hardening.py
-          python3 tests/test_production_round.py
-          python3 tests/test_review_round.py
+      - name: Preflight and regression tests
+        run: python3 scripts/preflight.py --tests

@@ -6,8 +6,8 @@
 
 - 飞牛 fnOS 系统监控应用 **脉搏 Maibo**（`com.silasspace.maibo`，统一网关路径 `/app/com-silasspace-maibo`）。
 - 定位：系统监控（对外文案统一称「系统监控」，不把「只读」写进对外定位）· 默认仅本机（外部通知默认关闭，开启后仅访问管理员配置的渠道）· 无账号 / 无云端 · 界面中文、默认浅色可切深色。
-- 当前版本：**0.6.16**。是否发布、何时提交审核由人决定。
-- 包内代码：`package/app/`（Python 后端 `maibo/` 与 `server.py`，前端 `www/index.html` / `maibo.css` / `maibo.js`）；生命周期 `package/cmd/`；权限 `package/config/privilege`；清单 `package/manifest`。
+- 当前版本：**0.6.18**。是否发布、何时提交审核由人决定。
+- 包内代码：`package/app/`（Python 后端 `maibo/` 与 `server.py`，前端 `www/index.html` / `maibo.css` 与 `www/maibo.js`）；前端源码在仓库根 `frontend/src/*.js`（按 `frontend/manifest.json` 顺序拼接生成 `package/app/www/maibo.js`，产物提交入库）；生命周期 `package/cmd/`；权限 `package/config/privilege`；清单 `package/manifest`。
 
 ## 硬约束
 
@@ -22,7 +22,8 @@
 
 ```bash
 node --check package/app/www/maibo.js
-python3 scripts/preflight.py                # 版本一致性 / 语法 / 包内容检查
+python3 scripts/build_frontend.py           # 改完 frontend/src 分片后重建 maibo.js（--check 只校验产物是否最新）
+python3 scripts/preflight.py                # 版本一致性 / 前端产物 / 规模预算 / 语法 / 包内容检查
 python3 tests/test_0_2_backend.py           # 0.2.0 后端底座（规则模式 / 事件 / 答案层 / 导出）
 python3 tests/test_0_2_frontend.py          # 0.2.0 前端静态回归
 python3 tests/test_0_3_notify.py            # 0.3.0 多渠道通知（配置 / 凭据 / 签名 / 发送 / 重试 / 权限 / 迁移 / 前端）
@@ -50,6 +51,8 @@ bash scripts/package.sh --test              # 先跑全量回归再打包
 
 - 显示偏好（`maibo-theme` / `maibo-storage-mode` / `maibo-alert-range` / `maibo-alert-page-size` / `maibo-sensor-vis` / `maibo-onboarded-v1`）只存 `localStorage`；`rule_overrides` 只存与默认差异并校验；告警处置（`alert_acks`）、稍后提醒（`alert_snoozes`）与已读（`alert_reads`）存本机 SQLite；清理接口仅管理员。
 - 设置即时保存：告警规则与通知分区的开关、分段、下拉选择与「恢复此条默认」点击即写入（`PUT /api/rules` / `/api/notify`），文本与数值输入在失焦或回车时自动提交；不设全局保存按钮、未保存徽标与关闭设置拦截（恢复默认 / 清除凭据仍二次确认）；发送测试与飞书一键授权前先自动保存当前修改。设置弹框七分区（通用 / 告警规则 / 通知 / 采集 / 传感支持 / 数据 / 关于）共用一套控件与卡片规格（0.6.13）：设置内分段统一 `.rseg`（提醒模式 `#setProfile` 与存储页显示 `#setStorageMode` 也用 `.rseg`，不用 `.lens-seg`），刷新频率、常用邮箱与加密方式统一 `.dd` 自绘下拉（32px 高 / 10px 圆角，菜单复用 `.pick-pop` + `.dd-pop`），输入 `.rinput`、按钮 `.sbtn`、关闭按钮与下拉触发器统一 32px 高 / 10px 圆角（关闭按钮圆形），聚焦强调边框 + 3px 环、禁用 `opacity:.45`；卡片（`.rulecard` / `.nblock` / `.ncard` / `.dsum` / `.datagroup`）统一 16px 圆角中性底 + 1px 发丝线、无装饰渐变 / 发光，关闭卡片不整卡降透明；规则与通知共用 sticky 底部保存状态条（`var(--glass-bg-strong)` + 12px 背景模糊）；开关统一 44×24 冷灰关闭 / `--accent` 开启 + 18px 弹簧旋钮；刷新频率下拉 1 / 2 / 5 / 10 秒带提示、选中项打勾、键盘与滚动 / 缩放跟随、选当前项不重复写入，非管理员禁用并提示需要管理员权限。
+- 前端源码：`frontend/src/*.js` 共 32 个分片（小写 kebab-case 语义命名），是同一个 IIFE 内的连续代码段，按 `frontend/manifest.json` 声明的顺序由 `scripts/build_frontend.py` 纯文本拼接成 `package/app/www/maibo.js`（生成产物提交入库，勿直接改产物）；新代码放进对应域的分片，新增分片要登记进 `frontend/manifest.json`（preflight 双向校验清单与 `src/` 一致），改完重建产物并跑 `python3 scripts/preflight.py`（校验产物新鲜度与规模预算：文件 JS ≤1200 行 / Python ≤1500 行、函数 ≤120 行；存量超限在 `scripts/size_baseline.json`，只降不升）。
+- 代码风格基线见 `docs/development.md`「代码约定」：Python PEP 8 主体（新增代码 ≤99 列、存量长行随改动收敛，公共类与函数写中文 docstring）；前端锁定 ES5（`var` / `function` / 单引号，不用箭头函数与模板字符串，保留 `$` / `$$` 简写）；Shell 2 空格缩进与 `[[ ]]`；新 HTML `id` 用 `data-*` 或含连字符，新 CSS 避免 `#id` 与 `!important`。
 - 前端：切页同步 `?page=`（保留 `?theme=`）；只渲染当前可见页；`fetch` 超时 + 隐藏页暂停轮询；`prefers-reduced-motion` 关闭动效（按压 `:active` 不缩放）；按压下压 80ms（`--dur-press`）/ 松手 180ms 弹簧回弹，弹层统一 `translateY(6px) scale(.96)`、入场 220ms（`--dur-in`）/ 退场 150ms（`--dur-out`），禁用按钮统一 `not-allowed`、不响应悬停；打开详情抽屉的数据行 / 卡片（`.trow[data-entity]` / `.row` / `.hd-item` / `.dctx-item` / `.accelrow` / `.netcard`）不做按压缩放，只保留悬停态（与 `.pg-row` / `.pl-row` 一致）；面向用户的文案使用用户语言，不暴露内部路径 / 命令 / 规则 id；用书面语（无法读取 / 点击 / 仅记录 / 主动提醒 / 停用），不用口语或拟人化表达，产品名（值得关注 / 回看 / 一键体检 / 此刻 / 最忙）不在此列。
 - 告警：9 条内置规则，默认值定义在 `package/app/maibo/rules.py`；事件与四态处置在 `alerts.py`；保留近 1 年、最多 5000 条。
 - 提醒模式与提醒方式：`alert_profile` 为 `quiet`（默认）/ `standard`；规则 `mode` 为 `call`（主动提醒）/ `record`（仅记录）/ `off`（停用），`disk_write` 与 `net_io` 在安静模式默认仅记录，其余规则默认主动提醒，标准模式全部默认主动提醒（档位只决定未单独修改过的规则的默认值；不按严重程度过滤，紧急弹框只对故障 / 严重两级触发）。仅记录不进入铃铛 / 弹框 / 值得关注 / `pending_count` / 通知 / 最近恢复，按 6 小时冷却记录。界面统一「提醒方式」「提醒模式」「仅看主动提醒」；`模式` 与 `方式` 不要混写。

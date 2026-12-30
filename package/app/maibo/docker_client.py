@@ -41,10 +41,12 @@ def resample_spark(points, now, value_index=1, n=SPARK_BUCKETS):
 
 
 class DockerError(Exception):
-    pass
+    """容器引擎访问失败（消息为面向用户的中文提示）。"""
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
+    """通过 Unix Socket 访问容器引擎的 HTTP 连接。"""
+
     def __init__(self, socket_path, timeout=3.0):
         super().__init__("localhost", timeout=timeout)
         self.socket_path = socket_path
@@ -57,6 +59,8 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
 
 
 class DockerClient:
+    """容器引擎客户端：查询容器列表、统计、事件、日志与存储用量。"""
+
     def __init__(self, socket_path, timeout=2.5):
         self.socket_path = str(socket_path)
         self.timeout = timeout

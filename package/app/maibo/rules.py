@@ -192,10 +192,12 @@ def _fmt_num(x):
 
 
 def default_overrides():
+    """返回新的空规则覆盖字典。"""
     return {}
 
 
 def default_values(rule_id):
+    """返回指定内置规则的默认阈值深拷贝，避免调用方修改规则定义。"""
     return copy.deepcopy(RULE_BY_ID[rule_id]["defaults"])
 
 
@@ -264,6 +266,7 @@ def sanitize_overrides(raw):
 
 
 def format_text(rule_id, vals):
+    """按规则与阈值生成中文阈值摘要。"""
     if rule_id == "temp_high":
         return "CPU 封装超过 %s°C · 持续 %s 分钟" % (
             _fmt_num(vals["threshold"]), _fmt_num(vals["duration_min"]))

@@ -3040,7 +3040,7 @@ def test_b5_alert_copy():
           and "ackBadgeHtml(ev) + '</span>'" in notif_fn,
           "M-03 通知条目：meta 去掉固定已恢复，保留徽标单个已恢复")
 
-    drawer = js[js.index("if (kind === 'alert') {"):js.index("if (kind === 'port') {")]
+    drawer = js[js.index("function renderDrawerAlert(data) {"):js.index("function renderDrawerPort(data) {")]
     check("var subBits = ['告警', sevLabel(sev), ongoing ? '持续中' : '已恢复'];" in drawer
           and "if (ongoing && dispLabel) subBits.push(dispLabel);" in drawer
           and "dminiHtml('i-pulse', 'c-gray', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +" in drawer
@@ -3756,10 +3756,10 @@ def test_0_1_33_copy_no_readonly():
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
     check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' in html
           and "本机运行，界面内置于应用" in html
-          and 'id="aboutVersion">0.6.16<' in html
+          and 'id="aboutVersion">0.6.18<' in html
           and "默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。" in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于称「面向飞牛 fnOS 的系统监控应用」，版本 0.6.16；页脚与边界行不再以只读作定位")
+          "设置 → 关于称「面向飞牛 fnOS 的系统监控应用」，版本 0.6.18；页脚与边界行不再以只读作定位")
     check('id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer"' in html
           and "飞牛应用开放平台开发文档" in html,
           "设置 → 关于「文档依据」提供飞牛应用开放平台开发文档跳转链接")
@@ -3882,12 +3882,12 @@ def test_0_1_35_drawer_cards():
     css = (ROOT / "package" / "app" / "www" / "maibo.css").read_text(encoding="utf-8")
     spec = (ROOT / "docs" / "ui-spec.md").read_text(encoding="utf-8")
 
-    alert_blk = js[js.index("if (kind === 'alert') {"):js.index("if (kind === 'port') {")]
-    port_blk = js[js.index("if (kind === 'port') {"):js.index("if (kind === 'iface') {")]
-    svc_blk = js[js.index("if (kind === 'service') {\n      var sv = data.service"):js.index("if (kind === 'disk') {")]
-    acc_blk = js[js.index("if (kind === 'gpu' || kind === 'npu') {"):js.index("// 告警抽屉上下文")]
+    alert_blk = js[js.index("function renderDrawerAlert(data) {"):js.index("function renderDrawerPort(data) {")]
+    port_blk = js[js.index("function renderDrawerPort(data) {"):js.index("function renderDrawerIface(data) {")]
+    svc_blk = js[js.index("function renderDrawerService(data) {"):js.index("function renderDrawerDisk(data) {")]
+    acc_blk = js[js.index("function renderDrawerAccel(data, kind) {"):js.index("// 告警抽屉上下文")]
 
-    check("setDrawerBlock('drawerHero',\n        dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +" in port_blk
+    check("setDrawerBlock('drawerHero',\n      dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +" in port_blk
           and "dheroHtml('监听地址', 'i-pin', 'c-gray', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum)" in port_blk
           and "var pOwnerIcon = 'i-server';" in port_blk
           and "'归属', pOwnerHead, '', pOwnerSub)" in port_blk

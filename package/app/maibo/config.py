@@ -52,6 +52,7 @@ MAX_ALIAS_LEN = 32
 
 
 def sanitize_entity_key(key):
+    """校验并规范化对象标识（disk / container / service / process 前缀）；非法时抛 ValueError。"""
     if not isinstance(key, str):
         raise ValueError("对象标识必须是文本")
     key = key.strip()
@@ -61,6 +62,7 @@ def sanitize_entity_key(key):
 
 
 def sanitize_watchlist(raw):
+    """校验关注对象列表：逐项规范化对象标识并去重保序。"""
     if not isinstance(raw, list):
         raise ValueError("关注列表必须是数组")
     if len(raw) > MAX_WATCH_ITEMS:
@@ -76,6 +78,7 @@ def sanitize_watchlist(raw):
 
 
 def sanitize_aliases(raw):
+    """校验并规范化对象别名（键为对象标识，值为去空白的短文本）。"""
     if not isinstance(raw, dict):
         raise ValueError("别名必须是对象")
     if len(raw) > MAX_ALIAS_ITEMS:

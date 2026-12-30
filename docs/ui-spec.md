@@ -1,6 +1,6 @@
 # 界面规范
 
-本规范描述 Maibo 当前版本的界面、交互、文案与动效规则；实现真源是 `package/app/www/`（`index.html` / `maibo.css` / `maibo.js`）与本文，两者不一致时视为缺陷。界面语言为中文，默认浅色、可切深色，仅在本机运行，无账号体系。
+本规范描述 Maibo 当前版本的界面、交互、文案与动效规则；实现真源是 `frontend/src/`（分片按 `frontend/manifest.json` 顺序拼接生成 `package/app/www/maibo.js`）、`package/app/www/index.html`、`package/app/www/maibo.css` 与本文，两者不一致时视为缺陷。界面语言为中文，默认浅色、可切深色，仅在本机运行，无账号体系。
 
 ## 品牌与图标
 

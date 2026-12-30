@@ -5,7 +5,6 @@
 容量估算：原始约 17 MB，分钟约 9 MB，小时与日不足 3 MB；传感器聚合按每台约
 10 个温感估算不足 3 MB。
 """
-import json
 import logging
 import re
 import sqlite3
@@ -145,6 +144,7 @@ def quarantine_corrupt_db(db_path):
 
 
 class History:
+    """历史数据存储：原始采样、分钟 / 小时 / 日聚合与传感器数据的写入和查询。"""
     def __init__(self, db_path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

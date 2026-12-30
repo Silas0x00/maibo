@@ -236,21 +236,21 @@ def test_frontend_css():
 
 
 def test_docs_and_version():
-    print("[5] 文档与 0.6.16 版本同步")
-    check("version                    = 0.6.16" in MANIFEST
-          and "changelog                  = 0.6.16：" in MANIFEST
-          and 'VERSION = "0.6.16"' in INIT
-          and 'id="aboutVersion">0.6.16<' in HTML
-          and "ctx.snap.version || '0.6.16'" in JS
-          and '"version": "0.6.16"' in JS
-          and "TRIM_APPVER:-0.6.16" in CMDM,
+    print("[5] 文档与 0.6.18 版本同步")
+    check("version                    = 0.6.18" in MANIFEST
+          and "changelog                  = 0.6.18：" in MANIFEST
+          and 'VERSION = "0.6.18"' in INIT
+          and 'id="aboutVersion">0.6.18<' in HTML
+          and "ctx.snap.version || '0.6.18'" in JS
+          and '"version": "0.6.18"' in JS
+          and "TRIM_APPVER:-0.6.18" in CMDM,
           "版本号同步五处（manifest / __init__.py / index.html / maibo.js / cmd/main）")
     check("## 0.6.16 — 2026-12-30" in CHANGELOG
           and "每核明细" in CHANGELOG and "性能核 / 能效核" in CHANGELOG
           and "0.6.16 已交付" in ROADMAP
-          and "当前版本：**0.6.16**" in AGENTS
+          and "当前版本：**0.6.18**" in AGENTS
           and "tests/test_0_6_cpu.py" in AGENTS,
-          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与真机待确认项")
+          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与当前 0.6.18 版本及真机待确认项")
     check("调频策略与核心类型" in SPEC
           and "原 `#cpuCoreDetailBox`" in SPEC
           and "`cpu.cores[]` 带 `physical_core` / `siblings` / `core_type`" in SPEC

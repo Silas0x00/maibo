@@ -22,29 +22,29 @@ for arg in "$@"; do
 done
 
 VERSION="$(awk -F= '/^version[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print $2; exit}' package/manifest)"
-if [ -z "$VERSION" ]; then
+if [[ -z "$VERSION" ]]; then
   echo "无法从 package/manifest 读取版本号" >&2
   exit 1
 fi
 
 echo "== Maibo $VERSION 打包 =="
 
-if [ "$WITH_TESTS" = "1" ]; then
+if [[ "$WITH_TESTS" == "1" ]]; then
   python3 scripts/preflight.py --tests
 else
   python3 scripts/preflight.py
 fi
 
 FNPACK="$(command -v fnpack || true)"
-if [ -z "$FNPACK" ] && [ -x "$HOME/.local/bin/fnpack" ]; then
+if [[ -z "$FNPACK" && -x "$HOME/.local/bin/fnpack" ]]; then
   FNPACK="$HOME/.local/bin/fnpack"
 fi
-if [ -z "$FNPACK" ]; then
+if [[ -z "$FNPACK" ]]; then
   echo "未找到 fnpack（PATH 或 ~/.local/bin/fnpack）" >&2
   exit 1
 fi
 
-if [ ! -f developer.crt ]; then
+if [[ ! -f developer.crt ]]; then
   echo "! 警告：未找到 developer.crt —— 若 fnpack 未内置证书，产物可能为未签名包，不能用于上架。" >&2
 fi
 
@@ -58,7 +58,7 @@ BUILD_DIR="$(mktemp -d "$ROOT/.tmp/build.XXXXXX")"
 
 SRC="$BUILD_DIR/com.silasspace.maibo.fpk"
 OUT="dist/com.silasspace.maibo-${VERSION}.fpk"
-if [ ! -f "$SRC" ]; then
+if [[ ! -f "$SRC" ]]; then
   echo "构建产物不存在：$SRC" >&2
   exit 1
 fi

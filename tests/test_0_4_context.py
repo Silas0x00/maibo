@@ -41,7 +41,7 @@ from maibo.config import (  # noqa: E402
 )
 from maibo.datastats import build_data_stats  # noqa: E402
 from maibo.docker_client import (  # noqa: E402
-    DOCKER_EVENT_ACTIONS, DOCKER_EVENT_FILTERS, DockerClient, DockerError,
+    DOCKER_EVENT_FILTERS, DockerClient, DockerError,
     DockerEventWatcher, _extract_inspect, _extract_inspect_detail,
     decode_log_payload, normalize_docker_event, parse_log_lines, redact_log_line,
     summarize_df,
@@ -1334,7 +1334,7 @@ def test_engine_context():
             # --- 一键体检 ---
             with patched(mon, snapshot=lambda: {"loading": True}):
                 loading = mon.healthcheck(now=123)
-            check(loading["loading"] is True and loading["version"] == "0.6.16"
+            check(loading["loading"] is True and loading["version"] == "0.6.18"
                   and loading["generated_at"] == 123, "快照加载中体检返回 loading")
 
             full_snap = {
@@ -1377,7 +1377,7 @@ def test_engine_context():
             with patched(mon, snapshot=lambda: full_snap):
                 hc = mon.healthcheck(now=456)
             check(hc["loading"] is False and hc["generated_at"] == 456
-                  and hc["version"] == "0.6.16" and hc["level"] == "notice"
+                  and hc["version"] == "0.6.18" and hc["level"] == "notice"
                   and hc["label"] == "需要留意"
                   and hc["statement"] == "CPU 负载偏高，2 项待处理。"
                   and hc["pending_count"] == 2 and hc["watch_count"] == 6,
@@ -1546,7 +1546,7 @@ class _FakeCtxMon:
 
     def healthcheck(self):
         self.calls.append(("healthcheck",))
-        return {"loading": False, "label": "状态良好", "version": "0.6.16"}
+        return {"loading": False, "label": "状态良好", "version": "0.6.18"}
 
     def replay(self, period="24h"):
         self.calls.append(("replay", period))
@@ -1804,12 +1804,12 @@ def test_frontend_static():
     check("页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用" in html,
           "设置 → 使用引导说明同步为系统结论与体检")
 
-    check('id="aboutVersion">0.6.16<' in html, "关于版本显示 0.6.16")
-    check("ctx.snap.version || '0.6.16'" in js, "JS 版本回退值为 0.6.16")
-    check(any(line.strip() == "version                    = 0.6.16"
-              for line in manifest.splitlines()), "manifest 版本为 0.6.16")
-    check(any(line.startswith("changelog") and "0.6.16：" in line
-              for line in manifest.splitlines()), "manifest changelog 以 0.6.16：开头")
+    check('id="aboutVersion">0.6.18<' in html, "关于版本显示 0.6.18")
+    check("ctx.snap.version || '0.6.18'" in js, "JS 版本回退值为 0.6.18")
+    check(any(line.strip() == "version                    = 0.6.18"
+              for line in manifest.splitlines()), "manifest 版本为 0.6.18")
+    check(any(line.startswith("changelog") and "0.6.18：" in line
+              for line in manifest.splitlines()), "manifest changelog 以 0.6.18：开头")
 
     check("var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };"
           in js, "COLLECT_LABELS 原有常量行保留并补充 wake_hdd 提示")
@@ -1820,7 +1820,7 @@ def test_frontend_static():
           "新样式不使用 is-more 类名")
     check("只读" not in _clean_readonly(js) and "只读" not in _clean_readonly(html),
           "新增前端文案不含定位性的「只读」（仅保留只读挂载状态）")
-    check(VERSION == "0.6.16", "后端 VERSION 为 0.6.16")
+    check(VERSION == "0.6.18", "后端 VERSION 为 0.6.18")
 
 
 def main():

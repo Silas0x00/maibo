@@ -73,6 +73,7 @@ def safe_cell(value):
 
 
 def tz_label(ts=None):
+    """返回本机时区偏移标签（如 UTC+08:00）；可按给定 Unix 时间戳计算。"""
     ts = time.time() if ts is None else ts
     offset = datetime.fromtimestamp(ts).astimezone().utcoffset()
     secs = int(offset.total_seconds()) if offset is not None else 0
@@ -82,6 +83,7 @@ def tz_label(ts=None):
 
 
 def fmt_ts(ts):
+    """把 Unix 时间戳格式化为本地时间文本；空值或非法输入返回空串。"""
     if ts is None:
         return ""
     try:
@@ -142,6 +144,7 @@ def export_alerts_csv(events, scope_desc, now=None, truncated=False,
 
 
 def history_columns(granularity):
+    """返回历史聚合导出的列名与中文表头二元组（按聚合口径扩展均值 / 最高 / 最低列）。"""
     cols = ["ts"]
     headers = ["时间（%s）" % tz_label()]
     for name, _avg, mx, mn in AGG_COLUMNS:

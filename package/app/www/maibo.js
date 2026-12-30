@@ -1,4 +1,6 @@
 /* 脉搏 Maibo · 前端（零依赖、零构建）
+ * 源码分片：frontend/src/*.js 按 frontend/manifest.json 的顺序拼接；package/app/www/maibo.js 是生成产物，
+ * 改前端请改分片后运行 `python3 scripts/build_frontend.py` 重建，勿直接改产物。
  * 数据来源：同源 /api/snapshot、/api/history、/api/alerts、/api/notifications、/api/settings、/api/entity/*
  * 约定：无法读取的字段显示「—」；GPU / NPU 页常驻，无硬件或无法读取时明确提示不支持；
  * 其余没有硬件的整页 / 整卡不出现。
@@ -878,7 +880,7 @@
       }
     }
     if (target && target !== document.activeElement && target.focus) {
-      try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (e2) {} }
+      try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (focusErr) {} }
     }
   }
   function replaceHTML(el, html) {
@@ -1128,7 +1130,7 @@
       }
     }
     if (el && el.focus) {
-      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (focusErr) {} }
     }
   }
   function topModalEl() {
@@ -1166,6 +1168,50 @@
     var list = focusables(el);
     var target = list.length ? list[0] : el;
     if (target && target.focus) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } }
+  }
+
+  // ---------- 轻量 DOM 写入守卫（轮询只写真的变了的节点） ----------
+
+  function setTextEl(el, text) {
+    if (!el) return false;
+    var s = text == null ? '' : String(text);
+    if (el.textContent === s) return false;
+    el.textContent = s;
+    return true;
+  }
+  function setAttrIf(el, name, val) {
+    if (!el) return false;
+    var v = val == null ? '' : String(val);
+    if (el.getAttribute(name) === v) return false;
+    el.setAttribute(name, v);
+    return true;
+  }
+  function setClassIf(el, cls, on) {
+    if (!el) return false;
+    on = !!on;
+    if (el.classList.contains(cls) === on) return false;
+    el.classList.toggle(cls, on);
+    return true;
+  }
+  function setHidden(el, hidden) {
+    if (!el || el.hidden === !!hidden) return false;
+    el.hidden = !!hidden;
+    return true;
+  }
+  function setStyleIf(el, prop, val) {
+    if (!el) return false;
+    var cache = el._styleCache || (el._styleCache = {});
+    if (cache[prop] === val) return false;
+    cache[prop] = val;
+    if (prop.charAt(0) === '-' && prop.charAt(1) === '-') el.style.setProperty(prop, val);
+    else el.style[prop] = val;
+    return true;
+  }
+  function setHTMLCachedEl(el, html) {
+    if (!el || el._html === html) return false;
+    el.innerHTML = html;
+    el._html = html;
+    return true;
   }
 
   // ---------- API ----------
@@ -1339,7 +1385,7 @@
       var m = /filename="?([^";]+)"?/i.exec(cd);
       var filename = 'maibo-export.csv';
       if (m && m[1]) {
-        try { filename = decodeURIComponent(m[1]); } catch (e2) { filename = m[1]; }
+        try { filename = decodeURIComponent(m[1]); } catch (decodeErr) { filename = m[1]; }
       }
       return res.blob().then(function (blob) {
         return { blob: blob, rows: rows, truncated: truncated, filename: filename };
@@ -1988,7 +2034,7 @@
       renderShareView(false);
     });
     var closeBtn = byId('shareClose');
-    if (closeBtn) { try { closeBtn.focus({ preventScroll: true }); } catch (e) { try { closeBtn.focus(); } catch (e2) {} } }
+    if (closeBtn) { try { closeBtn.focus({ preventScroll: true }); } catch (e) { try { closeBtn.focus(); } catch (focusErr) {} } }
   }
 
   function closeShare() {
@@ -2024,17 +2070,21 @@
       if (!btn) return;
       active = btn;
       btns.forEach(function (b) {
-        b.classList.toggle('on', b === btn);
-        if (container.id !== 'mainNav') b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        var on = b === btn;
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        if (container.id !== 'mainNav') {
+          var pressed = on ? 'true' : 'false';
+          if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        }
       });
-      if (btn.dataset.page) container.dataset.active = btn.dataset.page;
+      if (btn.dataset.page && container.dataset.active !== btn.dataset.page) container.dataset.active = btn.dataset.page;
       var firstTop = null, wrapped = false;
       btns.forEach(function (b) {
         if (!b.getClientRects().length) return;
         if (firstTop === null) firstTop = b.offsetTop;
         else if (Math.abs(b.offsetTop - firstTop) > 2) wrapped = true;
       });
-      container.classList.toggle('is-wrapped', wrapped);
+      if (container.classList.contains('is-wrapped') !== wrapped) container.classList.toggle('is-wrapped', wrapped);
       if (wrapped) return;
       // 容器还没渲染 / 被隐藏时不动几何：否则会把指示块宽度写成 0
       if (!btn.getClientRects().length || !btn.offsetWidth) return;
@@ -2066,6 +2116,9 @@
   }
 
   // ---------- 存储显示模式（简约 / 专业） ----------
+
+  var heroDirty = {};
+  var microDirty = false;
 
   function syncStorageModeControls(immediate) {
     [byId('storageModeSeg'), byId('setStorageMode')].forEach(function (seg) {
@@ -2494,6 +2547,11 @@
   }
 
   function drawMicroCharts(animate) {
+    if (state.currentPage !== 'overview') {
+      microDirty = true;
+      return;
+    }
+    microDirty = false;
     Object.keys(charts).forEach(function (key) {
       var el = charts[key];
       var vals = histValues(chartHistKey[key]);
@@ -2839,6 +2897,12 @@
     Object.keys(heroCharts).forEach(function (name) {
       if (only && name !== only) return;
       var hc = heroCharts[name];
+      var pageEl = hc && hc.closest ? hc.closest('.page') : null;
+      if (pageEl && pageEl.hidden) {
+        heroDirty[name] = true;
+        return;
+      }
+      heroDirty[name] = false;
       var conf = heroConf(name);
       var svg = $('svg', hc);
       if (!conf || !svg) return;
@@ -2959,42 +3023,58 @@
         if (conf.live && i === 2) sp.textContent = '此刻';
         else sp.textContent = (times && times[idx] != null) ? timeLabel(state.historyRange, times[idx]) : '—';
       });
-      if (conf.live) {
-        var emptyEl = byId('sensChartEmpty');
-        if (emptyEl) {
-          var sModel = buildSensModel();
-          if (!sModel.all.length) {
-            var sensOff = !!(state.snapshot && state.snapshot.sensors && state.snapshot.sensors.disabled);
-            emptyEl.textContent = sensOff ? '已在设置中关闭温度与风扇采集' : '本机没有可读的温度传感器';
-            emptyEl.hidden = false;
-          } else if (!sModel.entries.length) {
-            emptyEl.hidden = true;
-          } else if (!conf.series.length) {
-            emptyEl.textContent = '已隐藏全部曲线，在下方重新点选';
-            emptyEl.hidden = false;
-          } else {
-            emptyEl.hidden = true;
-          }
-        }
-        applySensHi();
-      }
+      // 传感页：无数据 / 全部隐藏时的空态提示与高亮延续
+      if (conf.live) updateSensChartEmpty(conf);
       // aria-label 与 <title> 同源：图名 + 时间范围 + 序列清单
-      hc.setAttribute('role', 'img');
-      hc.setAttribute('aria-label', chartLabel + '，' + rangeTxt0 + '，' + seriesTxt0);
-      var stats = conf.series.map(function (s) { return histStats(s.hist); });
-      var page = hc.closest ? hc.closest('.page') : null;
-      var scope = page || document;
-      $$('[data-stat]', scope).forEach(function (el) {
-        var which = el.dataset.stat;
-        var val = null;
-        if (which === 'min') val = stats[0] ? stats[0].min : null;
-        else if (which === 'avg') val = stats[0] ? stats[0].avg : null;
-        else if (which === 'avg1') val = stats[1] ? stats[1].avg : null;
-        else if (which === 'peak') val = stats[0] ? stats[0].max : null;
-        else if (which === 'peak1') val = stats[1] ? stats[1].max : null;
-        el.textContent = (val == null) ? '—' : conf.fmt(val);
-      });
+      if (hc.getAttribute('role') !== 'img') hc.setAttribute('role', 'img');
+      var hcAria = chartLabel + '，' + rangeTxt0 + '，' + seriesTxt0;
+      if (hc.getAttribute('aria-label') !== hcAria) hc.setAttribute('aria-label', chartLabel + '，' + rangeTxt0 + '，' + seriesTxt0);
+      updateHeroStats(hc, conf, conf.series.map(function (s) { return histStats(s.hist); }));
     });
+  }
+
+  function updateSensChartEmpty(conf) {
+    var emptyEl = byId('sensChartEmpty');
+    if (!emptyEl) return;
+    var sModel = buildSensModel();
+    if (!sModel.all.length) {
+      var sensOff = !!(state.snapshot && state.snapshot.sensors && state.snapshot.sensors.disabled);
+      setTextEl(emptyEl, sensOff ? '已在设置中关闭温度与风扇采集' : '本机没有可读的温度传感器');
+      if (emptyEl.hidden) emptyEl.hidden = false;
+    } else if (!sModel.entries.length) {
+      if (!emptyEl.hidden) emptyEl.hidden = true;
+    } else if (!conf.series.length) {
+      setTextEl(emptyEl, '已隐藏全部曲线，在下方重新点选');
+      if (emptyEl.hidden) emptyEl.hidden = false;
+    } else if (!emptyEl.hidden) {
+      emptyEl.hidden = true;
+    }
+    applySensHi();
+  }
+
+  function updateHeroStats(hc, conf, stats) {
+    var pageEl = hc.closest ? hc.closest('.page') : null;
+    var scope = pageEl || document;
+    $$('[data-stat]', scope).forEach(function (el) {
+      var which = el.dataset.stat;
+      var val = null;
+      if (which === 'min') val = stats[0] ? stats[0].min : null;
+      else if (which === 'avg') val = stats[0] ? stats[0].avg : null;
+      else if (which === 'avg1') val = stats[1] ? stats[1].avg : null;
+      else if (which === 'peak') val = stats[0] ? stats[0].max : null;
+      else if (which === 'peak1') val = stats[1] ? stats[1].max : null;
+      setTextEl(el, (val == null) ? '—' : conf.fmt(val));
+    });
+  }
+
+  function flushVisibleCharts() {
+    Object.keys(heroCharts).forEach(function (name) {
+      if (!heroDirty[name]) return;
+      var hc = heroCharts[name];
+      var pageEl = hc && hc.closest ? hc.closest('.page') : null;
+      if (!pageEl || pageEl.dataset.page === state.currentPage) drawHeroCharts(name);
+    });
+    if (microDirty && state.currentPage === 'overview') drawMicroCharts(false);
   }
 
   // ---------- 数据加载 ----------
@@ -3015,10 +3095,24 @@
     api('api/history?range=' + encodeURIComponent(range)).then(function (data) {
       if (token !== historyToken) return;
       state.historyLoading = false;
+      var hadError = !!state.historyError;
       state.historyError = '';
       if (state.historyRange !== range) return;
+      // 数据指纹：忽略每次都会变的 now，只看会被页面消费的字段；未变时跳过重画
+      var sig = JSON.stringify({
+        range: data.range,
+        times: data.times,
+        series: data.series,
+        sensor_series: data.sensor_series,
+        enough: data.enough,
+        coverage_seconds: data.coverage_seconds,
+        range_seconds: data.range_seconds
+      });
+      var unchanged = !hadError && state.history && state.historySig === sig;
       state.history = data;
       state.historyAt = Date.now();
+      state.historySig = sig;
+      if (unchanged) return;
       drawMicroCharts(false);
       drawHeroCharts();
       if (state.currentPage === 'overview') renderOvTrend();
@@ -3041,6 +3135,7 @@
     state.historyRange = range;
     currentRange = range;
     state.history = null;
+    state.historySig = '';
     state.historyError = '';
     historyToken++;
     state.historyLoading = false;
@@ -3191,8 +3286,8 @@
         }
       }
       if (rulesChanged) {
-        renderRules(state.rules || data.rules || FALLBACK_RULES);
-        renderRuleEditor();
+        if (state.currentPage === 'alerts') renderRules(state.rules || data.rules || FALLBACK_RULES);
+        if (settingsOpen) renderRuleEditor();
       }
       renderAlertRecords();
       updateAlertBlink();
@@ -3223,7 +3318,7 @@
     return api('api/rules').then(function (res) {
       if (res && res.rules && res.rules.length) {
         state.rules = res.rules;
-        renderRules(state.rules);
+        if (state.currentPage === 'alerts') renderRules(state.rules);
         renderRuleEditor();
       }
       if (res && res.admin !== undefined) state.admin = !!res.admin;
@@ -3651,12 +3746,13 @@
     var alarm = tempLimits().cpu.warn;
     if (curEl) {
       if (hasCur) {
-        curEl.hidden = false;
-        curEl.style.left = tempPos(cur).toFixed(2) + '%';
+        setHidden(curEl, false);
+        setStyleIf(curEl, 'left', tempPos(cur).toFixed(2) + '%');
       } else {
-        curEl.hidden = true;
+        setHidden(curEl, true);
       }
-      curEl.classList.toggle('is-hot', hasCur && Number(cur) >= alarm);
+      var curHot = hasCur && Number(cur) >= alarm;
+      if (curEl.classList.contains('is-hot') !== curHot) curEl.classList.toggle('is-hot', hasCur && Number(cur) >= alarm);
     }
     if (rangeEl) {
       if (hasRange) {
@@ -3664,37 +3760,40 @@
         var hi = Math.max(Number(min), Number(max));
         var l = tempPos(lo);
         var r = tempPos(hi);
-        rangeEl.hidden = false;
-        rangeEl.style.left = l.toFixed(2) + '%';
-        rangeEl.style.width = Math.max(1.5, r - l).toFixed(2) + '%';
+        setHidden(rangeEl, false);
+        setStyleIf(rangeEl, 'left', l.toFixed(2) + '%');
+        setStyleIf(rangeEl, 'width', Math.max(1.5, r - l).toFixed(2) + '%');
       } else {
-        rangeEl.hidden = true;
+        setHidden(rangeEl, true);
       }
     }
     if (txtEl) {
       if (hasRange) {
         var tLo = Math.min(Number(min), Number(max));
         var tHi = Math.max(Number(min), Number(max));
-        txtEl.textContent = Math.abs(tHi - tLo) < 0.05
+        setTextEl(txtEl, Math.abs(tHi - tLo) < 0.05
           ? ('今日区间 ' + fmtTemp(tLo) + ' · 暂无波动')
-          : ('今日区间 ' + fmtTemp(tLo) + ' – ' + fmtTemp(tHi));
+          : ('今日区间 ' + fmtTemp(tLo) + ' – ' + fmtTemp(tHi)));
       } else {
-        txtEl.textContent = '今日区间 · 数据积累中';
+        setTextEl(txtEl, '今日区间 · 数据积累中');
       }
     }
     var alarmTxt = byId('tbAlarmTxt');
-    if (alarmTxt) alarmTxt.textContent = fmtNum(alarm, 0) + '°C 告警';
+    var alarmTxtVal = fmtNum(alarm, 0) + '°C 告警';
+    if (alarmTxt && alarmTxt.textContent !== alarmTxtVal) { if (alarmTxt) alarmTxt.textContent = fmtNum(alarm, 0) + '°C 告警'; }
     var alarmEl = byId('tbAlarm');
     if (alarmEl) {
       var ap = tempPos(alarm);
-      alarmEl.style.right = (ap == null ? 0 : Math.max(0, 100 - ap)).toFixed(2) + '%';
+      var alarmRight = (ap == null ? 0 : Math.max(0, 100 - ap)).toFixed(2) + '%';
+      var acache = alarmEl._styleCache || (alarmEl._styleCache = {});
+      if (acache.right !== alarmRight) { acache.right = alarmRight; alarmEl.style.right = alarmRight; }
     }
     if (trackEl) {
       var bits = [];
       if (hasCur) bits.push('当前 ' + fmtTemp(cur));
       if (hasRange) bits.push('今日区间 ' + fmtTemp(Math.min(Number(min), Number(max))) + ' 至 ' + fmtTemp(Math.max(Number(min), Number(max))));
       bits.push('告警线 ' + fmtNum(alarm, 0) + ' 摄氏度，范围 20 至 90 摄氏度');
-      trackEl.setAttribute('aria-label', 'CPU 温度：' + bits.join('，'));
+      setAttrIf(trackEl, 'aria-label', 'CPU 温度：' + bits.join('，'));
     }
   }
 
@@ -3718,7 +3817,7 @@
     if (!card) return;
     var acc = isGpu ? ctx.gpu : ctx.npu;
     var items = (acc && acc.available && acc.items) ? acc.items : [];
-    card.hidden = !items.length;
+    setHidden(card, !items.length);
     if (!items.length) return;
     var pre = isGpu ? 'ovGpu' : 'ovNpu';
     var busy = acc.busy;
@@ -3733,16 +3832,16 @@
     setText(pre + 'Mem', memTxt);
     var memEl = byId(pre + 'Mem');
     if (memEl) {
-      memEl.title = (ram.used != null && ram.total != null)
+      setAttrIf(memEl, 'title', (ram.used != null && ram.total != null)
         ? ('已用 ' + fmtBytes(ram.used) + ' / 共 ' + fmtBytes(ram.total))
-        : '驱动未提供完整读数';
+        : '驱动未提供完整读数');
     }
     setText(pre + 'Temp', fmtTemp(acc.temp_c));
     var ovTempEl = byId(pre + 'Temp');
     if (ovTempEl) {
       var ovTempHot = coreTempOver(acc.temp_c);
-      ovTempEl.classList.toggle('is-hot', ovTempHot);
-      ovTempEl.title = ovTempHot ? ('超过温度阈值 ' + fmtNum(tempLimits().cpu.warn, 0) + '°C') : '';
+      if (ovTempEl.classList.contains('is-hot') !== ovTempHot) ovTempEl.classList.toggle('is-hot', ovTempHot);
+      setAttrIf(ovTempEl, 'title', ovTempHot ? ('超过温度阈值 ' + fmtNum(tempLimits().cpu.warn, 0) + '°C') : '');
     }
     setText(pre + 'Freq', acc.freq_mhz != null ? fmtNum(acc.freq_mhz, 0) + ' MHz' : '—');
     setText(pre + 'Dev', items.length + ' 个');
@@ -3821,13 +3920,31 @@
   function updateStatusButton(j) {
     var btn = byId('ovStatBtn');
     if (!btn) return;
-    btn.dataset.level = (j && j.level) || '';
+    var lvl = (j && j.level) || '';
+    if (btn.dataset.level !== lvl) btn.dataset.level = lvl;
     var label = (j && j.label) || '';
     var txt = byId('ovStatTxt');
-    if (txt) txt.textContent = label || '系统结论';
+    var labelTxt = label || '系统结论';
+    if (txt && txt.textContent !== labelTxt) { if (txt) txt.textContent = label || '系统结论'; }
     var tip = label ? ('系统结论：' + label) : '系统结论';
-    btn.title = tip;
-    btn.setAttribute('aria-label', tip + '（打开查看依据与一键体检）');
+    if (btn.title !== tip) btn.title = tip;
+    setAttrIf(btn, 'aria-label', tip + '（打开查看依据与一键体检）');
+  }
+
+  function answerMetaHtml(now, j) {
+    var metaBits = [];
+    metaBits.push(state.ovLastView
+      ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
+      : '首次查看');
+    var mon = Number(j.monitored_seconds) || 0;
+    if (j.first_sample_ts) {
+      metaBits.push('已监测 ' + fmtUptimeLong(mon));
+      if (mon < 86400) {
+        metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
+      }
+    }
+    if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
+    return metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
   }
 
   function renderAnswer(ctx) {
@@ -3848,23 +3965,23 @@
     var footEl = byId('answerFoot');
     var reasonsBtn = byId('answerReasonsBtn');
     if (!j) {
-      panel.dataset.level = '';
-      if (labelEl) labelEl.textContent = '正在读取本机数据…';
-      if (stmtEl) stmtEl.textContent = '—';
-      if (metaEl) metaEl.textContent = '';
-      if (reasonsBtn) reasonsBtn.hidden = true;
-      if (blindEl) blindEl.hidden = true;
-      if (todoWrap) todoWrap.hidden = true;
-      if (watchWrap) watchWrap.hidden = true;
-      if (recentWrap) recentWrap.hidden = true;
-      if (footEl) footEl.hidden = true;
+      if (panel.dataset.level !== '') panel.dataset.level = '';
+      if (labelEl) setTextEl(labelEl, '正在读取本机数据…');
+      if (stmtEl) setTextEl(stmtEl, '—');
+      if (metaEl) setTextEl(metaEl, '');
+      if (reasonsBtn) setHidden(reasonsBtn, true);
+      if (blindEl) setHidden(blindEl, true);
+      if (todoWrap) setHidden(todoWrap, true);
+      if (watchWrap) setHidden(watchWrap, true);
+      if (recentWrap) setHidden(recentWrap, true);
+      if (footEl) setHidden(footEl, true);
       updateStatusButton(null);
       return;
     }
     var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
     var level = j.level || 'ok';
     var prevLevel = panel.dataset.level || '';
-    panel.dataset.level = level;
+    if (prevLevel !== level) panel.dataset.level = level;
     // 仅级别变化时让读屏播报：同一级别内的计数刷新不打断用户
     if (labelEl) {
       if (prevLevel && prevLevel !== level) {
@@ -3872,7 +3989,7 @@
         setTimeout(function () {
           if (labelEl && panel.dataset.level === level) labelEl.setAttribute('aria-live', 'off');
         }, 1200);
-      } else if (prevLevel === level) {
+      } else if (prevLevel === level && labelEl.getAttribute('aria-live') !== 'off') {
         labelEl.setAttribute('aria-live', 'off');
       }
       if (labelEl.textContent !== String(j.label || '—')) labelEl.textContent = String(j.label || '—');
@@ -3883,25 +4000,20 @@
     }
     // 时间锚点：上次查看 + 已监测 + 本次开机 + 首启 24h 历史积累
     if (metaEl) {
-      var metaBits = [];
-      metaBits.push(state.ovLastView
-        ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
-        : '首次查看');
-      var mon = Number(j.monitored_seconds) || 0;
-      if (j.first_sample_ts) {
-        metaBits.push('已监测 ' + fmtUptimeLong(mon));
-        if (mon < 86400) {
-          metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
-        }
+      var metaHtml = answerMetaHtml(now, j);
+      if (metaEl._ansMeta !== metaHtml) {
+        metaEl.innerHTML = metaHtml;
+        metaEl._ansMeta = metaHtml;
       }
-      if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
-      metaEl.innerHTML = metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
     }
     // 依据
     var reasons = j.reasons || [];
     if (reasonsBtn) {
-      reasonsBtn.hidden = !reasons.length;
-      reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
+      setHidden(reasonsBtn, !reasons.length);
+      var exp = state.answerOpen && reasons.length ? 'true' : 'false';
+      if (reasonsBtn.getAttribute('aria-expanded') !== exp) {
+        reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
+      }
     }
     if (reasonsEl) {
       if (reasons.length && state.answerOpen) {
@@ -3912,21 +4024,25 @@
           reasonsEl.innerHTML = reasonHtml;
           reasonsEl._ansHtml = reasonHtml;
         }
-        reasonsEl.hidden = false;
+        setHidden(reasonsEl, false);
       } else {
-        reasonsEl.hidden = true;
+        setHidden(reasonsEl, true);
       }
     }
     // 盲区（只列相关项）
     var spots = j.blind_spots || [];
     if (blindEl) {
       if (spots.length) {
-        blindEl.innerHTML = '<b>暂无法读取</b>' + spots.map(function (b) {
+        var blindHtml = '<b>暂无法读取</b>' + spots.map(function (b) {
           return '<span class="ab-item" title="' + esc(b.reason || '') + '">' + esc(b.label || b.key) + '</span>';
         }).join('');
-        blindEl.hidden = false;
+        if (blindEl._ansBlind !== blindHtml) {
+          blindEl.innerHTML = blindHtml;
+          blindEl._ansBlind = blindHtml;
+        }
+        setHidden(blindEl, false);
       } else {
-        blindEl.hidden = true;
+        setHidden(blindEl, true);
       }
     }
     // 需要你做什么（≤3）
@@ -3938,9 +4054,9 @@
           todoEl.innerHTML = todoHtml;
           todoEl._ansHtml = todoHtml;
         }
-        todoWrap.hidden = false;
+        setHidden(todoWrap, false);
       } else {
-        todoWrap.hidden = true;
+        setHidden(todoWrap, true);
       }
     }
     // 留意（去掉已在待办里的）
@@ -3956,9 +4072,9 @@
           watchEl.innerHTML = watchHtml;
           watchEl._ansHtml = watchHtml;
         }
-        watchWrap.hidden = false;
+        setHidden(watchWrap, false);
       } else {
-        watchWrap.hidden = true;
+        setHidden(watchWrap, true);
       }
     }
     // 最近变化（≤5）
@@ -3971,13 +4087,13 @@
         recentEl.innerHTML = recentHtml;
         recentEl._ansHtml = recentHtml;
       }
-      recentWrap.hidden = false;
+      setHidden(recentWrap, false);
     }
     // 底部「查看全部告警」入口（原「值得关注」面板的查看全部入口并入答案层）
     if (footEl) {
       var allTotal = Number((ctx.summary && ctx.summary.total) || 0);
       setText('answerAllTxt', '查看全部告警' + (allTotal > 0 ? '（' + allTotal + ' 条）' : ''));
-      footEl.hidden = false;
+      setHidden(footEl, false);
     }
     updateStatusButton(j);
   }
@@ -3988,8 +4104,8 @@
     var worth = ctx.worth || [];
     var allBtn = byId('worthAll');
     if (allBtn) {
-      allBtn.innerHTML = '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
-        ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>';
+      setHTMLCachedEl(allBtn, '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
+        ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>');
     }
     var rows = byId('worthRows');
     if (!rows) return;
@@ -4015,6 +4131,64 @@
         '<span class="time">' + esc(timeAgo(ev.started_at, now)) + '</span></span></div>';
     }).join('');
     setHTMLCached('worthRows', worthHtml);
+  }
+
+  function renderOvTemp(ctx) {
+    var se = ctx.sensors, st = ctx.storage;
+    // 温度与风扇
+    var lim = tempLimits();
+    var cpuTemp = se.cpu_package != null ? se.cpu_package : se.cpu_max;
+    setText('ovTempNum', cpuTemp != null ? String(Math.round(cpuTemp)) : '—');
+    var ovNum = byId('ovTempNum');
+    if (ovNum) {
+      var cpuHot = cpuTemp != null && Number(cpuTemp) >= lim.cpu.warn;
+      if (ovNum.classList.contains('is-hot') !== cpuHot) ovNum.classList.toggle('is-hot', cpuHot);
+      var cpuTip = cpuHot ? ('超过温度阈值 ' + fmtNum(lim.cpu.warn, 0) + '°C')
+        : (se.disabled ? '已在设置中关闭温度与风扇采集' : '');
+      if (ovNum.title !== cpuTip) {
+        ovNum.title = cpuHot ? ('超过温度阈值 ' + fmtNum(lim.cpu.warn, 0) + '°C')
+        : (se.disabled ? '已在设置中关闭温度与风扇采集' : '');
+      }
+    }
+    var disks = (ctx.storage && ctx.storage.disks) || [];
+    var diskMax = se.disk_max, diskAlert = false;
+    disks.forEach(function (d) {
+      if (d.temp_c != null && !isNaN(d.temp_c) && (diskMax == null || Number(d.temp_c) > Number(diskMax))) {
+        diskMax = d.temp_c;
+      }
+      if (diskTempTier(d)) diskAlert = true;
+    });
+    if (!disks.length) {
+      (se.items || []).forEach(function (it) {
+        if (!it || (it.kind !== 'disk' && it.kind !== 'nvme')) return;
+        var fd = { name: it.disk || it.label || '', temp_c: it.temp_c, rotational: it.kind === 'disk' };
+        if (diskTempTier(fd)) diskAlert = true;
+      });
+    }
+    setText('ovTempDisk', fmtTemp(diskMax));
+    var ovDisk = byId('ovTempDisk');
+    if (ovDisk) {
+      if (ovDisk.classList.contains('is-hot') !== diskAlert) ovDisk.classList.toggle('is-hot', diskAlert);
+      setAttrIf(ovDisk, 'title', diskAlert ? '有硬盘温度超过阈值，详见存储页或传感页' : '');
+    }
+    setText('ovTempPeak', fmtTemp(st.today_temp_max));
+    var ovPeak = byId('ovTempPeak');
+    if (ovPeak) {
+      var peakHot = st.today_temp_max != null && Number(st.today_temp_max) >= lim.cpu.warn;
+      if (ovPeak.classList.contains('is-hot') !== peakHot) ovPeak.classList.toggle('is-hot', peakHot);
+      setAttrIf(ovPeak, 'title', peakHot ? ('今日峰值达到温度阈值 ' + fmtNum(lim.cpu.warn, 0) + '°C') : '');
+    }
+    var hasFan = se.fan_max != null;
+    var fanEl = byId('ovTempFan');
+    setText('ovTempFan', hasFan ? se.fan_max + ' RPM' : '—');
+    var fanTip = hasFan ? '来自温度传感器' : (se.disabled ? '已在设置中关闭温度与风扇采集'
+      : '飞牛平台风扇转速由系统内部管理，应用不接入内部接口；读取成功后显示');
+    if (fanEl && fanEl.title !== fanTip) {
+      if (fanEl) fanEl.title = hasFan ? '来自温度传感器' : (se.disabled ? '已在设置中关闭温度与风扇采集'
+        : '飞牛平台风扇转速由系统内部管理，应用不接入内部接口；读取成功后显示');
+    }
+    renderTempBand({ track: 'tbTrack', range: 'tbRange', cur: 'tbCur', rangeTxt: 'tbRangeTxt' },
+      cpuTemp, st.today_temp_min, st.today_temp_max);
   }
 
   function renderOverview(ctx) {
@@ -4062,24 +4236,24 @@
       var lgs = $$('#stackLegend .lg');
       var lgUsed = lgs[0], lgFree = lgs[1];
       if (segUsed) {
-        segUsed.style.setProperty('--sc', 'var(--disk)');
-        if (lgUsed) lgUsed.style.setProperty('--sc', 'var(--disk)');
+        setStyleIf(segUsed, '--sc', 'var(--disk)');
+        if (lgUsed) setStyleIf(lgUsed, '--sc', 'var(--disk)');
       }
       if (ovTot > 0 && ovUsed != null) {
         var u = Math.max(0, Number(ovUsed) || 0);
         var f = Math.max(0, Number(ovAvail) || 0);
         var sum = u + f || 1;
-        if (segUsed) segUsed.style.flex = ((u / sum) * 100).toFixed(2) + ' 1 0';
-        if (segFree) segFree.style.flex = ((f / sum) * 100).toFixed(2) + ' 1 0';
-        if (lgUsed) lgUsed.innerHTML = '<i></i>已用 ' + esc(fmtBytes(ovUsed));
-        if (lgFree) lgFree.innerHTML = '<i></i>可用 ' + esc(fmtBytes(ovAvail));
-        stackbar.setAttribute('aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
+        if (segUsed) setStyleIf(segUsed, 'flex', ((u / sum) * 100).toFixed(2) + ' 1 0');
+        if (segFree) setStyleIf(segFree, 'flex', ((f / sum) * 100).toFixed(2) + ' 1 0');
+        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(ovUsed)));
+        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(ovAvail)));
+        setAttrIf(stackbar, 'aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
       } else {
         // 已用为 0 时不画橙色段，避免容量条显示「用了一半」和图例「已用 0 B」打架
-        if (segUsed) segUsed.style.flex = '0 1 0';
-        if (segFree) segFree.style.flex = '1 1 0';
-        if (lgUsed) lgUsed.innerHTML = '<i></i>已用 ' + esc(fmtBytes(num0(ovUsed)));
-        if (lgFree) lgFree.innerHTML = '<i></i>可用 ' + esc(fmtBytes(num0(ovAvail)));
+        if (segUsed) setStyleIf(segUsed, 'flex', '0 1 0');
+        if (segFree) setStyleIf(segFree, 'flex', '1 1 0');
+        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(num0(ovUsed))));
+        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(num0(ovAvail))));
       }
     }
 
@@ -4095,51 +4269,7 @@
     setText('ovNetLink', pif ? fmtLinkSpeed(pif) : '—');
 
     // 温度与风扇
-    var lim = tempLimits();
-    var cpuTemp = se.cpu_package != null ? se.cpu_package : se.cpu_max;
-    setText('ovTempNum', cpuTemp != null ? String(Math.round(cpuTemp)) : '—');
-    var ovNum = byId('ovTempNum');
-    if (ovNum) {
-      var cpuHot = cpuTemp != null && Number(cpuTemp) >= lim.cpu.warn;
-      ovNum.classList.toggle('is-hot', cpuHot);
-      ovNum.title = cpuHot ? ('超过温度阈值 ' + fmtNum(lim.cpu.warn, 0) + '°C')
-        : (se.disabled ? '已在设置中关闭温度与风扇采集' : '');
-    }
-    var disks = (ctx.storage && ctx.storage.disks) || [];
-    var diskMax = se.disk_max, diskAlert = false;
-    disks.forEach(function (d) {
-      if (d.temp_c != null && !isNaN(d.temp_c) && (diskMax == null || Number(d.temp_c) > Number(diskMax))) {
-        diskMax = d.temp_c;
-      }
-      if (diskTempTier(d)) diskAlert = true;
-    });
-    if (!disks.length) {
-      (se.items || []).forEach(function (it) {
-        if (!it || (it.kind !== 'disk' && it.kind !== 'nvme')) return;
-        var fd = { name: it.disk || it.label || '', temp_c: it.temp_c, rotational: it.kind === 'disk' };
-        if (diskTempTier(fd)) diskAlert = true;
-      });
-    }
-    setText('ovTempDisk', fmtTemp(diskMax));
-    var ovDisk = byId('ovTempDisk');
-    if (ovDisk) {
-      ovDisk.classList.toggle('is-hot', diskAlert);
-      ovDisk.title = diskAlert ? '有硬盘温度超过阈值，详见存储页或传感页' : '';
-    }
-    setText('ovTempPeak', fmtTemp(st.today_temp_max));
-    var ovPeak = byId('ovTempPeak');
-    if (ovPeak) {
-      var peakHot = st.today_temp_max != null && Number(st.today_temp_max) >= lim.cpu.warn;
-      ovPeak.classList.toggle('is-hot', peakHot);
-      ovPeak.title = peakHot ? ('今日峰值达到温度阈值 ' + fmtNum(lim.cpu.warn, 0) + '°C') : '';
-    }
-    var hasFan = se.fan_max != null;
-    var fanEl = byId('ovTempFan');
-    setText('ovTempFan', hasFan ? se.fan_max + ' RPM' : '—');
-    if (fanEl) fanEl.title = hasFan ? '来自温度传感器' : (se.disabled ? '已在设置中关闭温度与风扇采集'
-      : '飞牛平台风扇转速由系统内部管理，应用不接入内部接口；读取成功后显示');
-    renderTempBand({ track: 'tbTrack', range: 'tbRange', cur: 'tbCur', rangeTxt: 'tbRangeTxt' },
-      cpuTemp, st.today_temp_min, st.today_temp_max);
+    renderOvTemp(ctx);
 
     // GPU / NPU 概览卡（有硬件才显示）
     renderAccelOverview('gpu', ctx);
@@ -4293,66 +4423,169 @@
     return html + '</svg>';
   }
 
-  function renderNow(ctx) {
-    var grid = byId('nowGrid');
-    var all = byId('nowAll');
-    if (!grid) return;
-    var mem = ctx.mem || {}, cpu = ctx.cpu || {}, boxes = ctx.boxes || {}, procs = ctx.procs || {};
+  // 此刻面板：原地更新（结构只建一次，之后只写真的变了的属性 / 文本 / 弧段）
+  function nowMemRowHtml(d, i) {
+    return '<div class="nl-row nl-mem" data-memcat="' + d.id + '" data-memlabel="' + esc(d.label) + '"' +
+      ' data-memval="' + esc(d.valTxt) + '" data-mempct="' + esc(d.pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button"' +
+      ' aria-label="' + esc(d.aria) + '">' +
+      '<i class="nl-dot" style="background:' + d.color + '"></i>' +
+      '<span class="nl-name">' + esc(d.label) + '</span>' +
+      '<b class="nl-val">' + esc(d.valTxt) + '</b>' +
+      '<em class="nl-pct">' + esc(d.pctTxt) + '</em></div>';
+  }
 
-    // 多个运行中容器时按容器看，否则按进程看（单个容器成不了环形图）
-    var runningBoxes = boxes.available ? (boxes.items || []).filter(function (c) {
-      return c.state === 'running' && (c.cpu_pct != null || c.mem_bytes != null);
-    }) : [];
-    var useBox = boxes.available && runningBoxes.length >= 2;
+  function nowRankRowHtml(d, idx) {
+    var attrs = d.entity
+      ? ' data-entity="' + esc(d.entity) + '" role="button" tabindex="0" aria-label="' + esc(d.aria) + '"'
+      : '';
+    return '<div class="nl-row" data-seg="' + idx + '"' + attrs + '>' +
+      '<i class="nl-dot" style="background:' + d.color + '"></i>' +
+      '<span class="nl-name">' + esc(d.name) + '</span><b class="nl-val">' + esc(d.valTxt) + '</b></div>';
+  }
 
-    if (boxes.available) {
-      if (all) {
-        all.dataset.go = 'containers';
-        all.innerHTML = '全部 ' + (ctx.boxes.total || 0) + ' 个 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>';
-      }
-    } else if (all) {
-      all.dataset.go = 'cpu';
-      all.innerHTML = '进程 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>';
+  function nowPatchDonut(svg, rows, ariaLabel) {
+    if (!svg) return;
+    setAttrIf(svg, 'aria-label', ariaLabel);
+    var list = (rows || []).filter(function (r) {
+      return r.v != null && isFinite(Number(r.v)) && Number(r.v) > 0;
+    });
+    var total = 0;
+    list.forEach(function (r) { total += Number(r.v); });
+    var r = 42, c = 2 * Math.PI * r, gap = list.length > 1 ? 2.2 : 0;
+    var want = total > 0 ? list.length : 0;
+    var segs = $$('.dn-seg', svg);
+    if (segs.length !== want) {
+      var html = nowDonut(rows, ariaLabel);
+      if (svg._html === html) return;
+      svg._html = html;
+      svg.innerHTML = html.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '');
+      segs = $$('.dn-seg', svg);
     }
+    if (total <= 0) return;
+    var acc = 0;
+    list.forEach(function (row, i) {
+      var frac = Number(row.v) / total;
+      var len = frac * c;
+      var draw = Math.max(len - gap, Math.min(len, 1));
+      var seg = segs[i];
+      if (!seg) return;
+      setAttrIf(seg, 'stroke-dasharray', draw.toFixed(2) + ' ' + (c - draw).toFixed(2));
+      setAttrIf(seg, 'stroke-dashoffset', (-(acc * c + gap / 2)).toFixed(2));
+      setStyleIf(seg, 'stroke', row.color);
+      acc += frac;
+    });
+  }
 
-    var mtotal = numOrNull(mem.total) || 0;
-    if (!mtotal && !(procs.total || 0) && !runningBoxes.length) {
-      setHTMLCached('nowGrid', emptyRow('正在采集进程与容器数据…'));
+  function nowPatchLegend(el, descs, emptyHtml) {
+    if (!el) return;
+    if (!descs.length) {
+      if (el._nowKind === 'empty') return;
+      if (setHTMLCachedEl(el, emptyHtml)) {
+        el._nowRows = [];
+        el._nowKind = 'empty';
+      }
       return;
     }
-
-    // ---- 1. 内存构成 ----
-    var parts = mem.parts || {};
-    var idleColor = 'color-mix(in srgb, var(--ink-3) 46%, transparent)';
-    var memCats = [
-      { id: 'app', label: '应用', color: 'var(--mem)', v: numOrNull(parts.app) },
-      { id: 'cache', label: '缓存', color: 'var(--cpu)', v: numOrNull(parts.cache) },
-      { id: 'shared', label: '共享', color: 'var(--temp)', v: numOrNull(parts.shared) },
-      { id: 'slab', label: '内核 Slab', color: 'var(--disk)', v: numOrNull(parts.slab) },
-      { id: 'idle', label: '空闲', color: idleColor, v: numOrNull(parts.idle) }
-    ];
-    function memCatPct(c) {
-      return mtotal > 0 && c.v != null ? Math.round(Number(c.v) / mtotal * 100) + '%' : '—';
+    var prev = el._nowRows;
+    var same = !!prev && el._nowKind !== 'empty' && prev.length === descs.length;
+    if (same) {
+      for (var k = 0; k < descs.length; k++) {
+        if (prev[k].kind !== descs[k].kind || prev[k].id !== descs[k].id) { same = false; break; }
+      }
     }
-    var memTypeRows = memCats.map(function (c) { return { v: c.v, color: c.color }; });
-    var memTypeAria = '内存构成环形图：' + memCats.map(function (c) {
-      return c.label + ' ' + memCatPct(c);
-    }).join('，');
-    var memTypeLegend = mtotal > 0 ? memCats.map(function (c, i) {
-      var valTxt = fmtBytes(c.v), pctTxt = memCatPct(c);
-      return '<div class="nl-row nl-mem" data-memcat="' + c.id + '" data-memlabel="' + esc(c.label) + '"' +
-        ' data-memval="' + esc(valTxt) + '" data-mempct="' + esc(pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button"' +
-        ' aria-label="' + esc(c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明') + '">' +
-        '<i class="nl-dot" style="background:' + c.color + '"></i>' +
-        '<span class="nl-name">' + esc(c.label) + '</span>' +
-        '<b class="nl-val">' + esc(valTxt) + '</b>' +
-        '<em class="nl-pct">' + esc(pctTxt) + '</em></div>';
-    }).join('') : '<div class="nl-empty">正在读取内存数据…</div>';
+    if (!same) {
+      var html = descs.map(function (d, i) {
+        return d.kind === 'mem' ? nowMemRowHtml(d, i) : nowRankRowHtml(d, i);
+      }).join('');
+      if (el._html !== html) {
+        el.innerHTML = html;
+        el._html = html;
+      }
+      el._nowRows = descs.slice();
+      el._nowKind = descs[0].kind;
+      return;
+    }
+    var rows = el.children;
+    for (var i = 0; i < descs.length; i++) {
+      var d = descs[i], p = prev[i], row = rows[i];
+      if (!row) {
+        el._nowRows = null;
+        return nowPatchLegend(el, descs, emptyHtml);
+      }
+      if (d.kind === 'mem') {
+        if (p.valTxt !== d.valTxt) {
+          setAttrIf(row, 'data-memval', d.valTxt);
+          setTextEl($('.nl-val', row), d.valTxt);
+        }
+        if (p.pctTxt !== d.pctTxt) {
+          setAttrIf(row, 'data-mempct', d.pctTxt);
+          setTextEl($('.nl-pct', row), d.pctTxt);
+        }
+        if (p.aria !== d.aria) setAttrIf(row, 'aria-label', d.aria);
+      } else {
+        if (p.name !== d.name) setTextEl($('.nl-name', row), d.name);
+        if (p.valTxt !== d.valTxt) setTextEl($('.nl-val', row), d.valTxt);
+        if (p.color !== d.color) setStyleIf($('.nl-dot', row), 'background', d.color);
+        if (p.entity !== d.entity) {
+          if (d.entity) {
+            setAttrIf(row, 'data-entity', d.entity);
+            setAttrIf(row, 'role', 'button');
+            setAttrIf(row, 'tabindex', '0');
+          } else {
+            if (row.hasAttribute('data-entity')) row.removeAttribute('data-entity');
+            if (row.hasAttribute('role')) row.removeAttribute('role');
+            if (row.hasAttribute('tabindex')) row.removeAttribute('tabindex');
+          }
+        }
+        if (p.aria !== d.aria && d.entity) setAttrIf(row, 'aria-label', d.aria);
+      }
+      prev[i] = d;
+    }
+  }
 
-    // ---- 2/3. 占用排行（容器或进程） ----
-    var usedBytes = numOrNull(mem.used) || 0;
-    var cpuShades = nowShades('var(--cpu)'), memShades = nowShades('var(--mem)');
-    var otherColor = 'color-mix(in srgb, var(--ink-3) 55%, transparent)';
+  function nowInitParts(grid) {
+    return $$('.nowcard', grid).map(function (card) {
+      return {
+        card: card,
+        title: $('.nc-title', card),
+        meta: $('.nc-meta', card),
+        svg: $('.nc-donut svg', card),
+        b: $('.nc-center b', card),
+        em: $('.nc-center em', card),
+        legend: $('.nc-legend', card)
+      };
+    });
+  }
+
+  function nowInitLegendCaches(grid, cards) {
+    var legends = $$('.nc-legend', grid);
+    cards.forEach(function (c, i) {
+      var el = legends[i];
+      if (!el) return;
+      el._nowRows = c.legend.slice();
+      el._nowKind = c.legend.length ? c.legend[0].kind : 'empty';
+      el._html = c.legend.length ? c.legend.map(function (d, j) {
+        return d.kind === 'mem' ? nowMemRowHtml(d, j) : nowRankRowHtml(d, j);
+      }).join('') : c.empty;
+    });
+  }
+
+  function nowPatchCards(parts, cards) {
+    cards.forEach(function (c, i) {
+      var p = parts[i];
+      if (!p) return;
+      setAttrIf(p.card, 'aria-label', c.label);
+      setTextEl(p.title, c.title);
+      setTextEl(p.meta, c.meta);
+      setTextEl(p.b, c.center);
+      setClassIf(p.b, 'is-sm', c.centerSm);
+      setTextEl(p.em, c.centerEm);
+      nowPatchDonut(p.svg, c.rows, c.aria);
+      nowPatchLegend(p.legend, c.legend, c.empty);
+    });
+  }
+
+  function nowUsageItems(useBox, runningBoxes, procs) {
     var cpuItems = [], memItems = [];
     if (useBox) {
       runningBoxes.forEach(function (c) {
@@ -4373,15 +4606,81 @@
     }
     cpuItems.sort(function (a, b) { return b.v - a.v; });
     memItems.sort(function (a, b) { return b.v - a.v; });
+    return { cpu: cpuItems, mem: memItems };
+  }
 
-    function nowRankRow(r, valTxt, kindTxt, idx) {
-      var attrs = r.entity
-        ? ' data-entity="' + esc(r.entity) + '" role="button" tabindex="0" aria-label="' +
-          esc(r.name + ' ' + kindTxt + ' ' + valTxt + '，查看详情') + '"'
-        : '';
-      return '<div class="nl-row" data-seg="' + idx + '"' + attrs + '>' +
-        '<i class="nl-dot" style="background:' + r.color + '"></i>' +
-        '<span class="nl-name">' + esc(r.name) + '</span><b class="nl-val">' + esc(valTxt) + '</b></div>';
+  function nowMemCats(mem, mtotal) {
+    var parts = mem.parts || {};
+    var idleColor = 'color-mix(in srgb, var(--ink-3) 46%, transparent)';
+    var cats = [
+      { id: 'app', label: '应用', color: 'var(--mem)', v: numOrNull(parts.app) },
+      { id: 'cache', label: '缓存', color: 'var(--cpu)', v: numOrNull(parts.cache) },
+      { id: 'shared', label: '共享', color: 'var(--temp)', v: numOrNull(parts.shared) },
+      { id: 'slab', label: '内核 Slab', color: 'var(--disk)', v: numOrNull(parts.slab) },
+      { id: 'idle', label: '空闲', color: idleColor, v: numOrNull(parts.idle) }
+    ];
+    function pctOf(c) {
+      return mtotal > 0 && c.v != null ? Math.round(Number(c.v) / mtotal * 100) + '%' : '—';
+    }
+    var rows = cats.map(function (c) { return { v: c.v, color: c.color }; });
+    var aria = '内存构成环形图：' + cats.map(function (c) { return c.label + ' ' + pctOf(c); }).join('，');
+    var descs = mtotal > 0 ? cats.map(function (c) {
+      var valTxt = fmtBytes(c.v), pctTxt = pctOf(c);
+      return {
+        kind: 'mem', id: c.id, v: c.v, color: c.color, label: c.label,
+        valTxt: valTxt, pctTxt: pctTxt,
+        aria: c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明'
+      };
+    }) : [];
+    return { rows: rows, aria: aria, descs: descs };
+  }
+
+  function renderNow(ctx) {
+    var grid = byId('nowGrid');
+    var all = byId('nowAll');
+    if (!grid) return;
+    var mem = ctx.mem || {}, cpu = ctx.cpu || {}, boxes = ctx.boxes || {}, procs = ctx.procs || {};
+
+    // 多个运行中容器时按容器看，否则按进程看（单个容器成不了环形图）
+    var runningBoxes = boxes.available ? (boxes.items || []).filter(function (c) {
+      return c.state === 'running' && (c.cpu_pct != null || c.mem_bytes != null);
+    }) : [];
+    var useBox = boxes.available && runningBoxes.length >= 2;
+
+    if (boxes.available) {
+      if (all) {
+        if (all.dataset.go !== 'containers') all.dataset.go = 'containers';
+        setHTMLCachedEl(all, '全部 ' + (ctx.boxes.total || 0) + ' 个 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>');
+      }
+    } else if (all) {
+      if (all.dataset.go !== 'cpu') all.dataset.go = 'cpu';
+      setHTMLCachedEl(all, '进程 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>');
+    }
+
+    var mtotal = numOrNull(mem.total) || 0;
+    if (!mtotal && !(procs.total || 0) && !runningBoxes.length) {
+      setHTMLCached('nowGrid', emptyRow('正在采集进程与容器数据…'));
+      grid._nowParts = null;
+      return;
+    }
+
+    // ---- 1. 内存构成 ----
+    var mc = nowMemCats(mem, mtotal);
+    var memTypeRows = mc.rows, memTypeAria = mc.aria, memTypeDescs = mc.descs;
+
+    // ---- 2/3. 占用排行（容器或进程） ----
+    var usedBytes = numOrNull(mem.used) || 0;
+    var cpuShades = nowShades('var(--cpu)'), memShades = nowShades('var(--mem)');
+    var otherColor = 'color-mix(in srgb, var(--ink-3) 55%, transparent)';
+    var usageItems = nowUsageItems(useBox, runningBoxes, procs);
+    var cpuItems = usageItems.cpu, memItems = usageItems.mem;
+
+    function nowRankDesc(r, valTxt, kindTxt, idx) {
+      return {
+        kind: 'rank', id: r.entity || ('rest:' + idx), v: r.v, color: r.color,
+        entity: r.entity, name: r.name, valTxt: valTxt,
+        aria: r.name + ' ' + kindTxt + ' ' + valTxt + '，查看详情'
+      };
     }
 
     // CPU 卡
@@ -4394,9 +4693,9 @@
     var cpuAria = 'CPU 占用环形图：' + (cpuRows.length
       ? cpuRows.map(function (r) { return r.name + ' ' + fmtPct1(r.v); }).join('，')
       : '当前没有明显占用');
-    var cpuLegend = cpuRows.length ? cpuRows.map(function (r, i) {
-      return nowRankRow(r, fmtPct1(r.v), 'CPU', i);
-    }).join('') : '<div class="nl-empty">当前没有明显占用</div>';
+    var cpuDescs = cpuRows.map(function (r, i) {
+      return nowRankDesc(r, fmtPct1(r.v), 'CPU', i);
+    });
 
     // 内存占用卡
     var listedMem = 0;
@@ -4427,9 +4726,9 @@
     var memAria = '内存占用环形图：' + (memRows.length
       ? memRows.map(function (r) { return r.name + ' ' + fmtBytes(r.v); }).join('，')
       : '暂未获取进程内存数据');
-    var memLegend = memRows.length ? memRows.map(function (r, i) {
-      return nowRankRow(r, fmtBytes(r.v), '内存', i);
-    }).join('') : '<div class="nl-empty">暂未获取进程内存数据</div>';
+    var memRankDescs = memRows.map(function (r, i) {
+      return nowRankDesc(r, fmtBytes(r.v), '内存', i);
+    });
 
     var cores = ctx.host.cores || cpu.logical || 0;
     var load0 = cpu.load && cpu.load[0] != null ? fmtNum(cpu.load[0], 2) : null;
@@ -4438,40 +4737,63 @@
     var memTitle = useBox ? '各容器内存' : '各进程内存';
     var memMeta = useBox ? (runningBoxes.length + ' 个运行中') : ((procs.total || 0) + ' 个进程');
 
-    var html =
-      '<article class="nowcard" data-nowcard="0" aria-label="内存构成">' +
-        '<div class="nc-head"><span class="chip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>' +
-          '<h3 class="nc-title">内存构成</h3>' +
-          '<span class="nc-meta">' + esc(mtotal > 0 ? '共 ' + fmtBytes(mtotal) : '') + '</span></div>' +
-        '<div class="nc-body">' +
-          '<div class="nc-donut">' + nowDonut(memTypeRows, memTypeAria) +
-            '<span class="nc-center"><b>' + esc(fmtPct0(mem.pct)) + '</b><em>已用</em></span></div>' +
-          '<div class="nc-legend">' + memTypeLegend + '</div>' +
-        '</div>' +
-      '</article>' +
-      '<article class="nowcard" data-nowcard="1" aria-label="' + esc(cpuTitle) + '">' +
-        '<div class="nc-head"><span class="chip c-cpu"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg></span>' +
-          '<h3 class="nc-title">' + esc(cpuTitle) + '</h3>' +
-          '<span class="nc-meta">' + esc(cpuMeta) + '</span></div>' +
-        '<div class="nc-body">' +
-          '<div class="nc-donut">' + nowDonut(cpuRows, cpuAria) +
-            '<span class="nc-center"><b>' + esc(fmtPct0(cpu.pct)) + '</b><em>当前</em></span></div>' +
-          '<div class="nc-legend">' + cpuLegend + '</div>' +
-        '</div>' +
-      '</article>' +
-      '<article class="nowcard" data-nowcard="2" aria-label="' + esc(memTitle) + '">' +
-        '<div class="nc-head"><span class="chip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>' +
-          '<h3 class="nc-title">' + esc(memTitle) + '</h3>' +
-          '<span class="nc-meta">' + esc(memMeta) + '</span></div>' +
-        '<div class="nc-body">' +
-          '<div class="nc-donut">' + nowDonut(memRows, memAria) +
-            '<span class="nc-center"><b' + (memCenterTxt.length > 5 ? ' class="is-sm"' : '') + '>' +
-            esc(memCenterTxt) + '</b><em>' + esc(memCenterLabel) + '</em></span></div>' +
-          '<div class="nc-legend">' + memLegend + '</div>' +
-        '</div>' +
-      '</article>';
-    setHTMLCached('nowGrid', html);
-    // 重绘后把悬停 / 聚焦的高亮补回来（轮询会重画这一刻板）
+    var cards = [
+      { label: '内存构成', title: '内存构成', chip: 'c-mem', icon: 'i-mem',
+        meta: mtotal > 0 ? '共 ' + fmtBytes(mtotal) : '',
+        center: fmtPct0(mem.pct), centerEm: '已用', centerSm: false,
+        rows: memTypeRows, aria: memTypeAria,
+        legend: memTypeDescs, empty: '<div class="nl-empty">正在读取内存数据…</div>' },
+      { label: cpuTitle, title: cpuTitle, chip: 'c-cpu', icon: 'i-cpu',
+        meta: cpuMeta, center: fmtPct0(cpu.pct), centerEm: '当前', centerSm: false,
+        rows: cpuRows, aria: cpuAria,
+        legend: cpuDescs, empty: '<div class="nl-empty">当前没有明显占用</div>' },
+      { label: memTitle, title: memTitle, chip: 'c-mem', icon: 'i-mem',
+        meta: memMeta, center: memCenterTxt, centerEm: memCenterLabel, centerSm: memCenterTxt.length > 5,
+        rows: memRows, aria: memAria,
+        legend: memRankDescs, empty: '<div class="nl-empty">暂未获取进程内存数据</div>' }
+    ];
+    if (!grid._nowParts || grid.children.length !== 3) {
+      var html =
+        '<article class="nowcard" data-nowcard="0" aria-label="内存构成">' +
+          '<div class="nc-head"><span class="chip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>' +
+            '<h3 class="nc-title">内存构成</h3>' +
+            '<span class="nc-meta">' + esc(mtotal > 0 ? '共 ' + fmtBytes(mtotal) : '') + '</span></div>' +
+          '<div class="nc-body">' +
+            '<div class="nc-donut">' + nowDonut(memTypeRows, memTypeAria) +
+              '<span class="nc-center"><b>' + esc(fmtPct0(mem.pct)) + '</b><em>已用</em></span></div>' +
+            '<div class="nc-legend">' + (memTypeDescs.length ? memTypeDescs.map(nowMemRowHtml).join('')
+              : '<div class="nl-empty">正在读取内存数据…</div>') + '</div>' +
+          '</div>' +
+        '</article>' +
+        '<article class="nowcard" data-nowcard="1" aria-label="' + esc(cpuTitle) + '">' +
+          '<div class="nc-head"><span class="chip c-cpu"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg></span>' +
+            '<h3 class="nc-title">' + esc(cpuTitle) + '</h3>' +
+            '<span class="nc-meta">' + esc(cpuMeta) + '</span></div>' +
+          '<div class="nc-body">' +
+            '<div class="nc-donut">' + nowDonut(cpuRows, cpuAria) +
+              '<span class="nc-center"><b>' + esc(fmtPct0(cpu.pct)) + '</b><em>当前</em></span></div>' +
+            '<div class="nc-legend">' + (cpuDescs.length ? cpuDescs.map(nowRankRowHtml).join('')
+              : '<div class="nl-empty">当前没有明显占用</div>') + '</div>' +
+          '</div>' +
+        '</article>' +
+        '<article class="nowcard" data-nowcard="2" aria-label="' + esc(memTitle) + '">' +
+          '<div class="nc-head"><span class="chip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>' +
+            '<h3 class="nc-title">' + esc(memTitle) + '</h3>' +
+            '<span class="nc-meta">' + esc(memMeta) + '</span></div>' +
+          '<div class="nc-body">' +
+            '<div class="nc-donut">' + nowDonut(memRows, memAria) +
+              '<span class="nc-center"><b' + (memCenterTxt.length > 5 ? ' class="is-sm"' : '') + '>' +
+              esc(memCenterTxt) + '</b><em>' + esc(memCenterLabel) + '</em></span></div>' +
+            '<div class="nc-legend">' + (memRankDescs.length ? memRankDescs.map(nowRankRowHtml).join('')
+              : '<div class="nl-empty">暂未获取进程内存数据</div>') + '</div>' +
+          '</div>' +
+        '</article>';
+      setHTMLCached('nowGrid', html);
+      grid._nowParts = nowInitParts(grid);
+      nowInitLegendCaches(grid, cards);
+    }
+    nowPatchCards(grid._nowParts, cards);
+    // 重绘后把悬停 / 聚焦的高亮补回来
     applyNowHot();
   }
 
@@ -4493,12 +4815,14 @@
     if (!grid) return;
     $$('.nowcard', grid).forEach(function (c) {
       var on = !!(nowHot && nowHot.card === c.getAttribute('data-nowcard'));
-      c.classList.toggle('is-hot', on);
+      setClassIf(c, 'is-hot', on);
       $$('.dn-seg', c).forEach(function (s) {
-        s.classList.toggle('is-hot', on && s.getAttribute('data-seg') === nowHot.seg);
+        var want = on && s.getAttribute('data-seg') === nowHot.seg;
+        if (s.classList.contains('is-hot') !== want) s.classList.toggle('is-hot', on && s.getAttribute('data-seg') === nowHot.seg);
       });
       $$('.nl-row', c).forEach(function (r) {
-        r.classList.toggle('is-hot', on && r.getAttribute('data-seg') === nowHot.seg);
+        var wantR = on && r.getAttribute('data-seg') === nowHot.seg;
+        if (r.classList.contains('is-hot') !== wantR) r.classList.toggle('is-hot', on && r.getAttribute('data-seg') === nowHot.seg);
       });
     });
   }
@@ -4656,8 +4980,8 @@
         if (trendTabsLens) trendTabsLens.set(activeBtn, false);
         visChanged = true;
       }
-      $$('.seg', tabs).forEach(function (b) { b.setAttribute('aria-pressed', b === activeBtn ? 'true' : 'false'); });
-      tabs.dataset.active = metric;
+      $$('.seg', tabs).forEach(function (b) { var pressed = b === activeBtn ? 'true' : 'false'; if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed); });
+      if (tabs.dataset.active !== metric) tabs.dataset.active = metric;
       if (visChanged && trendTabsLens) trendTabsLens.refresh();
     }
 
@@ -4674,7 +4998,7 @@
     // 与主图同一口径：图名 + 时间范围 + 序列清单（不再只写「XX 趋势」）
     if (hc) {
       var ovSeries = (conf.series || []).map(function (s) { return s.name; }).join('、');
-      hc.setAttribute('aria-label', m.label + '趋势，' + (OV_RANGE_TXT[range] || '') +
+      setAttrIf(hc, 'aria-label', m.label + '趋势，' + (OV_RANGE_TXT[range] || '') +
         '，' + (ovSeries || '未选择曲线'));
     }
 
@@ -8293,6 +8617,8 @@
   }
 
   function renderCaps(ctx) {
+    // 设置关闭且不在传感页时不重写隐藏的能力区块；打开设置 / 切到传感页时再渲染
+    if (!settingsOpen && state.currentPage !== 'sensors') return;
     var caps = ctx.caps || [];
     function pillClass(c) {
       return c.status === 'ok' ? 'ok' : (c.status === 'warn' ? 'warn' : 'no');
@@ -9312,6 +9638,8 @@
   function renderRuleEditor(force) {
     var host = byId('settingsRules');
     if (!host) return;
+    // 设置弹层关闭时不重写隐藏的规则编辑区，打开设置时再按最新状态渲染
+    if (!settingsOpen && !force) return;
     var rules = state.rules;
     var admin = state.admin !== false;
     if (!rules || !rules.length) {
@@ -9596,7 +9924,7 @@
     if (pickItems.length) {
       var firstOpt = pickItems[pickIndex] || pickItems[0];
       if (firstOpt && firstOpt.focus) {
-        try { firstOpt.focus({ preventScroll: true }); } catch (e) { try { firstOpt.focus(); } catch (e2) {} }
+        try { firstOpt.focus({ preventScroll: true }); } catch (e) { try { firstOpt.focus(); } catch (focusErr) {} }
       }
     }
     pop.addEventListener('click', function (e) {
@@ -10676,6 +11004,7 @@
 
   // 记录表就地渲染：只重绘记录区（总览 / 日历 / 规则不参与，切换不再整页重绘）
   function renderAlertRecords() {
+    if (state.currentPage !== 'alerts') return;
     var snap = state.snapshot;
     if (!snap || snap.loading) return;
     var payload = state.alerts;
@@ -10991,10 +11320,10 @@
     // 循环脉冲预算：一屏只保留一处脉冲——铃铛在闪时，告警页签不再同时闪
     var tabOn = on && !bellOn && state.currentPage !== 'alerts';
     $$('.nav .seg[data-page="alerts"], .mtab[data-page="alerts"]').forEach(function (el) {
-      el.classList.toggle('is-blinking', tabOn);
+      setClassIf(el, 'is-blinking', tabOn);
     });
     var bell = byId('bellBtn');
-    if (bell) bell.classList.toggle('is-blinking', bellOn);
+    if (bell) setClassIf(bell, 'is-blinking', bellOn);
   }
 
   // 恢复回音：条件消失的事件给一句正反馈，并自动关掉对应的紧急弹框
@@ -11165,19 +11494,19 @@
     state.pendingCount = n;
     var dot = byId('bellDot');
     if (dot) {
-      dot.hidden = n <= 0;
-      dot.textContent = n > 99 ? '99+' : String(n);
-      dot.classList.toggle('is-count', n > 0);
+      if (dot.hidden !== (n <= 0)) dot.hidden = n <= 0;
+      setTextEl(dot, n > 99 ? '99+' : String(n));
+      if (dot.classList.contains('is-count') !== (n > 0)) dot.classList.toggle('is-count', n > 0);
     }
     var bell = byId('bellBtn');
     if (bell) {
-      bell.setAttribute('data-tip', n > 0 ? ('需要处理 · ' + n + ' 条') : '没有需要处理的告警');
-      bell.setAttribute('aria-label', n > 0 ? ('查看通知，' + n + ' 条待处理') : '查看通知');
+      setAttrIf(bell, 'data-tip', n > 0 ? ('需要处理 · ' + n + ' 条') : '没有需要处理的告警');
+      setAttrIf(bell, 'aria-label', n > 0 ? ('查看通知，' + n + ' 条待处理') : '查看通知');
     }
     var pend = byId('notifPending');
     if (pend) {
-      pend.textContent = n > 0 ? ('待处理 ' + n) : '';
-      pend.classList.toggle('is-unread', n > 0);
+      setTextEl(pend, n > 0 ? ('待处理 ' + n) : '');
+      setClassIf(pend, 'is-unread', n > 0);
     }
     updateAlertBlink();
   }
@@ -11186,11 +11515,11 @@
     n = Math.max(0, Number(n) || 0);
     var un = byId('notifUnread');
     if (un) {
-      un.textContent = n > 0 ? (n + ' 条未读') : '全部已读';
-      un.classList.toggle('is-unread', n > 0);
+      setTextEl(un, n > 0 ? (n + ' 条未读') : '全部已读');
+      setClassIf(un, 'is-unread', n > 0);
     }
     var readAll = byId('notifReadAll');
-    if (readAll) readAll.disabled = n <= 0;
+    if (readAll && readAll.disabled !== (n <= 0)) readAll.disabled = n <= 0;
   }
 
   function notifNow() {
@@ -11444,7 +11773,7 @@
       var closeBtn = byId('conclClose');
       if (closeBtn) {
         try { closeBtn.focus({ preventScroll: true }); }
-        catch (e) { try { closeBtn.focus(); } catch (e2) {} }
+        catch (e) { try { closeBtn.focus(); } catch (closeFocusErr) {} }
       }
     });
     var btn = byId('ovStatBtn');
@@ -11483,7 +11812,7 @@
       var hcClose = byId('healthClose');
       if (hcClose) {
         try { hcClose.focus({ preventScroll: true }); }
-        catch (e) { try { hcClose.focus(); } catch (e2) {} }
+        catch (e) { try { hcClose.focus(); } catch (healthFocusErr) {} }
       }
     });
     loadHealthCheck();
@@ -12349,7 +12678,13 @@
     var body = byId('baselineBody');
     if (!body) return;
     var sub = byId('baselineSub');
-    if (sub) sub.textContent = baselineStateTitle();
+    if (sub) setTextEl(sub, baselineStateTitle());
+    // 数据 / 视图未变时不重算整块 HTML（轮询每 2 秒都会走到这里）
+    var sig = [state.baselineTab, state.baselineMetric || '', state.replayShowAll ? '1' : '0',
+      state.replayPeriod || '', state.replay ? state.replayAt : '-',
+      state.profile ? state.profileAt : '-', state.replayError || '', state.profileError || ''].join('|');
+    if (body._basSig === sig) return;
+    body._basSig = sig;
     var html = state.baselineTab === 'profile' ? baselineProfileHtml() : baselineReplayHtml();
     if (body._html !== html) {
       basTipHide();
@@ -12405,21 +12740,22 @@
   }
 
   function renderSettingsState() {
+    // 设置弹层关闭时不重写隐藏控件；打开设置时由 openSettings 立即同步一次
+    if (!settingsOpen) return;
     if (state.settingsPending) return;
     var s = currentSettings();
     var r = s.refresh_interval || 2;
+    var admin = state.admin === false;
     var btn = byId('setRefresh');
     if (btn) {
       var txt = '每 ' + r + ' 秒';
       var val = byId('setRefreshVal');
-      if (val) {
-        if (val.textContent !== txt) val.textContent = txt;
-      } else if (btn.textContent !== txt) {
-        btn.textContent = txt;
-      }
-      btn.disabled = state.admin === false;
-      btn.title = state.admin === false ? '需要管理员权限' : '选择界面刷新频率（1 / 2 / 5 / 10 秒）';
-      btn.setAttribute('aria-label', '界面刷新频率：' + txt);
+      if (val) setTextEl(val, txt);
+      else setTextEl(btn, txt);
+      if (btn.disabled !== admin) btn.disabled = state.admin === false;
+      var tip = admin ? '需要管理员权限' : '选择界面刷新频率（1 / 2 / 5 / 10 秒）';
+      if (btn.title !== tip) btn.title = tip;
+      if (btn.getAttribute('aria-label') !== '界面刷新频率：' + txt) btn.setAttribute('aria-label', '界面刷新频率：' + txt);
     }
     $$('.switch[data-collect]').forEach(function (sw) {
       var key = sw.dataset.collect;
@@ -12427,23 +12763,27 @@
         ? !!(s.collect && s.collect.wake_hdd)
         : !(s.collect && s.collect[key] === false);
       if (sw.classList.contains('on') !== on) sw.classList.toggle('on', on);
-      sw.setAttribute('aria-checked', on ? 'true' : 'false');
-      sw.title = state.admin === false ? '需要管理员权限才能修改' : '';
+      setAttrIf(sw, 'aria-checked', on ? 'true' : 'false');
+      var swTip = admin ? '需要管理员权限才能修改' : '';
+      if (sw.title !== swTip) sw.title = swTip;
     });
     $$('[data-clear]').forEach(function (btn) {
       var local = btn.dataset.clear === 'local';
-      btn.disabled = !local && state.admin === false;
-      btn.title = (!local && state.admin === false) ? '需要管理员权限' : '';
+      var dis = !local && admin;
+      if (btn.disabled !== dis) btn.disabled = dis;
+      var clearTip = (!local && admin) ? '需要管理员权限' : '';
+      if (btn.title !== clearTip) btn.title = clearTip;
     });
     var prof = s.alert_profile === 'standard' ? 'standard' : 'quiet';
     var profGroup = byId('setProfile');
     if (profGroup) {
       $$('.rseg-btn', profGroup).forEach(function (b) {
         var on = (b.dataset.profile || 'quiet') === prof;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-checked', on ? 'true' : 'false');
-        b.disabled = state.admin === false;
-        b.title = state.admin === false ? '需要管理员权限才能修改' : '';
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        setAttrIf(b, 'aria-checked', on ? 'true' : 'false');
+        if (b.disabled !== admin) b.disabled = admin;
+        var bTip = admin ? '需要管理员权限才能修改' : '';
+        if (b.title !== bTip) b.title = bTip;
       });
     }
     renderRuleEditor();
@@ -12606,7 +12946,7 @@
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.16');
+    setText('aboutVersion', ctx.snap.version || '0.6.18');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -13501,7 +13841,7 @@
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.16",\n' +
+        '  "version": "0.6.18",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +
@@ -13992,7 +14332,7 @@
       var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
       try {
         target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
-      } catch (e) { try { target.scrollIntoView(); } catch (e2) {} }
+      } catch (e) { try { target.scrollIntoView(); } catch (scrollErr) {} }
     }
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
@@ -14024,7 +14364,7 @@
     requestAnimationFrame(function () { if (state.tourOpen) tourEl.classList.add('on'); });
     var next = byId('tourNext');
     if (next) {
-      try { next.focus({ preventScroll: true }); } catch (e) { try { next.focus(); } catch (e2) {} }
+      try { next.focus({ preventScroll: true }); } catch (e) { try { next.focus(); } catch (focusErr) {} }
     }
   }
 
@@ -14130,7 +14470,7 @@
     firstRunEl.hidden = false;
     requestAnimationFrame(function () { if (state.firstRunOpen && firstRunEl) firstRunEl.classList.add('on'); });
     var ok = byId('firstRunOk');
-    if (ok) { try { ok.focus({ preventScroll: true }); } catch (e) { try { ok.focus(); } catch (e2) {} } }
+    if (ok) { try { ok.focus({ preventScroll: true }); } catch (e) { try { ok.focus(); } catch (focusErr) {} } }
   }
 
   function closeFirstRun() {
@@ -14895,740 +15235,771 @@
       aside.scrollTop = sc;
     }
   }
+
+  // ---------- 抽屉正文渲染与开合 ----------
+
   function renderDrawerBody(data) {
     var kind = data.kind;
     clearDrawerBody();
-    if (kind === 'container') {
-      var it = data.item || {};
-      var st = containerState(it.state);
-      var cLabel = entityLabelOf('container', it.id, it.name || '容器');
-      var cAlias = entityAliasOf('container', it.id);
-      var cIconInfo = procIconInfo(it.name || cLabel, 'container', it.image || '');
-      setDrawerHead('c-gray', cIconInfo.icon, cLabel, '容器 · ' + st + (cAlias ? ' · 原名 ' + (it.name || '') : ''));
-      var pubPorts = [], privPorts = [];
-      (it.ports || []).forEach(function (p) {
-        if (p.public && pubPorts.indexOf(p.public) === -1) pubPorts.push(p.public);
-        if (p.private && privPorts.indexOf(p.private) === -1) privPorts.push(p.private);
-      });
-      var portsSeen = {};
-      var portsText = (it.ports || []).map(function (p) {
-        return (p.public ? p.public + '→' + p.private : p.private) + '/' + p.type;
-      }).filter(function (t) {
-        if (!t) return false;
-        if (portsSeen[t]) return false;
-        portsSeen[t] = true;
-        return true;
-      }).join('，') || '无';
-      var ms = splitBytes(it.mem_bytes);
-      var sn = snapshotSizes();
-      var memPct = (sn.memTotal > 0 && it.mem_bytes != null) ? (it.mem_bytes / sn.memTotal * 100) : null;
-      setDrawerBlock('drawerHero',
-        dheroHtml('内存', 'i-mem', 'c-mem', ms.num, ms.unit, memPct,
-          memPct != null ? ('占总内存 ' + fmtPct1(memPct)) : '容器占用') +
-        dheroHtml('CPU', 'i-cpu', 'c-cpu', it.cpu_pct != null ? fmtNum(it.cpu_pct, 1) : '—', it.cpu_pct != null ? '%' : '',
-          cpuBarPct(it.cpu_pct, sn.cores), coreUseText(it.cpu_pct, sn.cores)));
-      var portMini = pubPorts.length ? (String(pubPorts[0]) + (pubPorts.length > 1 ? ' 等' : ''))
-        : (privPorts.length ? String(privPorts[0]) : '—');
-      var netSum = (it.net_rx != null || it.net_tx != null) ? ((it.net_rx || 0) + (it.net_tx || 0)) : null;
-      var cSec = toEpochSec(it.created_at);
-      var createdTxt = cSec != null ? timeAgo(cSec, sn.now) : '—';
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-rings', 'c-cpu', '线程', it.threads != null ? String(it.threads) : '—') +
-        dminiHtml('i-sliders', 'c-gray', '端口', portMini) +
-        dminiHtml('i-net', 'c-net', '累计流量', netSum != null ? fmtBytes(netSum) : '—', '',
-          '↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx), '',
-          (it.net_rx != null || it.net_tx != null)
-            ? '<span class="dm-dir dl">↓ ' + esc(fmtBytes(it.net_rx)) + '</span> · <span class="dm-dir ul">↑ ' + esc(fmtBytes(it.net_tx)) + '</span>'
-            : '') +
-        dminiHtml('i-pulse', 'c-gray', '创建于', createdTxt));
-      renderDrawerCharts(data);
-      var cInsp = data.inspect || null;
-      var cMeta = dsecHtml('详细信息') + metaRows([
-        ['类型', 'Docker 容器'],
-        ['镜像', it.image || '—'],
-        ['端口', portsText],
-        ['状态', containerStatusLabel(it.status, it.state)],
-        ['健康检查', containerHealthLabel(it.health)],
-        ['重启次数', it.restart_count != null ? String(it.restart_count) : '—'],
-        ['最近启动', it.started_at ? fmtDateValue(it.started_at) : '—'],
-        ['退出码', it.exit_code != null ? String(it.exit_code) : '—'],
-        ['OOM 终止', it.oom_killed == null ? '—' : (it.oom_killed ? '是' : '否')],
-        ['重启策略', it.restart_policy
-          ? (it.restart_policy + (it.restart_max_retries ? ' · 最多 ' + it.restart_max_retries + ' 次' : ''))
-          : '—'],
-        ['创建时间', it.created_at ? fmtDateValue(it.created_at) : '—'],
-        ['累计网络', (it.net_rx != null || it.net_tx != null)
-          ? ('↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx))
-          : '—'],
-        ['磁盘读写', (it.disk_read_mbps != null || it.disk_write_mbps != null)
-          ? ('读 ' + (it.disk_read_mbps != null ? fmtRate(it.disk_read_mbps) : '—') +
-            ' · 写 ' + (it.disk_write_mbps != null ? fmtRate(it.disk_write_mbps) : '—'))
-          : '—'],
-        ['累计磁盘', (it.disk_read_bytes != null || it.disk_write_bytes != null)
-          ? ('读 ' + fmtBytes(it.disk_read_bytes) + ' · 写 ' + fmtBytes(it.disk_write_bytes))
-          : '—'],
-        ['容器 ID', it.short_id || (it.id ? String(it.id).slice(0, 12) : '—')],
-        ['采样来源', '容器引擎']
-      ]);
-      if (cInsp) {
-        var cfgRows = [];
-        if (cInsp.platform) cfgRows.push(['平台', cInsp.platform]);
-        if (cInsp.image_name) cfgRows.push(['镜像名称', cInsp.image_name]);
-        if (cInsp.network_mode) cfgRows.push(['网络模式', cInsp.network_mode]);
-        if (cInsp.memory_limit_bytes) cfgRows.push(['内存上限', fmtBytes(cInsp.memory_limit_bytes)]);
-        if (cInsp.cpu_limit) {
-          cfgRows.push(['CPU 上限', trimZeros(String(cInsp.cpu_limit)) + ' 核' +
-            (cInsp.cpuset_cpus ? '（绑核 ' + cInsp.cpuset_cpus + '）' : '')]);
-        } else if (cInsp.cpuset_cpus) {
-          cfgRows.push(['CPU 绑核', cInsp.cpuset_cpus]);
-        }
-        if (cInsp.pids_limit) cfgRows.push(['PIDs 上限', String(cInsp.pids_limit)]);
-        if (cInsp.readonly_rootfs != null) {
-          cfgRows.push(['根文件系统', cInsp.readonly_rootfs ? '不可写（受限）' : '可写']);
-        }
-        if (cInsp.privileged != null) cfgRows.push(['特权模式', cInsp.privileged ? '已开启' : '未开启']);
-        if (cInsp.mounts_count != null) cfgRows.push(['挂载数', String(cInsp.mounts_count)]);
-        if (cInsp.networks_count != null) cfgRows.push(['网络数', String(cInsp.networks_count)]);
-        if (cInsp.compose && (cInsp.compose.project || cInsp.compose.service)) {
-          cfgRows.push(['Compose 项目', cInsp.compose.project || '—']);
-          cfgRows.push(['Compose 服务', cInsp.compose.service || '—']);
-        }
-        if (cInsp.created) cfgRows.push(['引擎创建时间', fmtDateValue(cInsp.created)]);
-        if (cfgRows.length) cMeta += dsecHtml('容器配置') + metaRows(cfgRows);
-        var envRows = cInsp.env || [];
-        if (envRows.length) {
-          cMeta += dsecHtml('环境变量', envRows.length + ' 项' +
-            (cInsp.env_masked_count ? ' · ' + cInsp.env_masked_count + ' 项已掩码' : ''));
-          cMeta += '<div class="denv">' + envRows.slice(0, 40).map(function (e) {
-            var ev = (e && e.value != null && e.value !== '') ? String(e.value) : '—';
-            return '<div class="denv-row' + (e && e.masked ? ' is-masked' : '') + '"><span>' +
-              esc((e && e.key) || '') + '</span><b>' + esc(ev) + '</b></div>';
-          }).join('');
-          if (envRows.length > 40) {
-            cMeta += '<div class="denv-row is-rest"><span>…</span><b>仅显示前 40 项，共 ' + envRows.length + ' 项</b></div>';
-          }
-          cMeta += '</div>';
-        }
-        var cMounts = cInsp.mounts || [];
-        if (cMounts.length) {
-          cMeta += dsecHtml('挂载', cMounts.length + ' 项');
-          cMeta += '<div class="dinspect-list">' + cMounts.map(function (m) {
-            var modeTxt = (m.rw ? '可写' : '不可写') + (m.mode ? ' · ' + m.mode : '');
-            return '<div class="dinspect-row"><em>' + esc(m.type || 'bind') + '</em>' +
-              '<span>' + esc(m.source || '—') + ' → ' + esc(m.destination || '—') + '</span>' +
-              '<b>' + esc(modeTxt) + '</b></div>';
-          }).join('') + '</div>';
-        }
-        var cNets = cInsp.networks || [];
-        if (cNets.length) {
-          cMeta += dsecHtml('网络', cNets.length + ' 个');
-          cMeta += '<div class="dinspect-list">' + cNets.map(function (n) {
-            return '<div class="dinspect-row"><em>' + esc(n.name || '') + '</em>' +
-              '<span>' + esc(n.ip_address || '未分配 IP') + '</span>' +
-              '<b>' + esc(n.gateway || '—') + '</b></div>';
-          }).join('') + '</div>';
-        }
-      } else if (state.admin === false) {
-        cMeta += '<p class="dnote">容器详细配置与最近日志仅管理员可见。</p>';
-      }
-      if (state.containerLogsLoading && String(state.containerLogsId) === String(it.id)) {
-        cMeta += dsecHtml('最近日志') + '<div class="dlogs-empty">正在读取最近日志…</div>';
-      } else if (state.containerLogs && String(state.containerLogs._cid) === String(it.id)) {
-        cMeta += containerLogsHtml(state.containerLogs);
-      }
-      setHTML('drawerMeta', cMeta);
-      var logLoaded = !!(state.containerLogs && String(state.containerLogs._cid) === String(it.id));
-      var cActs = '';
-      if (state.admin === false) {
-        cActs += '<button type="button" class="dbtn" disabled title="仅管理员可以查看容器日志">查看最近日志</button>';
-      } else {
-        cActs += '<button type="button" class="dbtn' + (logLoaded ? '' : ' primary') + '" data-container-logs="' +
-          esc(String(it.id)) + '">' + (logLoaded ? '刷新最近日志' : '查看最近日志') + '</button>';
-      }
-      cActs += entityManageButtons('container', it.id);
-      setDrawerActions(cActs);
-      return;
-    }
-    if (kind === 'process') {
-      var p = data.process || {};
-      var pState = procStateLabel(p.state || p.status);
-      var pKeyId = p.pid != null ? String(p.pid) : '';
-      var pLabel = entityLabelOf('process', pKeyId, p.name || ('PID ' + (p.pid || '')));
-      var pAlias = entityAliasOf('process', pKeyId);
-      var pIconInfo = procIconInfo(p.name || pLabel, 'process');
-      setDrawerHead('c-gray', pIconInfo.icon, pLabel,
-        '进程 · ' + pState + (pAlias ? ' · 原名 ' + (p.name || '') : ''));
-      var pms = splitBytes(p.mem_bytes);
-      var ps = snapshotSizes();
-      var pMemPct = (ps.memTotal > 0 && p.mem_bytes != null) ? (p.mem_bytes / ps.memTotal * 100) : null;
-      var pNow = data.now != null ? Number(data.now) : ps.now;
-      var runTxt = p.started_at ? fmtUptimeShort(Math.max(0, pNow - p.started_at)) : '—';
-      setDrawerBlock('drawerHero',
-        dheroHtml('内存', 'i-mem', 'c-mem', pms.num, pms.unit, pMemPct,
-          pMemPct != null ? ('占总内存 ' + fmtPct1(pMemPct)) : '常驻内存（RSS）') +
-        dheroHtml('CPU', 'i-cpu', 'c-cpu', p.cpu_pct != null ? fmtNum(p.cpu_pct, 1) : '—', p.cpu_pct != null ? '%' : '',
-          cpuBarPct(p.cpu_pct, ps.cores), coreUseText(p.cpu_pct, ps.cores)));
-      var pHasParent = p.ppid != null && Number(p.ppid) > 0 && Number(p.ppid) !== Number(p.pid);
-      var pParent = pHasParent
-        ? ((p.parent_name ? p.parent_name + '（PID ' + p.ppid + '）' : 'PID ' + p.ppid))
-        : '无';
-      var pKids = p.children || [];
-      var pKidCount = p.children_count != null ? Number(p.children_count) : pKids.length;
-      var pKidTxt = '无';
-      if (pKidCount > 0) {
-        var kidNames = pKids.slice(0, 6).map(function (c) {
-          return (c.name || '进程') + '（PID ' + c.pid + '）';
-        });
-        pKidTxt = pKidCount + ' 个：' + kidNames.join('、') + (pKidCount > kidNames.length ? ' 等' : '');
-      }
-      var pGroupTxt = procGroupLabelText(p);
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-rings', 'c-cpu', '线程', p.threads != null ? String(p.threads) : '—') +
-        dminiHtml('i-pin', 'c-gray', 'PID', p.pid != null ? String(p.pid) : '—') +
-        dminiHtml('i-server', 'c-gray', '父进程', pHasParent ? (p.parent_name || ('PID ' + p.ppid)) : '—',
-          '', pHasParent ? ('PID ' + p.ppid) : '无父进程') +
-        dminiHtml('i-pulse', 'c-gray', '运行时长', runTxt));
-      var pGrpRes = data.group_resources || null;
-      var pGrpCount = pGrpRes && pGrpRes.processes != null ? Number(pGrpRes.processes) : 0;
-      var pGrpHtml = '';
-      if (pGrpRes && pGrpCount > 1) {
-        var pgrMem = splitBytes(pGrpRes.mem_bytes);
-        var pgrPct = (ps.memTotal > 0 && pGrpRes.mem_bytes != null)
-          ? (pGrpRes.mem_bytes / ps.memTotal * 100) : null;
-        var pgrCountTxt = pGrpCount + ' 个进程' + (pGrpRes.threads != null ? ' · ' + pGrpRes.threads + ' 线程' : '');
-        pGrpHtml =
-          '<div class="dsec"><span>分组资源</span><em>' + esc(pgrCountTxt) + '</em></div>' +
-          '<div class="dmini">' +
-          dminiHtml('i-mem', 'c-mem', '分组内存', pgrMem.num, pgrMem.unit,
-            pgrPct != null ? ('占总内存 ' + fmtPct1(pgrPct)) : '分组内进程合计') +
-          dminiHtml('i-cpu', 'c-cpu', '分组 CPU', pGrpRes.cpu_pct != null ? fmtNum(pGrpRes.cpu_pct, 1) : '—',
-            pGrpRes.cpu_pct != null ? '%' : '',
-            pGrpRes.cpu_pct != null ? coreUseText(pGrpRes.cpu_pct, ps.cores) : '分组内进程合计') +
-          '</div>';
-      }
-      setDrawerBlock('drawerGroup', pGrpHtml);
-      renderDrawerCharts(data);
-      setHTML('drawerMeta', dsecHtml('详细信息') + metaRows([
-        ['类型', '进程'],
-        ['状态', pState],
-        ['所属分组', pGroupTxt],
-        ['父进程', pParent],
-        ['子进程', pKidTxt],
-        ['用户 UID', p.uid != null ? String(p.uid) : '—'],
-        ['启动时间', p.started_at ? fmtDateTime(p.started_at) : '—'],
-        ['命令行', (p.cmdline || '—') + (p.cmdline_restricted ? '（启动参数仅管理员可见）' : '')],
-        ['采样来源', '系统进程信息']
-      ]));
-      var procActs = '';
-      if (pHasParent) {
-        procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
-          esc(ent('process', p.ppid)) + '">查看父进程 ' + esc(p.parent_name || ('PID ' + p.ppid)) +
-          ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      }
-      pKids.slice(0, 6).forEach(function (c) {
-        procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
-          esc(ent('process', c.pid)) + '">子进程 ' + esc(c.name || '') + '（' + esc(c.pid) +
-          '） <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      });
-      setDrawerActions(procActs + entityManageButtons('process', pKeyId));
-      return;
-    }
-    if (kind === 'service') {
-      var sv = data.service || {};
-      var svId = data.id != null ? String(data.id) : (sv.name || sv.unit || '');
-      var svLabel = entityLabelOf('service', svId, sv.name || '系统服务');
-      var svAlias = entityAliasOf('service', svId);
-      var svFailed = sv.state === 'failed';
-      var svIconInfo = procIconInfo(sv.name || svId, 'service');
-      setDrawerHead('c-gray', svIconInfo.icon, svLabel,
-        '系统服务 · ' + serviceStateLabel(sv.state) +
-        (svAlias ? ' · 原名 ' + (sv.name || svId) : ''));
-      var svActive = sv.state === 'active';
-      var svRes = data.resources || null;
-      var svSizes = snapshotSizes();
-      var svMem = splitBytes(svRes ? svRes.mem_bytes : null);
-      var svMemPct = (svSizes.memTotal > 0 && svRes && svRes.mem_bytes != null)
-        ? (svRes.mem_bytes / svSizes.memTotal * 100) : null;
-      var svHasCpu = !!(svRes && svRes.cpu_pct != null);
-      var svResEmpty = '暂未获取分组占用';
-      setDrawerBlock('drawerHero',
-        dheroHtml('内存', 'i-mem', 'c-mem', svMem.num, svMem.unit, svMemPct,
-          svMemPct != null ? ('占总内存 ' + fmtPct1(svMemPct)) : svResEmpty) +
-        dheroHtml('CPU', 'i-cpu', 'c-cpu', svHasCpu ? fmtNum(svRes.cpu_pct, 1) : '—', svHasCpu ? '%' : '',
-          svHasCpu ? cpuBarPct(svRes.cpu_pct, svSizes.cores) : null,
-          svHasCpu ? coreUseText(svRes.cpu_pct, svSizes.cores) : svResEmpty));
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-pulse', svFailed ? 'c-red' : (svActive ? 'c-ok' : 'c-gray'), '状态',
-          serviceStateLabel(sv.state), '', '系统服务运行状态') +
-        dminiHtml('i-proc', 'c-gray', '进程',
-          svRes && svRes.processes != null ? String(svRes.processes) : '—',
-          svRes && svRes.processes != null ? '个' : '', '服务单元进程组') +
-        dminiHtml('i-rings', 'c-gray', '线程',
-          svRes && svRes.threads != null ? String(svRes.threads) : '—',
-          svRes && svRes.threads != null ? '个' : '', '组内线程合计') +
-        dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务'));
-      var svStateTxt = serviceStateLabel(sv.state);
-      var svSubTxt = serviceSubLabel(sv.sub);
-      var svStateLine = sv.state
-        ? (svStateTxt + (sv.sub && svSubTxt !== svStateTxt ? ' / ' + svSubTxt : ''))
-        : '—';
-      var svMeta = [
-        ['名称', sv.name || '—'],
-        ['单元', sv.unit || '—'],
-        ['描述', sv.desc || '—'],
-        ['状态', svStateLine],
-        ['采样来源', '系统服务信息']
-      ];
-      setHTML('drawerMeta', metaRows(svMeta));
-      setDrawerActions(entityManageButtons('service', svId));
-      return;
-    }
-    if (kind === 'disk') {
-      var d = data.disk || {};
-      var arrs = data.arrays || [];
-      var vols = data.volumes || [];
-      var member = data.member || {};
-      var arrTxt = arrs.length ? arrs.map(function (a) {
-        // 单成员阵列不暴露内核阵列名、RAID 字样与同步状态词
-        if (a.single_disk) return raidLabel(a) + ' · 无冗余';
-        var bits = [a.name, raidLabel(a)];
-        if (member.array === a.name && member.slot != null) bits.push('阵列槽位 ' + member.slot);
-        if (member.array === a.name && member.state) bits.push(memberStateLabel(member.state));
-        return bits.join(' · ');
-      }).join('；') : (d.system ? '系统盘（不入阵列）' : '未入阵列');
-      var volTxt = vols.length ? vols.map(function (v) {
-        return (v.kind === 'system' ? '系统盘' : (v.label || v.mount)) + (v.mount ? '（' + v.mount + '）' : '');
-      }).join('、') : '—';
-      var dLabel = entityLabelOf('disk', d.name, d.name || '磁盘');
-      var dAlias = entityAliasOf('disk', d.name);
-      setDrawerHead('c-gray', 'i-disk', dLabel,
-        '硬盘 · ' + (d.model || '—') + (d.system ? ' · 系统盘' : '') +
-        (dAlias ? ' · 原名 ' + (d.name || '') : ''));
-      var cap = splitBytes(d.size_bytes);
-      var smart = data.smart || null;
-      var sg = data.smart_global || {};
-      var smartOk = !!(smart && smart.ok);
-      var isNvme = /nvme/i.test(String(d.name || '') + ' ' + String(d.type || ''));
-      var dAsleep = diskAsleep(d);
-      var dSkipped = diskTempSkipped(d);
-      var smartHealth = '—';
-      var smartSummary = '—';
-      if (smartOk) {
-        smartHealth = smart.healthy === true ? '良好' : (smart.healthy === false ? '异常' : '—');
-        var ss = [];
-        if (smart.temp_c != null) ss.push('温度 ' + fmtTemp(smart.temp_c));
-        if (smart.power_on_hours != null) ss.push('通电 ' + fmtPowerShort(smart.power_on_hours));
-        if (smart.life_pct != null) ss.push('寿命 ' + fmtNum(smart.life_pct, 0) + '%');
-        var badN = smartBadCount(smart);
-        if (badN != null) ss.push('坏道计数 ' + badN);
-        if (smart.media_errors != null) ss.push('介质错误 ' + smart.media_errors);
-        if (smart.critical_warning != null) ss.push('严重警告 ' + smart.critical_warning);
-        smartSummary = ss.join(' · ') || '—';
-      } else if (dAsleep) {
-        smartHealth = '已休眠';
-        smartSummary = '已休眠，未主动读取 SMART';
-      } else if (dSkipped) {
-        smartHealth = '未读取';
-        smartSummary = '为防止唤醒，未读取 SMART';
-      } else if (smart && smart.ok === false) {
-        smartHealth = '— · ' + (smart.error || '需要系统权限');
-        smartSummary = '— · ' + (smart.error || '需要系统权限');
-      } else if (sg.disabled) {
-        smartHealth = '— · 已在设置中关闭';
-        smartSummary = '—';
-      } else if (sg.pending) {
-        smartHealth = '— · 正在探测';
-        smartSummary = '首次探测可能需要几秒';
-      } else if (!sg.available) {
-        smartHealth = '— · ' + (sg.reason || '不可用');
-        smartSummary = '— · ' + (sg.reason || '需要系统权限');
-      } else {
-        smartHealth = '— · 等待探测结果';
-        smartSummary = '—';
-      }
-      var smartWhy = dAsleep ? '磁盘已休眠，未主动读取 SMART'
-        : (dSkipped ? '为防止唤醒，未读取 SMART'
-          : ((smart && smart.error) ? smart.error
-            : (sg.disabled ? '已在设置中关闭'
-              : (sg.pending ? '正在探测' : (sg.reason || '暂未获取')))));
-      var smRows = [];
-      smRows.push(['通电时长', smartOk && smart.power_on_hours != null ? fmtPowerHours(smart.power_on_hours) : '—', 'power_on', 'pro-only']);
-      if (isNvme) {
-        smRows.push(['寿命剩余', smartOk && smart.life_pct != null ? fmtNum(smart.life_pct, 1) + '%' : '—', 'life', 'pro-only']);
-        smRows.push(['可用备用块', smartOk && smart.available_spare != null ? smart.available_spare + '%' : '—', 'available_spare', 'pro-only']);
-        smRows.push(['介质错误', smartOk && smart.media_errors != null ? String(smart.media_errors) : '—', 'media_errors', 'pro-only']);
-        smRows.push(['严重警告', smartOk && smart.critical_warning != null ? String(smart.critical_warning) : '—', 'critical_warning', 'pro-only']);
-        smRows.push(['不安全断电', smartOk && smart.unsafe_shutdowns != null ? String(smart.unsafe_shutdowns) : '—', 'unsafe_shutdowns', 'pro-only']);
-        smRows.push(['通电次数', smartOk && smart.power_cycles != null ? String(smart.power_cycles) : '—', 'power_cycles', 'pro-only']);
-        smRows.push(['主机读取量', smartOk && smart.host_read_bytes != null ? fmtBytes(smart.host_read_bytes) : '—', 'host_rw', 'pro-only']);
-        smRows.push(['主机写入量', smartOk && smart.host_write_bytes != null ? fmtBytes(smart.host_write_bytes) : '—', 'host_rw', 'pro-only']);
-      } else {
-        if (smartOk && smart.life_pct != null) {
-          smRows.push(['寿命剩余', fmtNum(smart.life_pct, 1) + '%', 'life', 'pro-only']);
-        }
-        smRows.push(['重映射扇区', smartOk && smart.reallocated != null ? String(smart.reallocated) : '—', 'reallocated', 'pro-only']);
-        smRows.push(['待映射扇区', smartOk && smart.pending != null ? String(smart.pending) : '—', 'pending', 'pro-only']);
-        smRows.push(['离线不可修正', smartOk && smart.offline_uncorrectable != null ? String(smart.offline_uncorrectable) : '—', 'offline_unc', 'pro-only']);
-        smRows.push(['报告不可修正', smartOk && smart.reported_uncorrectable != null ? String(smart.reported_uncorrectable) : '—', 'reported_unc', 'pro-only']);
-        smRows.push(['CRC 错误', smartOk && smart.crc_errors != null ? String(smart.crc_errors) : '—', 'crc', 'pro-only']);
-      }
-      if (!smartOk) {
-        smRows.push(['SMART 明细', '— · ' + smartWhy, 'smart_health', 'pro-only']);
-      }
-      var dst = diskState(d);
-      var rdV = d.read_mbps != null ? fmtRateNum(d.read_mbps) : '—';
-      var wrV = d.write_mbps != null ? fmtRateNum(d.write_mbps) : '—';
-      var busyV = d.busy_pct != null ? fmtNum(d.busy_pct, 1) : '—';
-      var discTier = diskTempTier(d);
-      var discSub = d.temp_c != null
-        ? (discTier ? (diskTempNote(d) + ' · 非 SMART') : '系统温度传感器')
-        : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '未读取（防止唤醒）' : '暂未获取温度'));
-      var discVal = d.temp_c != null ? fmtNum(d.temp_c, 1) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
-      var discUnit = d.temp_c != null ? '°C' : '';
-      var discTh = diskTempThresholds(d);
-      var discBarPct = (d.temp_c != null && discTh.crit > 0)
-        ? clamp(Number(d.temp_c) / discTh.crit * 100, 0, 100) : null;
-      var discStCls = dst.cls === 'bad' ? 'c-red'
-        : (dst.cls === 'warn' ? 'c-temp' : (dst.cls === 'ok' ? 'c-ok' : 'c-gray'));
-      var discStIcon = dst.cls === 'bad' ? 'i-alert' : 'i-shield';
-      setDrawerBlock('drawerHero',
-        dheroHtml('容量', 'i-disk', 'c-disk', cap.num, cap.unit, null,
-          d.system ? '系统盘' : (d.type || '磁盘')) +
-        dheroHtml('温度', 'i-temp', 'c-temp' + (discTier ? ' is-hot' : ''),
-          discVal, discUnit, discBarPct, discSub));
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-down', 'c-rx', '读取', rdV, rdV !== '—' ? 'MB/s' : '', '当前速率') +
-        dminiHtml('i-up', 'c-tx', '写入', wrV, wrV !== '—' ? 'MB/s' : '', '当前速率') +
-        dminiHtml('i-sliders', 'c-disk', '繁忙度', busyV, d.busy_pct != null ? '%' : '', '读写请求时间占比', 'pro-only') +
-        dminiHtml(discStIcon, discStCls, '状态', dst.label, '',
-          d.spare ? '热备盘' : (d.slot != null ? '阵列槽位 ' + d.slot : '磁盘状态')));
-      setHTML('drawerMeta', metaRows([
-        ['类型', d.type || '磁盘'],
-        ['型号', d.model || '—'],
-        ['序列号', d.serial || '—', null, 'pro-only'],
-        ['固件', d.firmware || '—', null, 'pro-only'],
-        ['链路速率', d.link || '—', 'link', 'pro-only'],
-        ['所属阵列', arrTxt, 'raid_ft'],
-        ['所属存储空间', volTxt],
-        ['成员错误', d.member_errors != null ? String(d.member_errors) : '—', 'member_errors', 'pro-only'],
-        ['SMART 健康', smartHealth, 'smart_health'],
-        ['SMART 摘要', smartSummary]
-      ].concat(dAlias ? [['磁盘名称', d.name || '—']] : []).concat(smRows).concat([
-        ['采样来源', '系统设备信息与硬盘健康工具']
-      ])));
-      var dActs = '';
-      if (!smartOk) {
-        dActs += '<button type="button" class="dbtn" data-perm-info="1">如何获取 SMART 数据</button>';
-      }
-      dActs += entityManageButtons('disk', d.name);
-      setDrawerActions(dActs);
-      return;
-    }
-    if (kind === 'alert') {
-      var ev = data.event || {};
-      var v = ruleVisual(ev.rule);
-      var ongoing = ev.status === 'ongoing';
-      var sev = ev.severity || 'warning';
-      var disp = dispositionOf(ev);
-      var dispLabel = DISPOSITION_LABELS[disp] || '待处理';
-      var subBits = ['告警', sevLabel(sev), ongoing ? '持续中' : '已恢复'];
-      if (ongoing && dispLabel) subBits.push(dispLabel);
-      setDrawerHead(v.cls, v.icon, ev.title || '告警', subBits.join(' · '));
-      var aNow = (state.snapshot && state.snapshot.ts) || Math.floor(Date.now() / 1000);
-      var peakPct = (ev.peak != null && ev.threshold != null && !isNaN(ev.peak) && !isNaN(ev.threshold) && Number(ev.threshold) > 0)
-        ? clamp(Number(ev.peak) / Number(ev.threshold) * 100, 0, 100) : null;
-      setDrawerBlock('drawerHero',
-        dheroHtml('峰值', v.icon, v.cls + (sev === 'critical' ? ' is-hot' : ''), fmtRuleVal(ev.peak, ev.unit), '', peakPct, ruleNameById(ev.rule)) +
-        dheroHtml('阈值', 'i-sliders', 'c-gray', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值'));
-      var lastMini = ongoing
-        ? dminiHtml('i-shield', disp === 'handled' ? 'c-ok' : (disp === 'watching' ? 'c-temp' : 'c-gray'), '处置', dispLabel, '',
-          disp === 'pending' ? '尚未处理'
-            : (disp === 'watching' ? '保留在待办中'
-              : (disp === 'handled' ? '不再提醒' : '条件已消失')))
-        : dminiHtml('i-shield', 'c-gray', '结束', ev.ended_at ? timeAgo(ev.ended_at, aNow) : '—', '', '条件已消失');
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-pulse', 'c-gray', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +
-        lastMini +
-        dminiHtml('i-alert', (sev === 'critical' || sev === 'severe') ? 'c-red' : 'c-temp', '严重程度', sevLabel(sev), '', '告警等级') +
-        dminiHtml('i-gear', 'c-gray', '规则', ruleNameById(ev.rule), '', '触发规则'));
-      var metaPairs = [
-        ['规则', ruleNameById(ev.rule)],
-        ['严重程度', sevLabel(sev)],
-      ];
-      if (ongoing) {
-        metaPairs.push(['处置状态', dispLabel]);
-        metaPairs.push(['提醒状态', ackStateLabel(ev)]);
-      }
-      metaPairs.push(
-        ['开始时间', fmtDateTime(ev.started_at)],
-        ['结束时间', ev.ended_at ? fmtDateTime(ev.ended_at) : '持续中'],
-        ['对象', alertObjectText(ev)],
-        ['详情', ev.detail || '—'],
-        ['采样来源', '告警规则与记录']
-      );
-      setHTML('drawerMeta', metaRows(metaPairs));
-      var ntf = data.notify || null;
-      var ntfHtml = '';
-      if (ntf && ((ntf.items && ntf.items.length) || (ntf.pending && ntf.pending.length))) {
-        var ntfItems = ntf.items || [];
-        var ntfPend = ntf.pending || [];
-        var ntfOk = 0;
-        ntfItems.forEach(function (x) { if (x.ok) ntfOk += 1; });
-        var ntfFail = ntfItems.length - ntfOk;
-        var ntfBits = [];
-        if (ntfItems.length) ntfBits.push('已发送 ' + ntfOk + ' 条' + (ntfFail ? ' · 失败 ' + ntfFail + ' 次' : ''));
-        if (ntfPend.length) ntfBits.push('等待发送 ' + ntfPend.length + ' 条');
-        ntfHtml = '<div class="dsec"><span>外部通知</span><em>' + esc(ntfBits.join(' · ')) + '</em></div>' +
-          '<div class="dnotif">' + ntfItems.map(function (n) {
-            var ntfHead = (n.channel_label || notifyChannelLabel(n.channel)) +
-              (n.action_label ? ' · ' + n.action_label : '') +
-              (n.title ? ' · ' + n.title : '');
-            var ntfDetail = [];
-            if (n.subject) ntfDetail.push('对象：' + n.subject);
-            if (n.error) ntfDetail.push(n.error);
-            return '<div class="dnotif-row">' +
-              '<span class="dnotif-st ' + (n.ok ? 'is-ok' : 'is-fail') + '">' + (n.ok ? '已发送' : '发送失败') + '</span>' +
-              '<div class="dnotif-main"><b>' + esc(ntfHead) + '</b>' +
-              (ntfDetail.length ? '<span>' + esc(ntfDetail.join(' · ')) + '</span>' : '') + '</div>' +
-              '<span class="dnotif-time">' + esc(fmtDateTime(n.ts)) + '</span>' +
-              '</div>';
-          }).join('') + ntfPend.map(function (j) {
-            var when = j.next_attempt_at ? ('下次 ' + fmtDateTime(j.next_attempt_at)) : '排队中';
-            return '<div class="dnotif-row">' +
-              '<span class="dnotif-st is-wait">等待发送</span>' +
-              '<div class="dnotif-main"><b>' + esc(j.action_label || '通知') + '</b>' +
-              (j.last_error ? '<span>' + esc(j.last_error) + '</span>' : '') + '</div>' +
-              '<span class="dnotif-time">' + esc(when) + '</span>' +
-              '</div>';
-          }).join('') + '</div>';
-      }
-      setDrawerBlock('drawerGroup', ntfHtml);
-      renderAlertDrawerContext(ev);
-      var related = rulePage(ev.rule);
-      var actions = '';
-      var ackLock = state.admin === false ? ' disabled title="只有管理员可以处置告警"' : '';
-      if (ev.id != null && ongoing) {
-        // 四态处置：标记已处理 / 持续关注 / 恢复提醒；稍后提醒不改变状态
-        if (disp === 'handled') {
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>恢复提醒</button>';
-        } else if (disp === 'watching') {
-          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消长期关注</button>';
-        } else {
-          actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
-          actions += '<button type="button" class="dbtn" data-alert-state="watching" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>长期关注</button>';
-        }
-        actions += '<button type="button" class="dbtn" data-alert-snooze="30" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>稍后提醒 30 分钟</button>';
-        if (isSnoozed(ev)) {
-          actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消稍后提醒</button>';
-        }
-      }
-      if (state.currentPage !== 'alerts') {
-        actions += '<button type="button" class="dbtn' + (actions ? '' : ' primary') + '" data-drawer-go="alerts">查看告警页 ' +
-          '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      }
-      if (related && related !== state.currentPage) {
-        actions += '<button type="button" class="dbtn' + (actions ? '' : ' primary') + '" data-drawer-go="' + esc(related) + '">前往' +
-          esc(PAGE_TITLES[related] || '相关') + '页 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      }
-      setDrawerActions(actions);
-      return;
-    }
-    if (kind === 'port') {
-      var pt = data || {};
-      var pProto = String(pt.protocol || pt.proto || '').toUpperCase() || '—';
-      var pAddrs = pt.addresses || [];
-      var pOwner = portOwner(pt, null);
-      var pUsage = pt.usage || portCommonUsage(pt.port);
-      var pUsageNote = pt.usage_note || PORT_USAGE_NOTE;
-      var pCat = portCategory(pt);
-      var pOwnerHead = pOwner.kind === 'none' ? '未识别归属' : pOwner.label;
-      var pOwnerSub = pOwner.kind === 'container' ? '来自容器端口映射'
-        : (pOwner.kind === 'process' ? '来自系统进程表'
-          : (pOwner.kind === 'unit' ? '来自系统服务端口映射'
-            : (pOwner.kind === 'user' ? '来自连接表的系统账号' : '应用账号无权查看占用进程')));
-      var pProcSub;
-      if (pt.process) pProcSub = pt.pid != null ? ('PID ' + pt.pid) : '来自系统进程表';
-      else if (pt.pid != null) pProcSub = 'PID ' + pt.pid;
-      else if (pOwner.kind === 'container') pProcSub = '由容器 ' + pOwner.name + ' 的端口映射确定';
-      else if (pOwner.kind === 'unit') pProcSub = '由系统服务 ' + (pt.unit || pOwner.name) + ' 的端口映射确定';
-      else if (pOwner.kind === 'user') pProcSub = '系统账号 ' + pOwner.name + ' 的监听（应用账号无权查看进程名）';
-      else pProcSub = '应用账号无权查看占用进程';
-      if (pUsage === PORT_USAGE_UNKNOWN && pOwner.kind === 'none') pUsage = '未收录的端口，归属需查看占用进程';
-      setDrawerHead('c-gray', 'i-net', '端口 ' + pt.port, pProto + ' · ' + pCat.label + ' · ' + pOwnerHead);
-      var pAddrSum = pAddrs.length
-        ? (pAddrs.length > 1 ? (pAddrs[0] + ' 等 ' + pAddrs.length + ' 个地址') : pAddrs[0])
-        : '暂未获取地址';
-      var pOwnerIcon = 'i-server';
-      if (pOwner.kind === 'container') pOwnerIcon = procIconInfo(pOwner.name, 'container', containerImageOf(pOwner.name)).icon;
-      else if (pOwner.kind === 'unit' || pOwner.kind === 'user') pOwnerIcon = procIconInfo(pt.unit || pOwner.name, 'service').icon;
-      else if (pOwner.kind === 'process') pOwnerIcon = procIconInfo(pt.process || pOwner.name || '', 'process').icon;
-      setDrawerBlock('drawerHero',
-        dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +
-        dheroHtml('监听地址', 'i-pin', 'c-gray', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum));
-      setDrawerBlock('drawerMini',
-        dminiHtml(pOwnerIcon, 'c-gray', '归属', pOwnerHead, '', pOwnerSub) +
-        dminiHtml('i-shield', 'c-gray', '系统账号', pt.user || (pt.uid != null ? 'UID ' + pt.uid : '—'), '',
-          pt.uid != null ? ('UID ' + pt.uid) : '暂未获取账号') +
-        dminiHtml('i-cpu', 'c-cpu', '使用进程', pt.process || (pOwner.kind === 'container' ? '容器端口映射'
-          : (pOwner.kind === 'unit' ? '系统服务端口映射' : '—')), '', pProcSub) +
-        dminiHtml('i-search', 'c-net', '常见用途', pUsage, '', pCat.label + ' · ' + pUsageNote));
-      var pAcc = pt.user
-        ? (pt.user + (pt.uid != null ? '（UID ' + pt.uid + '）' : ''))
-        : (pt.uid != null ? ('UID ' + pt.uid) : '—');
-      var pProc;
-      if (pt.process) pProc = pt.process + (pt.pid != null ? '（PID ' + pt.pid + '）' : '');
-      else if (pt.pid != null) pProc = 'PID ' + pt.pid;
-      else if (pOwner.kind === 'container') pProc = '容器端口映射（' + pOwner.name + '）';
-      else if (pOwner.kind === 'unit') pProc = '系统服务端口映射（' + (pt.unit || pOwner.name) + '）';
-      else if (pOwner.kind === 'user') pProc = '系统账号 ' + pOwner.name + ' 的监听';
-      else pProc = '—';
-      setHTML('drawerMeta', metaRows([
-        ['端口号', String(pt.port != null ? pt.port : '—')],
-        ['协议', pProto],
-        ['端口类别', pCat.label],
-        ['常见用途', pUsage + ' · ' + pUsageNote],
-        ['归属', pOwnerHead],
-        ['关联容器', pt.container || '—'],
-        ['systemd 单元', pt.unit || '—'],
-        ['系统账号', pAcc],
-        ['使用进程', pProc],
-        ['监听地址', pAddrs.length ? pAddrs.join('、') : '—'],
-        ['采样来源', '系统连接表、系统账号与 Docker 端口映射']
-      ]));
-      var pActs = '';
-      if (pt.container_id && pt.container) {
-        pActs += '<button type="button" class="dbtn" data-entity="' + esc(ent('container', pt.container_id)) +
-          '">查看容器 ' + esc(pt.container) + ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      }
-      if (pt.pid != null) {
-        pActs += '<button type="button" class="dbtn' + (pActs ? '' : ' primary') + '" data-entity="' + esc(ent('process', pt.pid)) +
-          '">查看进程 ' + esc(pt.process || ('PID ' + pt.pid)) + ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      }
-      setDrawerActions(pActs);
-      return;
-    }
-    if (kind === 'iface') {
-      var ifc = data.iface || {};
-      var connected = !!ifc.connected;
-      var roleTxt = ifc.aggregate === false
-        ? ('从属 · ' + (ifc.master || '聚合接口'))
-        : ((ifc.slaves && ifc.slaves.length) ? ('聚合 · ' + ifc.slaves.length + ' 个成员') : '独立接口');
-      setDrawerHead('c-gray', 'i-net', ifc.name || '网卡', '网卡 · ' + (connected ? '已连接' : '未连接') + ' · ' + roleTxt);
-      var rxV = ifc.rx_mbps != null ? fmtRateNum(ifc.rx_mbps) : '—';
-      var txV = ifc.tx_mbps != null ? fmtRateNum(ifc.tx_mbps) : '—';
-      var errR = ifc.rx_errors != null ? ifc.rx_errors : null;
-      var errT = ifc.tx_errors != null ? ifc.tx_errors : null;
-      var dropR = ifc.rx_dropped != null ? ifc.rx_dropped : null;
-      var dropT = ifc.tx_dropped != null ? ifc.tx_dropped : null;
-      var errSum = (errR != null || errT != null) ? ((errR || 0) + (errT || 0)) : null;
-      var dropSum = (dropR != null || dropT != null) ? ((dropR || 0) + (dropT || 0)) : null;
-      var linkMBps = (ifc.speed_mbps != null && Number(ifc.speed_mbps) > 0) ? Number(ifc.speed_mbps) / 8 : null;
-      var rxPct = (linkMBps && ifc.rx_mbps != null && !isNaN(ifc.rx_mbps))
-        ? clamp(Number(ifc.rx_mbps) / linkMBps * 100, 0, 100) : null;
-      var txPct = (linkMBps && ifc.tx_mbps != null && !isNaN(ifc.tx_mbps))
-        ? clamp(Number(ifc.tx_mbps) / linkMBps * 100, 0, 100) : null;
-      var rxSub = rxPct != null ? ('占链路带宽 ' + fmtPct1(rxPct)) : (connected ? '当前速率' : '未连接');
-      var txSub = txPct != null ? ('占链路带宽 ' + fmtPct1(txPct)) : (connected ? '当前速率' : '未连接');
-      var errCls = (errSum != null && errSum > 0) ? 'c-red' : (errSum == null ? 'c-gray' : 'c-ok');
-      var dropCls = (dropSum != null && dropSum > 0) ? 'c-red' : (dropSum == null ? 'c-gray' : 'c-ok');
-      setDrawerBlock('drawerHero',
-        dheroHtml('下载', 'i-down', 'c-rx', rxV, rxV !== '—' ? 'MB/s' : '', rxPct, rxSub) +
-        dheroHtml('上传', 'i-up', 'c-tx', txV, txV !== '—' ? 'MB/s' : '', txPct, txSub));
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-down', 'c-rx', '自开机接收', ifc.rx_bytes != null ? fmtBytes(ifc.rx_bytes) : '—', '', '开机以来累计') +
-        dminiHtml('i-up', 'c-tx', '自开机发送', ifc.tx_bytes != null ? fmtBytes(ifc.tx_bytes) : '—', '', '开机以来累计') +
-        dminiHtml('i-alert', errCls, '错误', errSum != null ? String(errSum) : '—', '',
-          '接收 ' + (errR != null ? errR : '—') + ' · 发送 ' + (errT != null ? errT : '—')) +
-        dminiHtml('i-x', dropCls, '丢包', dropSum != null ? String(dropSum) : '—', '',
-          '接收 ' + (dropR != null ? dropR : '—') + ' · 发送 ' + (dropT != null ? dropT : '—')));
-      var stateTxt = ifc.state ? ('（' + ifc.state + '）') : '';
-      setHTML('drawerMeta', metaRows([
-        ['类型', '网卡'],
-        ['接口名称', ifc.name || '—'],
-        ['连接状态', (connected ? '已连接' : '未连接') + stateTxt],
-        ['链路速率', fmtLinkSpeed(ifc)],
-        ['MAC 地址', ifc.mac || '—'],
-        ['IPv4', ifc.ipv4 || '—'],
-        ['IPv6', ifc.ipv6 || '—'],
-        ['聚合口径', ifc.aggregate === false
-          ? ('从属成员口，不重复计入总速率与开机累计（主接口 ' + (ifc.master || '—') + '）')
-          : ((ifc.slaves && ifc.slaves.length) ? ('聚合接口，包含 ' + ifc.slaves.length + ' 个成员口') : '独立接口，直接计入聚合总览')],
-        ['成员接口', (ifc.slaves && ifc.slaves.length) ? ifc.slaves.join(' / ') : '—'],
-        ['Wi-Fi 信号', (ifc.wireless && ifc.signal_dbm != null) ? (fmtNum(ifc.signal_dbm, 0) + ' dBm') : '—'],
-        ['采样来源', '系统网络统计']
-      ]));
-      return;
-    }
-    if (kind === 'gpu' || kind === 'npu') {
-      var isGpuDr = kind === 'gpu';
-      var item = data.item || {};
-      var acc = data.accel || {};
-      var lbl = isGpuDr ? 'GPU' : 'NPU';
-      var subBits = [lbl + ' 设备', '#' + (item.index != null ? item.index : '—')];
-      if (item.pci) subBits.push(item.pci);
-      setDrawerHead('c-gray', isGpuDr ? 'i-gpu' : 'i-npu', item.model || lbl, subBits.join(' · '));
-      var busy = item.busy;
-      var metricTxt = item.busy_metric ? (ACCEL_METRICS[item.busy_metric] || '驱动上报') : '驱动未提供读数';
-      if (item.busy_estimated) metricTxt += '（估算）';
-      var ramI = item.ram || {};
-      var ramTxt = '—', ramSub = '当前驱动未提供读数';
-      if (ramI.used != null && ramI.total != null) {
-        ramTxt = fmtBytes(ramI.used) + ' / ' + fmtBytes(ramI.total);
-        ramSub = '已用 ' + fmtPct0(ramI.total > 0 ? ramI.used / ramI.total * 100 : null) + ' · 共 ' + fmtBytes(ramI.total);
-      } else if (ramI.used != null) {
-        ramTxt = fmtBytes(ramI.used);
-        ramSub = '已用（无总量）';
-      } else if (ramI.total != null) {
-        ramTxt = fmtBytes(ramI.total);
-        ramSub = '总量（已用读数不可用）';
-      }
-      var freqTxt = item.freq_mhz != null ? fmtNum(item.freq_mhz, 0) : '—';
-      var freqSub = item.freq_max_mhz != null
-        ? ('上限 ' + fmtNum(item.freq_max_mhz, 0) + ' MHz')
-        : (item.freq_mhz != null ? '驱动未上报上限' : '当前驱动未提供频率');
-      var pwrTxt = powerStateLabel(item.power_state || item.state);
-      var ramPct = (ramI.used != null && ramI.total != null && Number(ramI.total) > 0)
-        ? clamp(Number(ramI.used) / Number(ramI.total) * 100, 0, 100) : null;
-      var ramHero = splitBytes(ramI.used != null ? ramI.used : ramI.total);
-      var pwrCls = /活跃|自动/.test(pwrTxt) ? 'c-ok' : (/休眠|低功耗/.test(pwrTxt) ? 'c-temp' : 'c-gray');
-      var accelCls = isGpuDr ? 'c-gpu' : 'c-npu';
-      setDrawerBlock('drawerHero',
-        dheroHtml('利用率', isGpuDr ? 'i-gpu' : 'i-npu', accelCls, busy != null ? fmtNum(busy, 1) : '—', busy != null ? '%' : '',
-          busy != null ? Number(busy) : null, metricTxt) +
-        dheroHtml(isGpuDr ? '显存' : '内存', 'i-mem', 'c-mem', ramHero.num, ramHero.unit, ramPct, ramSub));
-      setDrawerBlock('drawerMini',
-        dminiHtml('i-temp', 'c-temp', '温度', item.temp_c != null ? fmtNum(item.temp_c, 1) : '—', item.temp_c != null ? '°C' : '',
-          item.temp_c != null
-            ? (coreTempOver(item.temp_c) ? ('超过阈值 ' + fmtNum(tempLimits().cpu.warn, 0) + '°C') : '来自温度传感器')
-            : '暂未获取温度',
-          coreTempOver(item.temp_c) ? 'is-hot' : '') +
-        dminiHtml('i-cpu', 'c-cpu', '频率', freqTxt, freqTxt !== '—' ? 'MHz' : '', freqSub) +
-        dminiHtml('i-box', 'c-gray', '设备数', String(acc.count != null ? acc.count : '—'), '', lbl) +
-        dminiHtml('i-shield', pwrCls, '状态', pwrTxt, '', '设备电源状态'));
-      setHTML('drawerMeta', metaRows([
-        ['类型', lbl + ' 设备'],
-        ['设备序号', item.index != null ? '#' + item.index : '—'],
-        ['型号', item.model || '—'],
-        ['驱动', item.driver || '—'],
-        ['PCI 地址', item.pci || '—'],
-        ['厂商', (item.vendor || '—') + (item.vendor_id ? ' · ' + item.vendor_id : '')],
-        ['设备 ID', item.device_id || '—'],
-        ['PCI ID', item.pci_id || '—'],
-        ['设备类型', item.device_type || '—'],
-        ['固件版本', item.fw_version || '—'],
-        ['利用率口径', metricTxt],
-        [isGpuDr ? '显存' : '内存', ramTxt],
-        ['温度', item.temp_c != null ? fmtTemp(item.temp_c) : '—'],
-        ['频率', item.freq_mhz != null
-          ? (fmtNum(item.freq_mhz, 0) + ' MHz' + (item.freq_max_mhz != null ? ' / 上限 ' + fmtNum(item.freq_max_mhz, 0) + ' MHz' : ''))
-          : '—'],
-        ['备注', (item.notes && item.notes.length) ? item.notes.join('；') : '—'],
-        ['采样来源', '系统设备信息']
-      ]));
-      return;
-    }
+    if (kind === 'container') renderDrawerContainer(data);
+    else if (kind === 'process') renderDrawerProcess(data);
+    else if (kind === 'service') renderDrawerService(data);
+    else if (kind === 'disk') renderDrawerDisk(data);
+    else if (kind === 'alert') renderDrawerAlert(data);
+    else if (kind === 'port') renderDrawerPort(data);
+    else if (kind === 'iface') renderDrawerIface(data);
+    else if (kind === 'gpu' || kind === 'npu') renderDrawerAccel(data, kind);
   }
+
+  function renderDrawerContainer(data) {
+    var it = data.item || {};
+    var st = containerState(it.state);
+    var cLabel = entityLabelOf('container', it.id, it.name || '容器');
+    var cAlias = entityAliasOf('container', it.id);
+    var cIconInfo = procIconInfo(it.name || cLabel, 'container', it.image || '');
+    setDrawerHead('c-gray', cIconInfo.icon, cLabel, '容器 · ' + st + (cAlias ? ' · 原名 ' + (it.name || '') : ''));
+    var pubPorts = [], privPorts = [];
+    (it.ports || []).forEach(function (p) {
+      if (p.public && pubPorts.indexOf(p.public) === -1) pubPorts.push(p.public);
+      if (p.private && privPorts.indexOf(p.private) === -1) privPorts.push(p.private);
+    });
+    var portsSeen = {};
+    var portsText = (it.ports || []).map(function (p) {
+      return (p.public ? p.public + '→' + p.private : p.private) + '/' + p.type;
+    }).filter(function (t) {
+      if (!t) return false;
+      if (portsSeen[t]) return false;
+      portsSeen[t] = true;
+      return true;
+    }).join('，') || '无';
+    var ms = splitBytes(it.mem_bytes);
+    var sn = snapshotSizes();
+    var memPct = (sn.memTotal > 0 && it.mem_bytes != null) ? (it.mem_bytes / sn.memTotal * 100) : null;
+    setDrawerBlock('drawerHero',
+      dheroHtml('内存', 'i-mem', 'c-mem', ms.num, ms.unit, memPct,
+        memPct != null ? ('占总内存 ' + fmtPct1(memPct)) : '容器占用') +
+      dheroHtml('CPU', 'i-cpu', 'c-cpu', it.cpu_pct != null ? fmtNum(it.cpu_pct, 1) : '—', it.cpu_pct != null ? '%' : '',
+        cpuBarPct(it.cpu_pct, sn.cores), coreUseText(it.cpu_pct, sn.cores)));
+    var portMini = pubPorts.length ? (String(pubPorts[0]) + (pubPorts.length > 1 ? ' 等' : ''))
+      : (privPorts.length ? String(privPorts[0]) : '—');
+    var netSum = (it.net_rx != null || it.net_tx != null) ? ((it.net_rx || 0) + (it.net_tx || 0)) : null;
+    var cSec = toEpochSec(it.created_at);
+    var createdTxt = cSec != null ? timeAgo(cSec, sn.now) : '—';
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-rings', 'c-cpu', '线程', it.threads != null ? String(it.threads) : '—') +
+      dminiHtml('i-sliders', 'c-gray', '端口', portMini) +
+      dminiHtml('i-net', 'c-net', '累计流量', netSum != null ? fmtBytes(netSum) : '—', '',
+        '↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx), '',
+        (it.net_rx != null || it.net_tx != null)
+          ? '<span class="dm-dir dl">↓ ' + esc(fmtBytes(it.net_rx)) + '</span> · <span class="dm-dir ul">↑ ' + esc(fmtBytes(it.net_tx)) + '</span>'
+          : '') +
+      dminiHtml('i-pulse', 'c-gray', '创建于', createdTxt));
+    renderDrawerCharts(data);
+    var cInsp = data.inspect || null;
+    var cMeta = dsecHtml('详细信息') + metaRows([
+      ['类型', 'Docker 容器'],
+      ['镜像', it.image || '—'],
+      ['端口', portsText],
+      ['状态', containerStatusLabel(it.status, it.state)],
+      ['健康检查', containerHealthLabel(it.health)],
+      ['重启次数', it.restart_count != null ? String(it.restart_count) : '—'],
+      ['最近启动', it.started_at ? fmtDateValue(it.started_at) : '—'],
+      ['退出码', it.exit_code != null ? String(it.exit_code) : '—'],
+      ['OOM 终止', it.oom_killed == null ? '—' : (it.oom_killed ? '是' : '否')],
+      ['重启策略', it.restart_policy
+        ? (it.restart_policy + (it.restart_max_retries ? ' · 最多 ' + it.restart_max_retries + ' 次' : ''))
+        : '—'],
+      ['创建时间', it.created_at ? fmtDateValue(it.created_at) : '—'],
+      ['累计网络', (it.net_rx != null || it.net_tx != null)
+        ? ('↓ ' + fmtBytes(it.net_rx) + ' · ↑ ' + fmtBytes(it.net_tx))
+        : '—'],
+      ['磁盘读写', (it.disk_read_mbps != null || it.disk_write_mbps != null)
+        ? ('读 ' + (it.disk_read_mbps != null ? fmtRate(it.disk_read_mbps) : '—') +
+          ' · 写 ' + (it.disk_write_mbps != null ? fmtRate(it.disk_write_mbps) : '—'))
+        : '—'],
+      ['累计磁盘', (it.disk_read_bytes != null || it.disk_write_bytes != null)
+        ? ('读 ' + fmtBytes(it.disk_read_bytes) + ' · 写 ' + fmtBytes(it.disk_write_bytes))
+        : '—'],
+      ['容器 ID', it.short_id || (it.id ? String(it.id).slice(0, 12) : '—')],
+      ['采样来源', '容器引擎']
+    ]);
+    if (cInsp) {
+      cMeta = drawerContainerInspectHtml(cMeta, cInsp);
+    } else if (state.admin === false) {
+      cMeta += '<p class="dnote">容器详细配置与最近日志仅管理员可见。</p>';
+    }
+    if (state.containerLogsLoading && String(state.containerLogsId) === String(it.id)) {
+      cMeta += dsecHtml('最近日志') + '<div class="dlogs-empty">正在读取最近日志…</div>';
+    } else if (state.containerLogs && String(state.containerLogs._cid) === String(it.id)) {
+      cMeta += containerLogsHtml(state.containerLogs);
+    }
+    setHTML('drawerMeta', cMeta);
+    var logLoaded = !!(state.containerLogs && String(state.containerLogs._cid) === String(it.id));
+    var cActs = '';
+    if (state.admin === false) {
+      cActs += '<button type="button" class="dbtn" disabled title="仅管理员可以查看容器日志">查看最近日志</button>';
+    } else {
+      cActs += '<button type="button" class="dbtn' + (logLoaded ? '' : ' primary') + '" data-container-logs="' +
+        esc(String(it.id)) + '">' + (logLoaded ? '刷新最近日志' : '查看最近日志') + '</button>';
+    }
+    cActs += entityManageButtons('container', it.id);
+    setDrawerActions(cActs);
+    return;
+  }
+
+  function drawerContainerInspectHtml(cMeta, cInsp) {
+    var cfgRows = [];
+    if (cInsp.platform) cfgRows.push(['平台', cInsp.platform]);
+    if (cInsp.image_name) cfgRows.push(['镜像名称', cInsp.image_name]);
+    if (cInsp.network_mode) cfgRows.push(['网络模式', cInsp.network_mode]);
+    if (cInsp.memory_limit_bytes) cfgRows.push(['内存上限', fmtBytes(cInsp.memory_limit_bytes)]);
+    if (cInsp.cpu_limit) {
+      cfgRows.push(['CPU 上限', trimZeros(String(cInsp.cpu_limit)) + ' 核' +
+        (cInsp.cpuset_cpus ? '（绑核 ' + cInsp.cpuset_cpus + '）' : '')]);
+    } else if (cInsp.cpuset_cpus) {
+      cfgRows.push(['CPU 绑核', cInsp.cpuset_cpus]);
+    }
+    if (cInsp.pids_limit) cfgRows.push(['PIDs 上限', String(cInsp.pids_limit)]);
+    if (cInsp.readonly_rootfs != null) {
+      cfgRows.push(['根文件系统', cInsp.readonly_rootfs ? '不可写（受限）' : '可写']);
+    }
+    if (cInsp.privileged != null) cfgRows.push(['特权模式', cInsp.privileged ? '已开启' : '未开启']);
+    if (cInsp.mounts_count != null) cfgRows.push(['挂载数', String(cInsp.mounts_count)]);
+    if (cInsp.networks_count != null) cfgRows.push(['网络数', String(cInsp.networks_count)]);
+    if (cInsp.compose && (cInsp.compose.project || cInsp.compose.service)) {
+      cfgRows.push(['Compose 项目', cInsp.compose.project || '—']);
+      cfgRows.push(['Compose 服务', cInsp.compose.service || '—']);
+    }
+    if (cInsp.created) cfgRows.push(['引擎创建时间', fmtDateValue(cInsp.created)]);
+    if (cfgRows.length) cMeta += dsecHtml('容器配置') + metaRows(cfgRows);
+    var envRows = cInsp.env || [];
+    if (envRows.length) {
+      cMeta += dsecHtml('环境变量', envRows.length + ' 项' +
+        (cInsp.env_masked_count ? ' · ' + cInsp.env_masked_count + ' 项已掩码' : ''));
+      cMeta += '<div class="denv">' + envRows.slice(0, 40).map(function (e) {
+        var ev = (e && e.value != null && e.value !== '') ? String(e.value) : '—';
+        return '<div class="denv-row' + (e && e.masked ? ' is-masked' : '') + '"><span>' +
+          esc((e && e.key) || '') + '</span><b>' + esc(ev) + '</b></div>';
+      }).join('');
+      if (envRows.length > 40) {
+        cMeta += '<div class="denv-row is-rest"><span>…</span><b>仅显示前 40 项，共 ' + envRows.length + ' 项</b></div>';
+      }
+      cMeta += '</div>';
+    }
+    var cMounts = cInsp.mounts || [];
+    if (cMounts.length) {
+      cMeta += dsecHtml('挂载', cMounts.length + ' 项');
+      cMeta += '<div class="dinspect-list">' + cMounts.map(function (m) {
+        var modeTxt = (m.rw ? '可写' : '不可写') + (m.mode ? ' · ' + m.mode : '');
+        return '<div class="dinspect-row"><em>' + esc(m.type || 'bind') + '</em>' +
+          '<span>' + esc(m.source || '—') + ' → ' + esc(m.destination || '—') + '</span>' +
+          '<b>' + esc(modeTxt) + '</b></div>';
+      }).join('') + '</div>';
+    }
+    var cNets = cInsp.networks || [];
+    if (cNets.length) {
+      cMeta += dsecHtml('网络', cNets.length + ' 个');
+      cMeta += '<div class="dinspect-list">' + cNets.map(function (n) {
+        return '<div class="dinspect-row"><em>' + esc(n.name || '') + '</em>' +
+          '<span>' + esc(n.ip_address || '未分配 IP') + '</span>' +
+          '<b>' + esc(n.gateway || '—') + '</b></div>';
+      }).join('') + '</div>';
+    }
+    return cMeta;
+  }
+
+  function renderDrawerProcess(data) {
+    var p = data.process || {};
+    var pState = procStateLabel(p.state || p.status);
+    var pKeyId = p.pid != null ? String(p.pid) : '';
+    var pLabel = entityLabelOf('process', pKeyId, p.name || ('PID ' + (p.pid || '')));
+    var pAlias = entityAliasOf('process', pKeyId);
+    var pIconInfo = procIconInfo(p.name || pLabel, 'process');
+    setDrawerHead('c-gray', pIconInfo.icon, pLabel,
+      '进程 · ' + pState + (pAlias ? ' · 原名 ' + (p.name || '') : ''));
+    var pms = splitBytes(p.mem_bytes);
+    var ps = snapshotSizes();
+    var pMemPct = (ps.memTotal > 0 && p.mem_bytes != null) ? (p.mem_bytes / ps.memTotal * 100) : null;
+    var pNow = data.now != null ? Number(data.now) : ps.now;
+    var runTxt = p.started_at ? fmtUptimeShort(Math.max(0, pNow - p.started_at)) : '—';
+    setDrawerBlock('drawerHero',
+      dheroHtml('内存', 'i-mem', 'c-mem', pms.num, pms.unit, pMemPct,
+        pMemPct != null ? ('占总内存 ' + fmtPct1(pMemPct)) : '常驻内存（RSS）') +
+      dheroHtml('CPU', 'i-cpu', 'c-cpu', p.cpu_pct != null ? fmtNum(p.cpu_pct, 1) : '—', p.cpu_pct != null ? '%' : '',
+        cpuBarPct(p.cpu_pct, ps.cores), coreUseText(p.cpu_pct, ps.cores)));
+    var pHasParent = p.ppid != null && Number(p.ppid) > 0 && Number(p.ppid) !== Number(p.pid);
+    var pParent = pHasParent
+      ? ((p.parent_name ? p.parent_name + '（PID ' + p.ppid + '）' : 'PID ' + p.ppid))
+      : '无';
+    var pKids = p.children || [];
+    var pKidCount = p.children_count != null ? Number(p.children_count) : pKids.length;
+    var pKidTxt = '无';
+    if (pKidCount > 0) {
+      var kidNames = pKids.slice(0, 6).map(function (c) {
+        return (c.name || '进程') + '（PID ' + c.pid + '）';
+      });
+      pKidTxt = pKidCount + ' 个：' + kidNames.join('、') + (pKidCount > kidNames.length ? ' 等' : '');
+    }
+    var pGroupTxt = procGroupLabelText(p);
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-rings', 'c-cpu', '线程', p.threads != null ? String(p.threads) : '—') +
+      dminiHtml('i-pin', 'c-gray', 'PID', p.pid != null ? String(p.pid) : '—') +
+      dminiHtml('i-server', 'c-gray', '父进程', pHasParent ? (p.parent_name || ('PID ' + p.ppid)) : '—',
+        '', pHasParent ? ('PID ' + p.ppid) : '无父进程') +
+      dminiHtml('i-pulse', 'c-gray', '运行时长', runTxt));
+    var pGrpRes = data.group_resources || null;
+    var pGrpCount = pGrpRes && pGrpRes.processes != null ? Number(pGrpRes.processes) : 0;
+    var pGrpHtml = '';
+    if (pGrpRes && pGrpCount > 1) {
+      var pgrMem = splitBytes(pGrpRes.mem_bytes);
+      var pgrPct = (ps.memTotal > 0 && pGrpRes.mem_bytes != null)
+        ? (pGrpRes.mem_bytes / ps.memTotal * 100) : null;
+      var pgrCountTxt = pGrpCount + ' 个进程' + (pGrpRes.threads != null ? ' · ' + pGrpRes.threads + ' 线程' : '');
+      pGrpHtml =
+        '<div class="dsec"><span>分组资源</span><em>' + esc(pgrCountTxt) + '</em></div>' +
+        '<div class="dmini">' +
+        dminiHtml('i-mem', 'c-mem', '分组内存', pgrMem.num, pgrMem.unit,
+          pgrPct != null ? ('占总内存 ' + fmtPct1(pgrPct)) : '分组内进程合计') +
+        dminiHtml('i-cpu', 'c-cpu', '分组 CPU', pGrpRes.cpu_pct != null ? fmtNum(pGrpRes.cpu_pct, 1) : '—',
+          pGrpRes.cpu_pct != null ? '%' : '',
+          pGrpRes.cpu_pct != null ? coreUseText(pGrpRes.cpu_pct, ps.cores) : '分组内进程合计') +
+        '</div>';
+    }
+    setDrawerBlock('drawerGroup', pGrpHtml);
+    renderDrawerCharts(data);
+    setHTML('drawerMeta', dsecHtml('详细信息') + metaRows([
+      ['类型', '进程'],
+      ['状态', pState],
+      ['所属分组', pGroupTxt],
+      ['父进程', pParent],
+      ['子进程', pKidTxt],
+      ['用户 UID', p.uid != null ? String(p.uid) : '—'],
+      ['启动时间', p.started_at ? fmtDateTime(p.started_at) : '—'],
+      ['命令行', (p.cmdline || '—') + (p.cmdline_restricted ? '（启动参数仅管理员可见）' : '')],
+      ['采样来源', '系统进程信息']
+    ]));
+    var procActs = '';
+    if (pHasParent) {
+      procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
+        esc(ent('process', p.ppid)) + '">查看父进程 ' + esc(p.parent_name || ('PID ' + p.ppid)) +
+        ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    }
+    pKids.slice(0, 6).forEach(function (c) {
+      procActs += '<button type="button" class="dbtn' + (procActs ? '' : ' primary') + '" data-entity="' +
+        esc(ent('process', c.pid)) + '">子进程 ' + esc(c.name || '') + '（' + esc(c.pid) +
+        '） <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    });
+    setDrawerActions(procActs + entityManageButtons('process', pKeyId));
+    return;
+  }
+
+  function renderDrawerService(data) {
+    var sv = data.service || {};
+    var svId = data.id != null ? String(data.id) : (sv.name || sv.unit || '');
+    var svLabel = entityLabelOf('service', svId, sv.name || '系统服务');
+    var svAlias = entityAliasOf('service', svId);
+    var svFailed = sv.state === 'failed';
+    var svIconInfo = procIconInfo(sv.name || svId, 'service');
+    setDrawerHead('c-gray', svIconInfo.icon, svLabel,
+      '系统服务 · ' + serviceStateLabel(sv.state) +
+      (svAlias ? ' · 原名 ' + (sv.name || svId) : ''));
+    var svActive = sv.state === 'active';
+    var svRes = data.resources || null;
+    var svSizes = snapshotSizes();
+    var svMem = splitBytes(svRes ? svRes.mem_bytes : null);
+    var svMemPct = (svSizes.memTotal > 0 && svRes && svRes.mem_bytes != null)
+      ? (svRes.mem_bytes / svSizes.memTotal * 100) : null;
+    var svHasCpu = !!(svRes && svRes.cpu_pct != null);
+    var svResEmpty = '暂未获取分组占用';
+    setDrawerBlock('drawerHero',
+      dheroHtml('内存', 'i-mem', 'c-mem', svMem.num, svMem.unit, svMemPct,
+        svMemPct != null ? ('占总内存 ' + fmtPct1(svMemPct)) : svResEmpty) +
+      dheroHtml('CPU', 'i-cpu', 'c-cpu', svHasCpu ? fmtNum(svRes.cpu_pct, 1) : '—', svHasCpu ? '%' : '',
+        svHasCpu ? cpuBarPct(svRes.cpu_pct, svSizes.cores) : null,
+        svHasCpu ? coreUseText(svRes.cpu_pct, svSizes.cores) : svResEmpty));
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-pulse', svFailed ? 'c-red' : (svActive ? 'c-ok' : 'c-gray'), '状态',
+        serviceStateLabel(sv.state), '', '系统服务运行状态') +
+      dminiHtml('i-proc', 'c-gray', '进程',
+        svRes && svRes.processes != null ? String(svRes.processes) : '—',
+        svRes && svRes.processes != null ? '个' : '', '服务单元进程组') +
+      dminiHtml('i-rings', 'c-gray', '线程',
+        svRes && svRes.threads != null ? String(svRes.threads) : '—',
+        svRes && svRes.threads != null ? '个' : '', '组内线程合计') +
+      dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务'));
+    var svStateTxt = serviceStateLabel(sv.state);
+    var svSubTxt = serviceSubLabel(sv.sub);
+    var svStateLine = sv.state
+      ? (svStateTxt + (sv.sub && svSubTxt !== svStateTxt ? ' / ' + svSubTxt : ''))
+      : '—';
+    var svMeta = [
+      ['名称', sv.name || '—'],
+      ['单元', sv.unit || '—'],
+      ['描述', sv.desc || '—'],
+      ['状态', svStateLine],
+      ['采样来源', '系统服务信息']
+    ];
+    setHTML('drawerMeta', metaRows(svMeta));
+    setDrawerActions(entityManageButtons('service', svId));
+    return;
+  }
+
+  function renderDrawerDisk(data) {
+    var d = data.disk || {};
+    var arrs = data.arrays || [];
+    var vols = data.volumes || [];
+    var member = data.member || {};
+    var arrTxt = arrs.length ? arrs.map(function (a) {
+      // 单成员阵列不暴露内核阵列名、RAID 字样与同步状态词
+      if (a.single_disk) return raidLabel(a) + ' · 无冗余';
+      var bits = [a.name, raidLabel(a)];
+      if (member.array === a.name && member.slot != null) bits.push('阵列槽位 ' + member.slot);
+      if (member.array === a.name && member.state) bits.push(memberStateLabel(member.state));
+      return bits.join(' · ');
+    }).join('；') : (d.system ? '系统盘（不入阵列）' : '未入阵列');
+    var volTxt = vols.length ? vols.map(function (v) {
+      return (v.kind === 'system' ? '系统盘' : (v.label || v.mount)) + (v.mount ? '（' + v.mount + '）' : '');
+    }).join('、') : '—';
+    var dLabel = entityLabelOf('disk', d.name, d.name || '磁盘');
+    var dAlias = entityAliasOf('disk', d.name);
+    setDrawerHead('c-gray', 'i-disk', dLabel,
+      '硬盘 · ' + (d.model || '—') + (d.system ? ' · 系统盘' : '') +
+      (dAlias ? ' · 原名 ' + (d.name || '') : ''));
+    var cap = splitBytes(d.size_bytes);
+    var smart = data.smart || null;
+    var sg = data.smart_global || {};
+    var smartOk = !!(smart && smart.ok);
+    var isNvme = /nvme/i.test(String(d.name || '') + ' ' + String(d.type || ''));
+    var dAsleep = diskAsleep(d);
+    var dSkipped = diskTempSkipped(d);
+    var smartHealth = '—';
+    var smartSummary = '—';
+    if (smartOk) {
+      smartHealth = smart.healthy === true ? '良好' : (smart.healthy === false ? '异常' : '—');
+      var ss = [];
+      if (smart.temp_c != null) ss.push('温度 ' + fmtTemp(smart.temp_c));
+      if (smart.power_on_hours != null) ss.push('通电 ' + fmtPowerShort(smart.power_on_hours));
+      if (smart.life_pct != null) ss.push('寿命 ' + fmtNum(smart.life_pct, 0) + '%');
+      var badN = smartBadCount(smart);
+      if (badN != null) ss.push('坏道计数 ' + badN);
+      if (smart.media_errors != null) ss.push('介质错误 ' + smart.media_errors);
+      if (smart.critical_warning != null) ss.push('严重警告 ' + smart.critical_warning);
+      smartSummary = ss.join(' · ') || '—';
+    } else if (dAsleep) {
+      smartHealth = '已休眠';
+      smartSummary = '已休眠，未主动读取 SMART';
+    } else if (dSkipped) {
+      smartHealth = '未读取';
+      smartSummary = '为防止唤醒，未读取 SMART';
+    } else if (smart && smart.ok === false) {
+      smartHealth = '— · ' + (smart.error || '需要系统权限');
+      smartSummary = '— · ' + (smart.error || '需要系统权限');
+    } else if (sg.disabled) {
+      smartHealth = '— · 已在设置中关闭';
+      smartSummary = '—';
+    } else if (sg.pending) {
+      smartHealth = '— · 正在探测';
+      smartSummary = '首次探测可能需要几秒';
+    } else if (!sg.available) {
+      smartHealth = '— · ' + (sg.reason || '不可用');
+      smartSummary = '— · ' + (sg.reason || '需要系统权限');
+    } else {
+      smartHealth = '— · 等待探测结果';
+      smartSummary = '—';
+    }
+    var smRows = drawerDiskSmartRows(smart, smartOk, isNvme, dAsleep, dSkipped, sg);
+    var dst = diskState(d);
+    var rdV = d.read_mbps != null ? fmtRateNum(d.read_mbps) : '—';
+    var wrV = d.write_mbps != null ? fmtRateNum(d.write_mbps) : '—';
+    var busyV = d.busy_pct != null ? fmtNum(d.busy_pct, 1) : '—';
+    var discTier = diskTempTier(d);
+    var discSub = d.temp_c != null
+      ? (discTier ? (diskTempNote(d) + ' · 非 SMART') : '系统温度传感器')
+      : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '未读取（防止唤醒）' : '暂未获取温度'));
+    var discVal = d.temp_c != null ? fmtNum(d.temp_c, 1) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
+    var discUnit = d.temp_c != null ? '°C' : '';
+    var discTh = diskTempThresholds(d);
+    var discBarPct = (d.temp_c != null && discTh.crit > 0)
+      ? clamp(Number(d.temp_c) / discTh.crit * 100, 0, 100) : null;
+    var discStCls = dst.cls === 'bad' ? 'c-red'
+      : (dst.cls === 'warn' ? 'c-temp' : (dst.cls === 'ok' ? 'c-ok' : 'c-gray'));
+    var discStIcon = dst.cls === 'bad' ? 'i-alert' : 'i-shield';
+    setDrawerBlock('drawerHero',
+      dheroHtml('容量', 'i-disk', 'c-disk', cap.num, cap.unit, null,
+        d.system ? '系统盘' : (d.type || '磁盘')) +
+      dheroHtml('温度', 'i-temp', 'c-temp' + (discTier ? ' is-hot' : ''),
+        discVal, discUnit, discBarPct, discSub));
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-down', 'c-rx', '读取', rdV, rdV !== '—' ? 'MB/s' : '', '当前速率') +
+      dminiHtml('i-up', 'c-tx', '写入', wrV, wrV !== '—' ? 'MB/s' : '', '当前速率') +
+      dminiHtml('i-sliders', 'c-disk', '繁忙度', busyV, d.busy_pct != null ? '%' : '', '读写请求时间占比', 'pro-only') +
+      dminiHtml(discStIcon, discStCls, '状态', dst.label, '',
+        d.spare ? '热备盘' : (d.slot != null ? '阵列槽位 ' + d.slot : '磁盘状态')));
+    setHTML('drawerMeta', metaRows([
+      ['类型', d.type || '磁盘'],
+      ['型号', d.model || '—'],
+      ['序列号', d.serial || '—', null, 'pro-only'],
+      ['固件', d.firmware || '—', null, 'pro-only'],
+      ['链路速率', d.link || '—', 'link', 'pro-only'],
+      ['所属阵列', arrTxt, 'raid_ft'],
+      ['所属存储空间', volTxt],
+      ['成员错误', d.member_errors != null ? String(d.member_errors) : '—', 'member_errors', 'pro-only'],
+      ['SMART 健康', smartHealth, 'smart_health'],
+      ['SMART 摘要', smartSummary]
+    ].concat(dAlias ? [['磁盘名称', d.name || '—']] : []).concat(smRows).concat([
+      ['采样来源', '系统设备信息与硬盘健康工具']
+    ])));
+    var dActs = '';
+    if (!smartOk) {
+      dActs += '<button type="button" class="dbtn" data-perm-info="1">如何获取 SMART 数据</button>';
+    }
+    dActs += entityManageButtons('disk', d.name);
+    setDrawerActions(dActs);
+    return;
+  }
+
+  function drawerDiskSmartRows(smart, smartOk, isNvme, dAsleep, dSkipped, sg) {
+    var smartWhy = dAsleep ? '磁盘已休眠，未主动读取 SMART'
+      : (dSkipped ? '为防止唤醒，未读取 SMART'
+        : ((smart && smart.error) ? smart.error
+          : (sg.disabled ? '已在设置中关闭'
+            : (sg.pending ? '正在探测' : (sg.reason || '暂未获取')))));
+    var smRows = [];
+    smRows.push(['通电时长', smartOk && smart.power_on_hours != null ? fmtPowerHours(smart.power_on_hours) : '—', 'power_on', 'pro-only']);
+    if (isNvme) {
+      smRows.push(['寿命剩余', smartOk && smart.life_pct != null ? fmtNum(smart.life_pct, 1) + '%' : '—', 'life', 'pro-only']);
+      smRows.push(['可用备用块', smartOk && smart.available_spare != null ? smart.available_spare + '%' : '—', 'available_spare', 'pro-only']);
+      smRows.push(['介质错误', smartOk && smart.media_errors != null ? String(smart.media_errors) : '—', 'media_errors', 'pro-only']);
+      smRows.push(['严重警告', smartOk && smart.critical_warning != null ? String(smart.critical_warning) : '—', 'critical_warning', 'pro-only']);
+      smRows.push(['不安全断电', smartOk && smart.unsafe_shutdowns != null ? String(smart.unsafe_shutdowns) : '—', 'unsafe_shutdowns', 'pro-only']);
+      smRows.push(['通电次数', smartOk && smart.power_cycles != null ? String(smart.power_cycles) : '—', 'power_cycles', 'pro-only']);
+      smRows.push(['主机读取量', smartOk && smart.host_read_bytes != null ? fmtBytes(smart.host_read_bytes) : '—', 'host_rw', 'pro-only']);
+      smRows.push(['主机写入量', smartOk && smart.host_write_bytes != null ? fmtBytes(smart.host_write_bytes) : '—', 'host_rw', 'pro-only']);
+    } else {
+      if (smartOk && smart.life_pct != null) {
+        smRows.push(['寿命剩余', fmtNum(smart.life_pct, 1) + '%', 'life', 'pro-only']);
+      }
+      smRows.push(['重映射扇区', smartOk && smart.reallocated != null ? String(smart.reallocated) : '—', 'reallocated', 'pro-only']);
+      smRows.push(['待映射扇区', smartOk && smart.pending != null ? String(smart.pending) : '—', 'pending', 'pro-only']);
+      smRows.push(['离线不可修正', smartOk && smart.offline_uncorrectable != null ? String(smart.offline_uncorrectable) : '—', 'offline_unc', 'pro-only']);
+      smRows.push(['报告不可修正', smartOk && smart.reported_uncorrectable != null ? String(smart.reported_uncorrectable) : '—', 'reported_unc', 'pro-only']);
+      smRows.push(['CRC 错误', smartOk && smart.crc_errors != null ? String(smart.crc_errors) : '—', 'crc', 'pro-only']);
+    }
+    if (!smartOk) {
+      smRows.push(['SMART 明细', '— · ' + smartWhy, 'smart_health', 'pro-only']);
+    }
+    return smRows;
+  }
+
+  function renderDrawerAlert(data) {
+    var ev = data.event || {};
+    var v = ruleVisual(ev.rule);
+    var ongoing = ev.status === 'ongoing';
+    var sev = ev.severity || 'warning';
+    var disp = dispositionOf(ev);
+    var dispLabel = DISPOSITION_LABELS[disp] || '待处理';
+    var subBits = ['告警', sevLabel(sev), ongoing ? '持续中' : '已恢复'];
+    if (ongoing && dispLabel) subBits.push(dispLabel);
+    setDrawerHead(v.cls, v.icon, ev.title || '告警', subBits.join(' · '));
+    var aNow = (state.snapshot && state.snapshot.ts) || Math.floor(Date.now() / 1000);
+    var peakPct = (ev.peak != null && ev.threshold != null && !isNaN(ev.peak) && !isNaN(ev.threshold) && Number(ev.threshold) > 0)
+      ? clamp(Number(ev.peak) / Number(ev.threshold) * 100, 0, 100) : null;
+    setDrawerBlock('drawerHero',
+      dheroHtml('峰值', v.icon, v.cls + (sev === 'critical' ? ' is-hot' : ''), fmtRuleVal(ev.peak, ev.unit), '', peakPct, ruleNameById(ev.rule)) +
+      dheroHtml('阈值', 'i-sliders', 'c-gray', fmtRuleVal(ev.threshold, ev.unit), '', null, '规则阈值'));
+    var lastMini = ongoing
+      ? dminiHtml('i-shield', disp === 'handled' ? 'c-ok' : (disp === 'watching' ? 'c-temp' : 'c-gray'), '处置', dispLabel, '',
+        disp === 'pending' ? '尚未处理'
+          : (disp === 'watching' ? '保留在待办中'
+            : (disp === 'handled' ? '不再提醒' : '条件已消失')))
+      : dminiHtml('i-shield', 'c-gray', '结束', ev.ended_at ? timeAgo(ev.ended_at, aNow) : '—', '', '条件已消失');
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-pulse', 'c-gray', '持续', fmtDurationShort(ev.duration_seconds), '', ongoing ? '仍在持续' : '') +
+      lastMini +
+      dminiHtml('i-alert', (sev === 'critical' || sev === 'severe') ? 'c-red' : 'c-temp', '严重程度', sevLabel(sev), '', '告警等级') +
+      dminiHtml('i-gear', 'c-gray', '规则', ruleNameById(ev.rule), '', '触发规则'));
+    var metaPairs = [
+      ['规则', ruleNameById(ev.rule)],
+      ['严重程度', sevLabel(sev)],
+    ];
+    if (ongoing) {
+      metaPairs.push(['处置状态', dispLabel]);
+      metaPairs.push(['提醒状态', ackStateLabel(ev)]);
+    }
+    metaPairs.push(
+      ['开始时间', fmtDateTime(ev.started_at)],
+      ['结束时间', ev.ended_at ? fmtDateTime(ev.ended_at) : '持续中'],
+      ['对象', alertObjectText(ev)],
+      ['详情', ev.detail || '—'],
+      ['采样来源', '告警规则与记录']
+    );
+    setHTML('drawerMeta', metaRows(metaPairs));
+    var ntfHtml = drawerAlertNotifyHtml(data.notify || null);
+    setDrawerBlock('drawerGroup', ntfHtml);
+    renderAlertDrawerContext(ev);
+    var related = rulePage(ev.rule);
+    var actions = '';
+    var ackLock = state.admin === false ? ' disabled title="只有管理员可以处置告警"' : '';
+    if (ev.id != null && ongoing) {
+      // 四态处置：标记已处理 / 持续关注 / 恢复提醒；稍后提醒不改变状态
+      if (disp === 'handled') {
+        actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>恢复提醒</button>';
+      } else if (disp === 'watching') {
+        actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
+        actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消长期关注</button>';
+      } else {
+        actions += '<button type="button" class="dbtn" data-alert-state="handled" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>标记已处理</button>';
+        actions += '<button type="button" class="dbtn" data-alert-state="watching" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>长期关注</button>';
+      }
+      actions += '<button type="button" class="dbtn" data-alert-snooze="30" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>稍后提醒 30 分钟</button>';
+      if (isSnoozed(ev)) {
+        actions += '<button type="button" class="dbtn" data-alert-state="cleared" data-alert-id="' + esc(ev.id) + '"' + ackLock + '>取消稍后提醒</button>';
+      }
+    }
+    if (state.currentPage !== 'alerts') {
+      actions += '<button type="button" class="dbtn' + (actions ? '' : ' primary') + '" data-drawer-go="alerts">查看告警页 ' +
+        '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    }
+    if (related && related !== state.currentPage) {
+      actions += '<button type="button" class="dbtn' + (actions ? '' : ' primary') + '" data-drawer-go="' + esc(related) + '">前往' +
+        esc(PAGE_TITLES[related] || '相关') + '页 <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    }
+    setDrawerActions(actions);
+    return;
+  }
+
+  function drawerAlertNotifyHtml(ntf) {
+    if (!(ntf && ((ntf.items && ntf.items.length) || (ntf.pending && ntf.pending.length)))) return '';
+    var ntfItems = ntf.items || [];
+    var ntfPend = ntf.pending || [];
+    var ntfOk = 0;
+    ntfItems.forEach(function (x) { if (x.ok) ntfOk += 1; });
+    var ntfFail = ntfItems.length - ntfOk;
+    var ntfBits = [];
+    if (ntfItems.length) ntfBits.push('已发送 ' + ntfOk + ' 条' + (ntfFail ? ' · 失败 ' + ntfFail + ' 次' : ''));
+    if (ntfPend.length) ntfBits.push('等待发送 ' + ntfPend.length + ' 条');
+    return '<div class="dsec"><span>外部通知</span><em>' + esc(ntfBits.join(' · ')) + '</em></div>' +
+      '<div class="dnotif">' + ntfItems.map(function (n) {
+        var ntfHead = (n.channel_label || notifyChannelLabel(n.channel)) +
+          (n.action_label ? ' · ' + n.action_label : '') +
+          (n.title ? ' · ' + n.title : '');
+        var ntfDetail = [];
+        if (n.subject) ntfDetail.push('对象：' + n.subject);
+        if (n.error) ntfDetail.push(n.error);
+        return '<div class="dnotif-row">' +
+          '<span class="dnotif-st ' + (n.ok ? 'is-ok' : 'is-fail') + '">' + (n.ok ? '已发送' : '发送失败') + '</span>' +
+          '<div class="dnotif-main"><b>' + esc(ntfHead) + '</b>' +
+          (ntfDetail.length ? '<span>' + esc(ntfDetail.join(' · ')) + '</span>' : '') + '</div>' +
+          '<span class="dnotif-time">' + esc(fmtDateTime(n.ts)) + '</span>' +
+          '</div>';
+      }).join('') + ntfPend.map(function (j) {
+        var when = j.next_attempt_at ? ('下次 ' + fmtDateTime(j.next_attempt_at)) : '排队中';
+        return '<div class="dnotif-row">' +
+          '<span class="dnotif-st is-wait">等待发送</span>' +
+          '<div class="dnotif-main"><b>' + esc(j.action_label || '通知') + '</b>' +
+          (j.last_error ? '<span>' + esc(j.last_error) + '</span>' : '') + '</div>' +
+          '<span class="dnotif-time">' + esc(when) + '</span>' +
+          '</div>';
+      }).join('') + '</div>';
+  }
+
+  function renderDrawerPort(data) {
+    var pt = data || {};
+    var pProto = String(pt.protocol || pt.proto || '').toUpperCase() || '—';
+    var pAddrs = pt.addresses || [];
+    var pOwner = portOwner(pt, null);
+    var pUsage = pt.usage || portCommonUsage(pt.port);
+    var pUsageNote = pt.usage_note || PORT_USAGE_NOTE;
+    var pCat = portCategory(pt);
+    var pOwnerHead = pOwner.kind === 'none' ? '未识别归属' : pOwner.label;
+    var pOwnerSub = pOwner.kind === 'container' ? '来自容器端口映射'
+      : (pOwner.kind === 'process' ? '来自系统进程表'
+        : (pOwner.kind === 'unit' ? '来自系统服务端口映射'
+          : (pOwner.kind === 'user' ? '来自连接表的系统账号' : '应用账号无权查看占用进程')));
+    var pProcSub;
+    if (pt.process) pProcSub = pt.pid != null ? ('PID ' + pt.pid) : '来自系统进程表';
+    else if (pt.pid != null) pProcSub = 'PID ' + pt.pid;
+    else if (pOwner.kind === 'container') pProcSub = '由容器 ' + pOwner.name + ' 的端口映射确定';
+    else if (pOwner.kind === 'unit') pProcSub = '由系统服务 ' + (pt.unit || pOwner.name) + ' 的端口映射确定';
+    else if (pOwner.kind === 'user') pProcSub = '系统账号 ' + pOwner.name + ' 的监听（应用账号无权查看进程名）';
+    else pProcSub = '应用账号无权查看占用进程';
+    if (pUsage === PORT_USAGE_UNKNOWN && pOwner.kind === 'none') pUsage = '未收录的端口，归属需查看占用进程';
+    setDrawerHead('c-gray', 'i-net', '端口 ' + pt.port, pProto + ' · ' + pCat.label + ' · ' + pOwnerHead);
+    var pAddrSum = pAddrs.length
+      ? (pAddrs.length > 1 ? (pAddrs[0] + ' 等 ' + pAddrs.length + ' 个地址') : pAddrs[0])
+      : '暂未获取地址';
+    var pOwnerIcon = 'i-server';
+    if (pOwner.kind === 'container') pOwnerIcon = procIconInfo(pOwner.name, 'container', containerImageOf(pOwner.name)).icon;
+    else if (pOwner.kind === 'unit' || pOwner.kind === 'user') pOwnerIcon = procIconInfo(pt.unit || pOwner.name, 'service').icon;
+    else if (pOwner.kind === 'process') pOwnerIcon = procIconInfo(pt.process || pOwner.name || '', 'process').icon;
+    setDrawerBlock('drawerHero',
+      dheroHtml('端口', 'i-net', 'c-net', pt.port != null ? String(pt.port) : '—', '', null, pProto + ' · ' + pCat.label) +
+      dheroHtml('监听地址', 'i-pin', 'c-gray', pAddrs.length ? String(pAddrs.length) : '—', pAddrs.length ? '个' : '', null, pAddrSum));
+    setDrawerBlock('drawerMini',
+      dminiHtml(pOwnerIcon, 'c-gray', '归属', pOwnerHead, '', pOwnerSub) +
+      dminiHtml('i-shield', 'c-gray', '系统账号', pt.user || (pt.uid != null ? 'UID ' + pt.uid : '—'), '',
+        pt.uid != null ? ('UID ' + pt.uid) : '暂未获取账号') +
+      dminiHtml('i-cpu', 'c-cpu', '使用进程', pt.process || (pOwner.kind === 'container' ? '容器端口映射'
+        : (pOwner.kind === 'unit' ? '系统服务端口映射' : '—')), '', pProcSub) +
+      dminiHtml('i-search', 'c-net', '常见用途', pUsage, '', pCat.label + ' · ' + pUsageNote));
+    var pAcc = pt.user
+      ? (pt.user + (pt.uid != null ? '（UID ' + pt.uid + '）' : ''))
+      : (pt.uid != null ? ('UID ' + pt.uid) : '—');
+    var pProc;
+    if (pt.process) pProc = pt.process + (pt.pid != null ? '（PID ' + pt.pid + '）' : '');
+    else if (pt.pid != null) pProc = 'PID ' + pt.pid;
+    else if (pOwner.kind === 'container') pProc = '容器端口映射（' + pOwner.name + '）';
+    else if (pOwner.kind === 'unit') pProc = '系统服务端口映射（' + (pt.unit || pOwner.name) + '）';
+    else if (pOwner.kind === 'user') pProc = '系统账号 ' + pOwner.name + ' 的监听';
+    else pProc = '—';
+    setHTML('drawerMeta', metaRows([
+      ['端口号', String(pt.port != null ? pt.port : '—')],
+      ['协议', pProto],
+      ['端口类别', pCat.label],
+      ['常见用途', pUsage + ' · ' + pUsageNote],
+      ['归属', pOwnerHead],
+      ['关联容器', pt.container || '—'],
+      ['systemd 单元', pt.unit || '—'],
+      ['系统账号', pAcc],
+      ['使用进程', pProc],
+      ['监听地址', pAddrs.length ? pAddrs.join('、') : '—'],
+      ['采样来源', '系统连接表、系统账号与 Docker 端口映射']
+    ]));
+    var pActs = '';
+    if (pt.container_id && pt.container) {
+      pActs += '<button type="button" class="dbtn" data-entity="' + esc(ent('container', pt.container_id)) +
+        '">查看容器 ' + esc(pt.container) + ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    }
+    if (pt.pid != null) {
+      pActs += '<button type="button" class="dbtn' + (pActs ? '' : ' primary') + '" data-entity="' + esc(ent('process', pt.pid)) +
+        '">查看进程 ' + esc(pt.process || ('PID ' + pt.pid)) + ' <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+    }
+    setDrawerActions(pActs);
+    return;
+  }
+
+  function renderDrawerIface(data) {
+    var ifc = data.iface || {};
+    var connected = !!ifc.connected;
+    var roleTxt = ifc.aggregate === false
+      ? ('从属 · ' + (ifc.master || '聚合接口'))
+      : ((ifc.slaves && ifc.slaves.length) ? ('聚合 · ' + ifc.slaves.length + ' 个成员') : '独立接口');
+    setDrawerHead('c-gray', 'i-net', ifc.name || '网卡', '网卡 · ' + (connected ? '已连接' : '未连接') + ' · ' + roleTxt);
+    var rxV = ifc.rx_mbps != null ? fmtRateNum(ifc.rx_mbps) : '—';
+    var txV = ifc.tx_mbps != null ? fmtRateNum(ifc.tx_mbps) : '—';
+    var errR = ifc.rx_errors != null ? ifc.rx_errors : null;
+    var errT = ifc.tx_errors != null ? ifc.tx_errors : null;
+    var dropR = ifc.rx_dropped != null ? ifc.rx_dropped : null;
+    var dropT = ifc.tx_dropped != null ? ifc.tx_dropped : null;
+    var errSum = (errR != null || errT != null) ? ((errR || 0) + (errT || 0)) : null;
+    var dropSum = (dropR != null || dropT != null) ? ((dropR || 0) + (dropT || 0)) : null;
+    var linkMBps = (ifc.speed_mbps != null && Number(ifc.speed_mbps) > 0) ? Number(ifc.speed_mbps) / 8 : null;
+    var rxPct = (linkMBps && ifc.rx_mbps != null && !isNaN(ifc.rx_mbps))
+      ? clamp(Number(ifc.rx_mbps) / linkMBps * 100, 0, 100) : null;
+    var txPct = (linkMBps && ifc.tx_mbps != null && !isNaN(ifc.tx_mbps))
+      ? clamp(Number(ifc.tx_mbps) / linkMBps * 100, 0, 100) : null;
+    var rxSub = rxPct != null ? ('占链路带宽 ' + fmtPct1(rxPct)) : (connected ? '当前速率' : '未连接');
+    var txSub = txPct != null ? ('占链路带宽 ' + fmtPct1(txPct)) : (connected ? '当前速率' : '未连接');
+    var errCls = (errSum != null && errSum > 0) ? 'c-red' : (errSum == null ? 'c-gray' : 'c-ok');
+    var dropCls = (dropSum != null && dropSum > 0) ? 'c-red' : (dropSum == null ? 'c-gray' : 'c-ok');
+    setDrawerBlock('drawerHero',
+      dheroHtml('下载', 'i-down', 'c-rx', rxV, rxV !== '—' ? 'MB/s' : '', rxPct, rxSub) +
+      dheroHtml('上传', 'i-up', 'c-tx', txV, txV !== '—' ? 'MB/s' : '', txPct, txSub));
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-down', 'c-rx', '自开机接收', ifc.rx_bytes != null ? fmtBytes(ifc.rx_bytes) : '—', '', '开机以来累计') +
+      dminiHtml('i-up', 'c-tx', '自开机发送', ifc.tx_bytes != null ? fmtBytes(ifc.tx_bytes) : '—', '', '开机以来累计') +
+      dminiHtml('i-alert', errCls, '错误', errSum != null ? String(errSum) : '—', '',
+        '接收 ' + (errR != null ? errR : '—') + ' · 发送 ' + (errT != null ? errT : '—')) +
+      dminiHtml('i-x', dropCls, '丢包', dropSum != null ? String(dropSum) : '—', '',
+        '接收 ' + (dropR != null ? dropR : '—') + ' · 发送 ' + (dropT != null ? dropT : '—')));
+    var stateTxt = ifc.state ? ('（' + ifc.state + '）') : '';
+    setHTML('drawerMeta', metaRows([
+      ['类型', '网卡'],
+      ['接口名称', ifc.name || '—'],
+      ['连接状态', (connected ? '已连接' : '未连接') + stateTxt],
+      ['链路速率', fmtLinkSpeed(ifc)],
+      ['MAC 地址', ifc.mac || '—'],
+      ['IPv4', ifc.ipv4 || '—'],
+      ['IPv6', ifc.ipv6 || '—'],
+      ['聚合口径', ifc.aggregate === false
+        ? ('从属成员口，不重复计入总速率与开机累计（主接口 ' + (ifc.master || '—') + '）')
+        : ((ifc.slaves && ifc.slaves.length) ? ('聚合接口，包含 ' + ifc.slaves.length + ' 个成员口') : '独立接口，直接计入聚合总览')],
+      ['成员接口', (ifc.slaves && ifc.slaves.length) ? ifc.slaves.join(' / ') : '—'],
+      ['Wi-Fi 信号', (ifc.wireless && ifc.signal_dbm != null) ? (fmtNum(ifc.signal_dbm, 0) + ' dBm') : '—'],
+      ['采样来源', '系统网络统计']
+    ]));
+    return;
+  }
+
+  function renderDrawerAccel(data, kind) {
+    var isGpuDr = kind === 'gpu';
+    var item = data.item || {};
+    var acc = data.accel || {};
+    var lbl = isGpuDr ? 'GPU' : 'NPU';
+    var subBits = [lbl + ' 设备', '#' + (item.index != null ? item.index : '—')];
+    if (item.pci) subBits.push(item.pci);
+    setDrawerHead('c-gray', isGpuDr ? 'i-gpu' : 'i-npu', item.model || lbl, subBits.join(' · '));
+    var busy = item.busy;
+    var metricTxt = item.busy_metric ? (ACCEL_METRICS[item.busy_metric] || '驱动上报') : '驱动未提供读数';
+    if (item.busy_estimated) metricTxt += '（估算）';
+    var ramI = item.ram || {};
+    var ramTxt = '—', ramSub = '当前驱动未提供读数';
+    if (ramI.used != null && ramI.total != null) {
+      ramTxt = fmtBytes(ramI.used) + ' / ' + fmtBytes(ramI.total);
+      ramSub = '已用 ' + fmtPct0(ramI.total > 0 ? ramI.used / ramI.total * 100 : null) + ' · 共 ' + fmtBytes(ramI.total);
+    } else if (ramI.used != null) {
+      ramTxt = fmtBytes(ramI.used);
+      ramSub = '已用（无总量）';
+    } else if (ramI.total != null) {
+      ramTxt = fmtBytes(ramI.total);
+      ramSub = '总量（已用读数不可用）';
+    }
+    var freqTxt = item.freq_mhz != null ? fmtNum(item.freq_mhz, 0) : '—';
+    var freqSub = item.freq_max_mhz != null
+      ? ('上限 ' + fmtNum(item.freq_max_mhz, 0) + ' MHz')
+      : (item.freq_mhz != null ? '驱动未上报上限' : '当前驱动未提供频率');
+    var pwrTxt = powerStateLabel(item.power_state || item.state);
+    var ramPct = (ramI.used != null && ramI.total != null && Number(ramI.total) > 0)
+      ? clamp(Number(ramI.used) / Number(ramI.total) * 100, 0, 100) : null;
+    var ramHero = splitBytes(ramI.used != null ? ramI.used : ramI.total);
+    var pwrCls = /活跃|自动/.test(pwrTxt) ? 'c-ok' : (/休眠|低功耗/.test(pwrTxt) ? 'c-temp' : 'c-gray');
+    var accelCls = isGpuDr ? 'c-gpu' : 'c-npu';
+    setDrawerBlock('drawerHero',
+      dheroHtml('利用率', isGpuDr ? 'i-gpu' : 'i-npu', accelCls, busy != null ? fmtNum(busy, 1) : '—', busy != null ? '%' : '',
+        busy != null ? Number(busy) : null, metricTxt) +
+      dheroHtml(isGpuDr ? '显存' : '内存', 'i-mem', 'c-mem', ramHero.num, ramHero.unit, ramPct, ramSub));
+    setDrawerBlock('drawerMini',
+      dminiHtml('i-temp', 'c-temp', '温度', item.temp_c != null ? fmtNum(item.temp_c, 1) : '—', item.temp_c != null ? '°C' : '',
+        item.temp_c != null
+          ? (coreTempOver(item.temp_c) ? ('超过阈值 ' + fmtNum(tempLimits().cpu.warn, 0) + '°C') : '来自温度传感器')
+          : '暂未获取温度',
+        coreTempOver(item.temp_c) ? 'is-hot' : '') +
+      dminiHtml('i-cpu', 'c-cpu', '频率', freqTxt, freqTxt !== '—' ? 'MHz' : '', freqSub) +
+      dminiHtml('i-box', 'c-gray', '设备数', String(acc.count != null ? acc.count : '—'), '', lbl) +
+      dminiHtml('i-shield', pwrCls, '状态', pwrTxt, '', '设备电源状态'));
+    setHTML('drawerMeta', metaRows([
+      ['类型', lbl + ' 设备'],
+      ['设备序号', item.index != null ? '#' + item.index : '—'],
+      ['型号', item.model || '—'],
+      ['驱动', item.driver || '—'],
+      ['PCI 地址', item.pci || '—'],
+      ['厂商', (item.vendor || '—') + (item.vendor_id ? ' · ' + item.vendor_id : '')],
+      ['设备 ID', item.device_id || '—'],
+      ['PCI ID', item.pci_id || '—'],
+      ['设备类型', item.device_type || '—'],
+      ['固件版本', item.fw_version || '—'],
+      ['利用率口径', metricTxt],
+      [isGpuDr ? '显存' : '内存', ramTxt],
+      ['温度', item.temp_c != null ? fmtTemp(item.temp_c) : '—'],
+      ['频率', item.freq_mhz != null
+        ? (fmtNum(item.freq_mhz, 0) + ' MHz' + (item.freq_max_mhz != null ? ' / 上限 ' + fmtNum(item.freq_max_mhz, 0) + ' MHz' : ''))
+        : '—'],
+      ['备注', (item.notes && item.notes.length) ? item.notes.join('；') : '—'],
+      ['采样来源', '系统设备信息']
+    ]));
+    return;
+  }
+
 
   // 告警抽屉上下文：同一天的其它告警（可点开跳转）
   function renderAlertDrawerContext(ev) {
@@ -15687,14 +16058,18 @@
   // （body.main-narrow → 导航折到第二行；body.main-tight → 收起机器信息与搜索文字）
   var MAIN_NARROW = 1200;
   var MAIN_TIGHT = 700;
+  var mainWidthLast = -1;
   function syncMainWidth() {
     var el = byId('appScroll');
     if (!el) return;
     var w = el.clientWidth;
-    document.body.classList.toggle('main-narrow', w <= MAIN_NARROW);
-    document.body.classList.toggle('main-tight', w <= MAIN_TIGHT);
-    // 顶栏布局变了，导航按钮的位置与宽度随之改变：指示块按新几何重算
-    refreshAllLenses();
+    if (w !== mainWidthLast) {
+      mainWidthLast = w;
+      document.body.classList.toggle('main-narrow', w <= MAIN_NARROW);
+      document.body.classList.toggle('main-tight', w <= MAIN_TIGHT);
+      // 顶栏布局变了，导航按钮的位置与宽度随之改变：指示块按新几何重算
+      refreshAllLenses();
+    }
     // 通知面板锚定在顶栏上：抽屉推挤 / 窗口缩放时跟着顶栏重算位置
     if (state.notifOpen) placeNotifPanel();
   }
@@ -15899,6 +16274,10 @@
       if (sc) sc.scrollTop = 0; else window.scrollTo(0, 0);
     }
     if (changed && ctx) renderPage(ctx, id);
+    if (changed) {
+      if (id === 'sensors' && ctx) renderCaps(ctx);
+      flushVisibleCharts();
+    }
     if (id === 'overview' && prev !== 'overview') noteOverviewViewed();
     requestAnimationFrame(function () {
       allLenses.forEach(function (l) { if (l && l !== navLens) l.refresh(); });
@@ -16144,6 +16523,11 @@
     setSettingsPane(pane || 'general');
     settingsOpen = true;
     settingsEl.hidden = false;
+    if (state.snapshot && !state.snapshot.loading) {
+      var ctx = snapCtx(state.snapshot);
+      renderCaps(ctx);
+      renderSettingsState();
+    }
     loadSettingsMeta();
     requestAnimationFrame(function () {
       settingsEl.classList.add('on');
@@ -16187,6 +16571,39 @@
 
   function initStaticInteractions() {
     initInfoPopover();
+    bindAnswerControls();
+    bindLenses();
+    bindModeControls();
+    bindShare();
+    bindHealthAndIssues();
+    bindMoreSheet();
+    finalizeLenses();
+    bindOverviewHints();
+    bindAlertTrendHover();
+    bindHeatmap();
+    bindHeatScroll();
+    bindPickPops();
+    bindAlertFiltersAndExport();
+    bindNotificationCenter();
+    bindBrandHome();
+    bindStaticDelegation();
+    bindMobileTabs();
+    bindPalette();
+    bindGlobalKeys();
+    bindDrawer();
+    bindSettingsEntry();
+    bindSettingsControls();
+    bindSettingsRules();
+    bindAlertModal();
+    bindDialog();
+    bindFirstRun();
+    bindTour();
+    bindVisibility();
+    bindStorageSync();
+    bindPopState();
+  }
+
+  function bindAnswerControls() {
     var ansReasonsBtn = byId('answerReasonsBtn');
     if (ansReasonsBtn) ansReasonsBtn.addEventListener('click', function () {
       state.answerOpen = !state.answerOpen;
@@ -16208,6 +16625,9 @@
     if (conclScrim) conclScrim.addEventListener('click', closeConclModal);
     var undoBtn = byId('undoBtn');
     if (undoBtn) undoBtn.addEventListener('click', runUndo);
+  }
+
+  function bindLenses() {
     navLens = initLens(byId('mainNav'), function (btn) { showPage(btn.dataset.page); });
     rangeLens = initLens(byId('rangeSeg'), function (btn) { selectRange(btn.dataset.range); });
     trendTabsLens = initLens(byId('trendTabs'), function (btn) { applyOvTrend(btn.dataset.ovtrend); });
@@ -16225,6 +16645,9 @@
       var sml = initLens(storageModeSeg, function (btn) { setStorageMode(btn.dataset.smode); });
       if (sml) storageModeLenses.storageModeSeg = sml;
     }
+  }
+
+  function bindModeControls() {
     var settingsModeSeg = byId('setStorageMode');
     if (settingsModeSeg) {
       settingsModeSeg.addEventListener('click', function (e) {
@@ -16233,6 +16656,31 @@
         setStorageMode(btn.dataset.smode);
       });
     }
+
+    // 提醒模式：安静（默认）/ 标准（统一分段控件，不再使用滑动镜头）
+    var profileGroup = byId('setProfile');
+    if (profileGroup) {
+      profileGroup.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
+        if (!btn || !profileGroup.contains(btn) || btn.disabled) return;
+        var p = btn.dataset.profile === 'standard' ? 'standard' : 'quiet';
+        if (state.admin === false) {
+          showFlash('需要管理员权限才能修改设置');
+          renderSettingsState();
+          return;
+        }
+        if ((currentSettings().alert_profile || 'quiet') === p) return;
+        putSettings({ alert_profile: p }).then(function () {
+          showFlash(p === 'quiet' ? '已切换到安静模式：磁盘写入与网络流量默认仅记录' : '已切换到标准模式：所有规则默认主动提醒');
+          loadRulesMeta();
+        }).catch(function (err) {
+          showFlash((err && err.message) || '保存失败');
+        });
+      });
+    }
+  }
+
+  function bindShare() {
     // 截图与分享：统一入口 + 状态图 / 页面截图页签 + 隐藏敏感信息开关
     shareEl = byId('shareModal');
     shareLens = initLens(byId('shareTabs'), function (btn) { setShareTab(btn.dataset.share); });
@@ -16272,6 +16720,9 @@
     if (shareCopySummaryEl) shareCopySummaryEl.addEventListener('click', function () {
       copySummaryWith(shareCopySummaryEl);
     });
+  }
+
+  function bindHealthAndIssues() {
     // 一键体检弹层（0.4.0）
     healthEl = byId('healthModal');
     var healthBtnEl = byId('healthBtn');
@@ -16302,7 +16753,7 @@
       var win = null;
       try { win = window.open(href, '_blank', 'noopener'); } catch (err) { win = null; }
       if (win) {
-        try { win.opener = null; } catch (err2) {}
+        try { win.opener = null; } catch (openerErr) {}
         return;
       }
       copyText(href).then(function () {
@@ -16311,6 +16762,9 @@
         showFlash('新窗口被拦截，请手动访问：' + href);
       });
     });
+  }
+
+  function bindMoreSheet() {
     // 移动端「更多」页面网格
     moreEl = byId('moreSheet');
     var moreCloseEl = byId('moreClose');
@@ -16337,27 +16791,9 @@
         else if (act === 'health') openHealthCheck();
       }
     });
-    // 提醒模式：安静（默认）/ 标准（统一分段控件，不再使用滑动镜头）
-    var profileGroup = byId('setProfile');
-    if (profileGroup) {
-      profileGroup.addEventListener('click', function (e) {
-        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
-        if (!btn || !profileGroup.contains(btn) || btn.disabled) return;
-        var p = btn.dataset.profile === 'standard' ? 'standard' : 'quiet';
-        if (state.admin === false) {
-          showFlash('需要管理员权限才能修改设置');
-          renderSettingsState();
-          return;
-        }
-        if ((currentSettings().alert_profile || 'quiet') === p) return;
-        putSettings({ alert_profile: p }).then(function () {
-          showFlash(p === 'quiet' ? '已切换到安静模式：磁盘写入与网络流量默认仅记录' : '已切换到标准模式：所有规则默认主动提醒');
-          loadRulesMeta();
-        }).catch(function (err) {
-          showFlash((err && err.message) || '保存失败');
-        });
-      });
-    }
+  }
+
+  function finalizeLenses() {
     allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, shareLens].filter(Boolean);
     syncRangeControls(false);
     if (alertRangeLens) {
@@ -16368,7 +16804,9 @@
       syncDrawerModal();
       allLenses.forEach(function (l) { if (l) l.refresh(); });
     });
+  }
 
+  function bindOverviewHints() {
     // 此刻圆环：悬停 / 聚焦时凸显对应分段，并标记图例对应行
     var nowGridEl = byId('nowGrid');
     if (nowGridEl) {
@@ -16396,7 +16834,9 @@
         l.addEventListener('pointerleave', function () { stackHover(null); });
       });
     }
+  }
 
+  function bindAlertTrendHover() {
     // 每日分布柱悬停提示
     alertTrendTipEl = byId('alertTrendTip');
     var trendBarsEl = byId('alertTrendBars');
@@ -16434,40 +16874,13 @@
         showAlertTrendTip(bar, e);
       });
     }
+  }
 
+  function bindHeatmap() {
     // 热力图悬停提示
     heatTipEl = byId('heatTip');
     var heatGrid = byId('heatGrid');
-    var heatScroll = byId('heatScroll');
     if (heatGrid) {
-      var heatCellOf = function (target) {
-        return target && target.closest ? target.closest('.gh-cell[data-date]') : null;
-      };
-      var heatCells = function () {
-        var list = Array.prototype.slice.call(heatGrid.querySelectorAll('.gh-cell[data-date]'));
-        // DOM 按行语义排列，方向键逻辑仍按日期顺序索引
-        list.sort(function (a, b) { return Number(a.dataset.idx) - Number(b.dataset.idx); });
-        return list;
-      };
-      var moveHeatFocus = function (cells, idx) {
-        if (idx < 0 || idx >= cells.length) return;
-        cells.forEach(function (c, i) { c.tabIndex = i === idx ? 0 : -1; });
-        cells[idx].focus();
-      };
-      // 焦点环是否仍有理由停留：固定提示 / 指针在网格内 / 键盘焦点可见
-      var heatRingHeld = function () {
-        if (heatPinned) return true;
-        if (heatFx && heatFx.pointerIn) return true;
-        var ae = document.activeElement;
-        if (ae && heatGrid.contains(ae)) {
-          try { return ae.matches(':focus-visible'); } catch (err) { return true; }
-        }
-        return false;
-      };
-      var heatFxRelease = function () {
-        if (heatRingHeld()) return;
-        heatFxHide();
-      };
       var toggleHeatPin = function (cell) {
         if (!cell) return;
         if (heatPinned === cell) {
@@ -16558,45 +16971,7 @@
       heatGrid.addEventListener('keydown', function (e) {
         var cell = heatCellOf(e.target);
         if (!cell) return;
-        var cells = heatCells();
-        var idx = cells.indexOf(cell);
-        if (idx < 0) return;
-        var next = -1;
-        if (e.key === 'ArrowRight') next = idx + 7;
-        else if (e.key === 'ArrowLeft') next = idx - 7;
-        else if (e.key === 'ArrowDown') next = idx + 1;
-        else if (e.key === 'ArrowUp') next = idx - 1;
-        else if (e.key === 'Home') next = 0;
-        else if (e.key === 'End') next = cells.length - 1;
-        else if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          var keyCnt = Number(cell.dataset.count) || 0;
-          heatFxTarget(cell);
-          heatFxPulse();
-          if (keyCnt > 0) {
-            heatPinned = null;
-            heatFxSetLocked(false);
-            hideHeatTip(true);
-            openHeatDay(cell.dataset.date, keyCnt);
-          } else {
-            toggleHeatPin(cell);
-          }
-          return;
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          var wasLocked = !!heatPinned;
-          heatPinned = null;
-          heatFxSetLocked(false);
-          hideHeatTip(true);
-          if (wasLocked) heatFxTarget(cell);
-          heatFxRelease();
-          return;
-        }
-        if (next >= 0) {
-          e.preventDefault();
-          moveHeatFocus(cells, next);
-        }
+        handleHeatmapKey(e, cell, toggleHeatPin);
       });
       document.addEventListener('click', function (e) {
         if (!heatPinned) return;
@@ -16607,6 +16982,88 @@
         heatFxRelease();
       });
     }
+  }
+
+  function heatCellOf(target) {
+    return target && target.closest ? target.closest('.gh-cell[data-date]') : null;
+  }
+
+  function heatCells() {
+    var grid = byId('heatGrid');
+    if (!grid) return [];
+    var list = Array.prototype.slice.call(grid.querySelectorAll('.gh-cell[data-date]'));
+    // DOM 按行语义排列，方向键逻辑仍按日期顺序索引
+    list.sort(function (a, b) { return Number(a.dataset.idx) - Number(b.dataset.idx); });
+    return list;
+  }
+
+  function moveHeatFocus(cells, idx) {
+    if (idx < 0 || idx >= cells.length) return;
+    cells.forEach(function (c, i) { c.tabIndex = i === idx ? 0 : -1; });
+    cells[idx].focus();
+  }
+
+  // 焦点环是否仍有理由停留：固定提示 / 指针在网格内 / 键盘焦点可见
+  function heatRingHeld() {
+    if (heatPinned) return true;
+    if (heatFx && heatFx.pointerIn) return true;
+    var ae = document.activeElement;
+    var grid = byId('heatGrid');
+    if (ae && grid && grid.contains(ae)) {
+      try { return ae.matches(':focus-visible'); } catch (err) { return true; }
+    }
+    return false;
+  }
+
+  function heatFxRelease() {
+    if (heatRingHeld()) return;
+    heatFxHide();
+  }
+
+  function handleHeatmapKey(e, cell, toggleHeatPin) {
+    var cells = heatCells();
+    var idx = cells.indexOf(cell);
+    if (idx < 0) return;
+    var next = -1;
+    if (e.key === 'ArrowRight') next = idx + 7;
+    else if (e.key === 'ArrowLeft') next = idx - 7;
+    else if (e.key === 'ArrowDown') next = idx + 1;
+    else if (e.key === 'ArrowUp') next = idx - 1;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = cells.length - 1;
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      var keyCnt = Number(cell.dataset.count) || 0;
+      heatFxTarget(cell);
+      heatFxPulse();
+      if (keyCnt > 0) {
+        heatPinned = null;
+        heatFxSetLocked(false);
+        hideHeatTip(true);
+        openHeatDay(cell.dataset.date, keyCnt);
+      } else {
+        toggleHeatPin(cell);
+      }
+      return;
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      var wasLocked = !!heatPinned;
+      heatPinned = null;
+      heatFxSetLocked(false);
+      hideHeatTip(true);
+      if (wasLocked) heatFxTarget(cell);
+      heatFxRelease();
+      return;
+    }
+    if (next >= 0) {
+      e.preventDefault();
+      moveHeatFocus(cells, next);
+    }
+  }
+
+  function bindHeatScroll() {
+    var heatScroll = byId('heatScroll');
     if (heatScroll) heatScroll.addEventListener('scroll', function () {
       if (heatPinned && heatPinned.isConnected) {
         showHeatTip(heatPinned, null);
@@ -16616,7 +17073,9 @@
       heatFxSetLocked(false);
       hideHeatTip(true);
     });
+  }
 
+  function bindPickPops() {
     // 自绘选择器：日历年份 / 记录年份 / 记录月份（浮层卡 + 键盘 ↑↓/Enter/Esc + 焦点归还）
     var heatYearBtn = byId('heatYearBtn');
     if (heatYearBtn) {
@@ -16688,7 +17147,9 @@
         if (cur) { e.preventDefault(); cur.click(); }
       }
     });
+  }
 
+  function bindAlertFiltersAndExport() {
     // 告警记录筛选：类别芯片 + 年月 + 清除
     var afGroup = byId('alertFilters');
     if (afGroup) {
@@ -16761,7 +17222,9 @@
         });
       });
     });
+  }
 
+  function bindNotificationCenter() {
     // 通知中心
     notifEl = byId('notifPanel');
     var notifScrim = byId('notifScrim');
@@ -16780,651 +17243,733 @@
       else openNotifPanel();
     });
     updateBellUnread(state.unreadCount);
+  }
 
+  function bindBrandHome() {
     // 品牌回到概览
     var brand = byId('brandHome');
     if (brand) brand.addEventListener('click', function (e) { e.preventDefault(); showPage('overview'); });
+  }
 
-    // 页面 / 实体 / 设置入口（动态内容用事件委托）
-    document.addEventListener('click', function (e) {
-      var t = e.target;
-      if (!t || !t.closest) return;
-      var palGo = t.closest('[data-palette-go]');
-      if (palGo) {
-        e.preventDefault();
-        closePalette();
-        var palPage = palGo.dataset.paletteGo;
-        if (PAGES.indexOf(palPage) !== -1) showPage(palPage);
-        return;
-      }
-      var palSet = t.closest('[data-palette-settings]');
-      if (palSet) {
-        e.preventDefault();
-        closePalette();
-        openSettings('general');
-        return;
-      }
-      var infoEl = t.closest(POP_SELECTOR);
-      if (infoEl) {
-        e.preventDefault();
-        if (popPinned && popTrigger === infoEl) closePop(true);
-        else openPopFor(infoEl, true);
-        return;
-      }
-      if (popEl && popEl.classList.contains('on')) closePop(true);
-      var emptyAct = t.closest('[data-empty-act]');
-      if (emptyAct) {
-        e.preventDefault();
-        var act = emptyAct.dataset.emptyAct;
-        if (act === 'calendar') scrollToId('heatTitle');
-        else if (act === 'rules') scrollToId('rulesTitle');
-        else if (act === 'clear') clearAlertFilter();
-        else if (act === 'retry-alerts') loadAlerts({ page: state.alertPage, limit: state.alertPageSize });
-        else if (act === 'retry-heat') loadHeatmap(state.heatmapYear || null, true);
-        return;
-      }
-      var retryHistoryEl = t.closest('[data-retry-history]');
-      if (retryHistoryEl) {
-        e.preventDefault();
-        loadHistory(state.historyRange);
-        return;
-      }
-      var notifRetryEl = t.closest('[data-notif-retry]');
-      if (notifRetryEl) {
-        e.preventDefault();
-        e.stopPropagation();
-        loadNotifications(true);
-        return;
-      }
-      var notifReadEl = t.closest('[data-notif-read]');
-      if (notifReadEl) {
-        e.preventDefault();
-        e.stopPropagation();
-        markNotificationsRead([notifReadEl.dataset.notifRead]);
-        return;
-      }
-      var alertStateEl = t.closest('[data-alert-state]');
-      if (alertStateEl) {
-        e.preventDefault();
-        if (alertStateEl.disabled) return;
-        setAlertState(Number(alertStateEl.dataset.alertId), alertStateEl.dataset.alertState);
-        return;
-      }
-      var alertSnoozeEl = t.closest('[data-alert-snooze]');
-      if (alertSnoozeEl) {
-        e.preventDefault();
-        if (alertSnoozeEl.disabled) return;
-        setAlertState(Number(alertSnoozeEl.dataset.alertId), 'snoozed',
-          { minutes: Number(alertSnoozeEl.dataset.alertSnooze) || 30 });
-        return;
-      }
-      var dialogConfirm = t.closest('[data-dialog-confirm]');
-      if (dialogConfirm) {
-        e.preventDefault();
-        var fn = confirmAction;
-        closeDialog();
-        if (fn) fn();
-        return;
-      }
-      var dialogCancel = t.closest('[data-dialog-cancel]');
-      if (dialogCancel) {
-        e.preventDefault();
-        closeDialog();
-        return;
-      }
-      var heatDayItem = t.closest('[data-alert-ev]');
-      if (heatDayItem) {
-        e.preventDefault();
-        var evId = heatDayItem.dataset.alertEv;
-        closeDialog();
-        if (evId) openEntity(ent('alert', evId));
-        return;
-      }
-      var ruleSwitch = t.closest('[data-rule-enabled]');
-      if (ruleSwitch) {
-        e.preventDefault();
-        if (ruleSwitch.disabled || state.admin === false) {
-          showFlash('需要管理员权限才能修改规则');
-          return;
-        }
-        var on = !ruleSwitch.classList.contains('on');
-        var rcard = ruleSwitch.closest('.rulecard');
-        var rrule = rcard ? ruleById(rcard.dataset.rule) : null;
-        setRuleSwitchState(rcard, on);
-        if (rrule && rcard) {
-          if (!on) {
-            // 停用规则与提醒方式「停用」是同一状态，保持两个控件一致
-            setRuleEnumSelection(rcard, 'mode', 'off');
-          } else {
-            var modeGrp = $('[data-rule-enum="mode"]', rcard);
-            var modeOn = modeGrp ? modeGrp.querySelector('.rseg-btn.on') : null;
-            if (modeOn && modeOn.getAttribute('data-rule-enum-val') === 'off') {
-              var defMode = (rrule.defaults && rrule.defaults.mode) || 'call';
-              setRuleEnumSelection(rcard, 'mode', defMode);
-            }
-          }
-          refreshRuleCard(rrule, rcard);
-        }
-        updateRulesStatus();
-        scheduleRulesSave(0);
-        return;
-      }
-      var dataRetry = t.closest('[data-data-retry]');
-      if (dataRetry) {
-        e.preventDefault();
-        loadDataStats(true);
-        return;
-      }
-      var notifyRetry = t.closest('[data-notify-retry]');
-      if (notifyRetry) {
-        e.preventDefault();
-        state.notify = null;
-        state.notifyError = '';
-        state.notifyDraft = null;
-        state.notifyDirty = false;
-        loadNotify(true);
-        return;
-      }
-      var notifyDdTrigger = t.closest('[data-notify-dd-trigger]');
-      if (notifyDdTrigger) {
-        e.preventDefault();
-        var ddKind = notifyDdTrigger.dataset.notifyDdTrigger;
-        openPickPop(notifyDdTrigger, ddKind === 'preset' ? notifyPresetPopHtml : notifySecurityPopHtml, function (val) {
-          if (ddKind === 'preset') {
-            applyEmailPreset(val);
-            return;
-          }
-          applyFormToDraft();
-          var dd = notifyDraft();
-          if (!dd.channels.email) dd.channels.email = {};
-          dd.channels.email.security = val === 'starttls' ? 'starttls' : 'ssl';
-          markNotifyDirty();
-          renderNotify(true);
-          saveNotify();
-        }, { className: 'dd-pop dd-pop-left' });
-        return;
-      }
-      var notifySev = t.closest('[data-notify-sev]');
-      if (notifySev) {
-        e.preventDefault();
-        if (notifySev.disabled) return;
-        var ngrp = notifySev.closest('#notifySev');
-        if (ngrp) {
-          $$('.rseg-btn', ngrp).forEach(function (b) {
-            var on = b === notifySev;
-            b.classList.toggle('on', on);
-            b.setAttribute('aria-checked', on ? 'true' : 'false');
-          });
-        }
-        applyFormToDraft();
-        markNotifyDirty();
-        saveNotify();
-        return;
-      }
-      var notifyEnabled = t.closest('[data-notify-enabled]');
-      if (notifyEnabled) {
-        e.preventDefault();
-        if (notifyEnabled.disabled) return;
-        var chOn = !notifyEnabled.classList.contains('on');
-        notifyEnabled.classList.toggle('on', chOn);
-        notifyEnabled.setAttribute('aria-checked', chOn ? 'true' : 'false');
-        var ncard = notifyEnabled.closest('.ncard');
-        if (ncard) ncard.classList.toggle('is-off', !chOn);
-        applyFormToDraft();
-        markNotifyDirty();
-        saveNotify({ rollback: true });
-        return;
-      }
-      var notifyRecovered = t.closest('[data-notify-recovered]');
-      if (notifyRecovered) {
-        e.preventDefault();
-        if (notifyRecovered.disabled) return;
-        var recOn = !notifyRecovered.classList.contains('on');
-        notifyRecovered.classList.toggle('on', recOn);
-        notifyRecovered.setAttribute('aria-checked', recOn ? 'true' : 'false');
-        applyFormToDraft();
-        markNotifyDirty();
-        saveNotify();
-        return;
-      }
-      var feishuAuthStart = t.closest('[data-feishu-auth-start]');
-      if (feishuAuthStart) {
-        e.preventDefault();
-        if (feishuAuthStart.disabled) return;
-        startFeishuAuth();
-        return;
-      }
-      var feishuAuthCopy = t.closest('[data-feishu-auth-copy]');
-      if (feishuAuthCopy) {
-        e.preventDefault();
-        var faCur = state.feishuAuth || {};
-        if (faCur.verification_uri_complete) {
-          copyText(faCur.verification_uri_complete).then(function () {
-            showFlash('授权链接已复制');
-          }).catch(function () {
-            showFlash('复制失败，请点「打开飞书授权页」或手动复制链接');
-          });
-        }
-        return;
-      }
-      var feishuAuthCancel = t.closest('[data-feishu-auth-cancel]');
-      if (feishuAuthCancel) {
-        e.preventDefault();
-        cancelFeishuAuth();
-        return;
-      }
-      var notifyTestBtn = t.closest('[data-notify-test]');
-      if (notifyTestBtn) {
-        e.preventDefault();
-        if (notifyTestBtn.disabled) return;
-        testNotify(notifyTestBtn, notifyTestBtn.dataset.notifyTest);
-        return;
-      }
-      var notifyClearBtn = t.closest('[data-notify-clear-secret]');
-      if (notifyClearBtn) {
-        e.preventDefault();
-        if (notifyClearBtn.disabled) return;
-        clearNotifySecret(notifyClearBtn.dataset.notifyClearSecret);
-        return;
-      }
-      var notifyLogBtn = t.closest('[data-notify-log-refresh]');
-      if (notifyLogBtn) {
-        e.preventDefault();
-        loadNotifyLog(true);
-        return;
-      }
-      var notifyLogPageBtn = t.closest('[data-notify-log-page]');
-      if (notifyLogPageBtn) {
-        e.preventDefault();
-        if (notifyLogPageBtn.disabled) return;
-        var lgNow = state.notifyLog || {};
-        var totalNow = Number(lgNow.total || 0);
-        var pagesNow = Math.max(1, Math.ceil(totalNow / NOTIFY_LOG_PAGE));
-        var curPage = Math.max(1, Number(state.notifyLogPage) || 1);
-        var nextPage = curPage + (notifyLogPageBtn.dataset.notifyLogPage === 'prev' ? -1 : 1);
-        nextPage = Math.max(1, Math.min(pagesNow, nextPage));
-        if (nextPage === curPage) return;
-        state.notifyLogPage = nextPage;
-        loadNotifyLog(true);
-        return;
-      }
-      var notifyLogCh = t.closest('[data-notify-log-channel]');
-      if (notifyLogCh) {
-        e.preventDefault();
-        var chVal = notifyLogCh.dataset.notifyLogChannel || 'all';
-        if ((state.notifyLogChannel || 'all') === chVal) return;
-        state.notifyLogChannel = chVal;
-        state.notifyLogPage = 1;
-        loadNotifyLog(true);
-        return;
-      }
-      var notifyLogRes = t.closest('[data-notify-log-result]');
-      if (notifyLogRes) {
-        e.preventDefault();
-        var resVal = notifyLogRes.dataset.notifyLogResult || 'all';
-        if ((state.notifyLogResult || 'all') === resVal) return;
-        state.notifyLogResult = resVal;
-        state.notifyLogPage = 1;
-        loadNotifyLog(true);
-        return;
-      }
-      var notifyLogClear = t.closest('[data-notify-log-clear-filter]');
-      if (notifyLogClear) {
-        e.preventDefault();
-        state.notifyLogChannel = 'all';
-        state.notifyLogResult = 'all';
-        state.notifyLogPage = 1;
-        loadNotifyLog(true);
-        return;
-      }
-      var notifyLogEv = t.closest('[data-notify-log-event]');
-      if (notifyLogEv) {
-        e.preventDefault();
-        var lgEvId = notifyLogEv.dataset.notifyLogEvent;
-        if (lgEvId) {
-          if (settingsOpen) closeSettings(true);
-          openEntity(ent('alert', lgEvId));
-        }
-        return;
-      }
-      var clearBtn = t.closest('[data-clear]');
-      if (clearBtn) {
-        e.preventDefault();
-        if (clearBtn.disabled) return;
-        openClearConfirm(clearBtn.dataset.clear);
-        return;
-      }
-      var permBtn = t.closest('[data-perm-info]');
-      if (permBtn) {
-        e.preventDefault();
-        openPermInfo();
-        return;
-      }
-      var aliasEditEl = t.closest('[data-alias-edit]');
-      if (aliasEditEl) {
-        e.preventDefault();
-        if (aliasEditEl.disabled) return;
-        var ap = parseEntityKey(aliasEditEl.dataset.aliasEdit);
-        if (ap) openAliasDialog(ap.kind, ap.id, entityCurrentName(ap.kind, ap.id));
-        return;
-      }
-      var watchToggleEl = t.closest('[data-watch-toggle]');
-      if (watchToggleEl) {
-        e.preventDefault();
-        if (watchToggleEl.disabled) return;
-        var wp = parseEntityKey(watchToggleEl.dataset.watchToggle);
-        if (wp) toggleEntityWatch(wp.kind, wp.id);
-        return;
-      }
-      var containerLogsBtn = t.closest('[data-container-logs]');
-      if (containerLogsBtn) {
-        e.preventDefault();
-        if (containerLogsBtn.disabled) return;
-        loadContainerLogs(containerLogsBtn.dataset.containerLogs, 100);
-        return;
-      }
-      var catalogRetry = t.closest('[data-catalog-retry]');
-      if (catalogRetry) {
-        e.preventDefault();
-        loadCatalog(true);
-        return;
-      }
-      var replayRetry = t.closest('[data-replay-retry]');
-      if (replayRetry) {
-        e.preventDefault();
-        loadReplay(state.replayPeriod, true);
-        return;
-      }
-      var profileRetry = t.closest('[data-profile-retry]');
-      if (profileRetry) {
-        e.preventDefault();
-        loadProfile(true);
-        return;
-      }
-      var replayPeriodBtn = t.closest('[data-replay-period]');
-      if (replayPeriodBtn) {
-        e.preventDefault();
-        var rp = replayPeriodBtn.dataset.replayPeriod || '24h';
-        if (rp === state.replayPeriod) return;
-        state.replayPeriod = rp;
-        state.replayShowAll = false;
-        state.replay = null;
-        state.replayError = '';
-        renderBaseline();
-        loadReplay(rp, true);
-        return;
-      }
-      var baselineShowAll = t.closest('[data-baseline-showall]');
-      if (baselineShowAll) {
-        e.preventDefault();
-        state.replayShowAll = !state.replayShowAll;
-        renderBaseline();
-        var basBody = byId('baselineBody');
-        var basToggle = basBody ? basBody.querySelector('[data-baseline-showall]') : null;
-        if (basToggle) {
-          // 展开 / 收起后重新渲染会替换按钮节点，焦点落回新按钮避免键盘用户丢失位置
-          if (basToggle.scrollIntoView) basToggle.scrollIntoView({ block: 'nearest' });
-          basToggle.focus({ preventScroll: true });
-        }
-        return;
-      }
-      var baselineMetricBtn = t.closest('[data-baseline-metric]');
-      if (baselineMetricBtn) {
-        e.preventDefault();
-        var bm = baselineMetricBtn.dataset.baselineMetric || 'cpu';
-        if (bm === state.baselineMetric) return;
-        state.baselineMetric = bm;
-        renderBaseline();
-        return;
-      }
-      var baselineMark = t.closest('[data-baseline-ev]');
-      if (baselineMark) {
-        e.preventDefault();
-        focusBaselineEvent(baselineMark.dataset.baselineEv);
-        return;
-      }
-      var healthRetry = t.closest('[data-health-retry]');
-      if (healthRetry) {
-        e.preventDefault();
-        loadHealthCheck();
-        return;
-      }
-      var healthGo = t.closest('[data-health-go]');
-      if (healthGo) {
-        e.preventDefault();
-        var hPage = healthGo.dataset.healthGo;
-        closeHealthCheck();
-        if (PAGES.indexOf(hPage) !== -1) showPage(hPage);
-        return;
-      }
-      var healthSettings = t.closest('[data-health-settings]');
-      if (healthSettings) {
-        e.preventDefault();
-        var hPane = healthSettings.dataset.healthSettings;
-        closeHealthCheck();
-        openSettings(hPane || 'general');
-        return;
-      }
-      var apBtn = t.closest('[data-alert-page]');
-      if (apBtn) {
-        e.preventDefault();
-        if (apBtn.disabled) return;
-        var wantPage = Number(apBtn.dataset.alertPage);
-        if (wantPage && wantPage !== state.alertPage) loadAlerts({ page: wantPage, limit: state.alertPageSize });
-        return;
-      }
-      var drawerGo = t.closest('[data-drawer-go]');
-      if (drawerGo) {
-        e.preventDefault();
-        var dest = drawerGo.dataset.drawerGo;
-        closeDrawer();
-        if (PAGES.indexOf(dest) !== -1) showPage(dest);
-        return;
-      }
-      var goneClose = t.closest('[data-drawer-close-gone]');
-      if (goneClose) {
-        e.preventDefault();
-        closeDrawer();
-        return;
-      }
-      var jumpEl = t.closest('[data-jump-pool]');
-      if (jumpEl) {
-        e.preventDefault();
-        jumpToPool(jumpEl.dataset.jumpPool);
-        return;
-      }
-      var ansGo = t.closest('[data-answer-go]');
-      if (ansGo) {
-        e.preventDefault();
-        var destPage = ansGo.dataset.answerGo;
-        if (state.conclOpen) closeConclModal();
-        if (PAGES.indexOf(destPage) !== -1) showPage(destPage);
-        if (ansGo.dataset.answerTab) switchBoxTab(ansGo.dataset.answerTab);
-        if (ansGo.dataset.answerAnchor) setTimeout(function () { scrollToId(ansGo.dataset.answerAnchor); }, 60);
-        return;
-      }
-      var ansSvc = t.closest('[data-answer-svc]');
-      if (ansSvc) {
-        e.preventDefault();
-        if (ansSvc.dataset.answerSvc) openEntity(ent('service', ansSvc.dataset.answerSvc));
-        return;
-      }
-      var netBoxToggle = t.closest('[data-netbox-toggle]');
-      if (netBoxToggle) {
-        e.preventDefault();
-        toggleNetBoxGroup(netBoxToggle.dataset.netboxToggle);
-        return;
-      }
-      var procToggle = t.closest('[data-proc-toggle]');
-      if (procToggle) {
-        e.preventDefault();
-        toggleProcGroup(procToggle.dataset.procToggle);
-        return;
-      }
-      var procRetry = t.closest('[data-proc-retry]');
-      if (procRetry) {
-        e.preventDefault();
-        loadProcesses(true);
-        return;
-      }
-      var procExpand = t.closest('[data-proc-expand]');
-      if (procExpand) {
-        e.preventDefault();
-        toggleProcExpandAll();
-        return;
-      }
-      var entEl = t.closest('[data-entity]');
-      if (entEl) {
-        var v = entEl.dataset.entity;
-        if (v) {
-          e.preventDefault();
-          if (state.healthOpen) closeHealthCheck();
-          if (state.conclOpen) closeConclModal();
-          openEntity(v);
-          return;
-        }
-      }
-      var portToggleEl = t.closest('[data-port-toggle]');
-      if (portToggleEl) {
-        e.preventDefault();
-        portChipsExpanded = !portChipsExpanded;
-        if (state.snapshot && !state.snapshot.loading) renderContainers(snapCtx(state.snapshot));
-        var nextPortToggle = document.querySelector('#portsFoot [data-port-toggle]');
-        if (nextPortToggle && nextPortToggle.focus) {
-          try { nextPortToggle.focus({ preventScroll: true }); } catch (e3) { try { nextPortToggle.focus(); } catch (e4) {} }
-        }
-        return;
-      }
-      var tabEl = t.closest('[data-open-tab]');
-      if (tabEl) {
-        e.preventDefault();
-        switchBoxTab(tabEl.dataset.openTab);
-        // 跳到整张明细卡（含表头与页签），而不是只把页签行贴到视口底边
-        var tableCard = byId('boxTableCard');
-        if (tableCard && tableCard.scrollIntoView) {
-          try { tableCard.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
-          catch (e5) { tableCard.scrollIntoView(); }
-        }
-        // 键盘触发时把焦点带到目标页签；鼠标点击不抢焦点、不显示焦点环
-        var activeSeg = document.querySelector('#boxTabs .seg.on');
-        if (e.detail === 0 && activeSeg && activeSeg.focus) {
-          try { activeSeg.focus({ preventScroll: true }); } catch (e6) { try { activeSeg.focus(); } catch (e7) {} }
-        }
-        return;
-      }
-      var moreEl = t.closest('[data-box-more]');
-      if (moreEl) {
-        e.preventDefault();
-        var mk = moreEl.dataset.boxMore;
-        boxLimits[mk] = boxLimit(mk) + 50;
-        if (state.snapshot && !state.snapshot.loading) renderContainers(snapCtx(state.snapshot));
-        return;
-      }
-      var sensToggleEl = t.closest('[data-sens-toggle]');
-      if (sensToggleEl) {
-        e.preventDefault();
-        toggleSens(sensToggleEl.dataset.sensToggle);
-        return;
-      }
-      var sensCatEl = t.closest('[data-sens-cat]');
-      if (sensCatEl) {
-        e.preventDefault();
-        toggleSensCat(sensCatEl.dataset.sensCat);
-        return;
-      }
-      var goEl = t.closest('[data-go]');
-      if (goEl) {
-        e.preventDefault();
-        if (drawerOpen && drawerEl && drawerEl.contains(goEl)) closeDrawer();
-        if (state.conclOpen) closeConclModal();
-        showPage(goEl.dataset.go);
-        return;
-      }
-      var setEl = t.closest('[data-open-settings]');
-      if (setEl) {
-        e.preventDefault(); e.stopPropagation();
-        openSettings(setEl.dataset.openSettings, setEl.dataset.ruleFocus || null);
-        return;
-      }
-    });
-    document.addEventListener('change', function (e) {
-      var nt = e.target;
-      if (nt && nt.dataset && nt.dataset.notifyInput) {
-        applyFormToDraft();
-        markNotifyDirty();
-        saveNotify();
-        return;
-      }
-      var sel = e.target && e.target.id === 'alertPageSize' ? e.target : null;
-      if (!sel) return;
-      var size = alertPageSizeValue(sel.value);
-      if (size === state.alertPageSize) return;
-      setAlertPageSize(size);
-      state.alertPage = 1;
-      loadAlerts({ page: 1, limit: size });
-    });
-    document.addEventListener('input', function (e) {
-      var nt = e.target;
-      if (nt && (nt.id === 'procSearch' || nt.id === 'memProcSearch')) {
-        var pkey = nt.id === 'memProcSearch' ? 'memory' : 'cpu';
-        procPanelState(pkey).query = nt.value || '';
-        renderProcPanel(pkey);
-        return;
-      }
-      if (!nt || !nt.dataset || !nt.dataset.notifyInput) return;
-      applyFormToDraft();
-      markNotifyDirty();
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter') return;
-      var t = e.target;
-      if (!t || !t.dataset || !t.dataset.notifyInput) return;
-      e.preventDefault();
-      applyFormToDraft();
-      markNotifyDirty();
-      saveNotify();
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      var t = e.target;
-      if (!t || !t.dataset) return;
-      if (t.dataset.memcat && t.getAttribute('role') === 'button') {
-        e.preventDefault();
-        if (popPinned && popTrigger === t) closePop(true);
-        else openPopFor(t, true);
-        return;
-      }
-      if (t.hasAttribute && t.hasAttribute('data-poolseg') && t.getAttribute('role') === 'button') {
-        e.preventDefault();
-        if (popPinned && popTrigger === t) closePop(true);
-        else openPopFor(t, true);
-        return;
-      }
-      if (t.dataset.entity && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
-        e.preventDefault();
-        if (state.healthOpen) closeHealthCheck();
-        openEntity(t.dataset.entity);
-        return;
-      }
-      if (t.dataset.answerSvc && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
-        e.preventDefault();
-        openEntity(ent('service', t.dataset.answerSvc));
-        return;
-      }
-      if (t.dataset.alertEv && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
-        e.preventDefault();
-        var hdEvId = t.dataset.alertEv;
-        if (state.dialogOpen) closeDialog();
-        if (hdEvId) openEntity(ent('alert', hdEvId));
-      }
-    });
+  // ---------- 事件委托与全局交互 ----------
+
+  function bindStaticDelegation() {
+    document.addEventListener('click', handleStaticClick);
+    document.addEventListener('change', handleNotifyChange);
+    document.addEventListener('input', handleNotifyInput);
+    document.addEventListener('keydown', handleNotifyEnter);
+    document.addEventListener('keydown', handleRoleKeydown);
     $$('[data-go]').forEach(function (el) {
       if (el.tagName === 'BUTTON') return;
       el.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showPage(el.dataset.go); }
       });
     });
+  }
 
+  function handleStaticClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (handleStaticClickPalette(t, e) !== false) return;
+    if (popEl && popEl.classList.contains('on')) closePop(true);
+    if (handleStaticClickEmpty(t, e) !== false) return;
+    if (handleStaticClickAlert(t, e) !== false) return;
+    if (handleStaticClickRuleSwitch(t, e) !== false) return;
+    if (handleStaticClickRetry(t, e) !== false) return;
+    if (handleStaticClickNotifyControls(t, e) !== false) return;
+    if (handleStaticClickNotifyAuth(t, e) !== false) return;
+    if (handleStaticClickNotifyLog(t, e) !== false) return;
+    if (handleStaticClickEntity(t, e) !== false) return;
+    if (handleStaticClickReplayHealth(t, e) !== false) return;
+    if (handleStaticClickNav(t, e) !== false) return;
+    if (handleStaticClickProc(t, e) !== false) return;
+    handleStaticClickTabs(t, e);
+  }
+
+  function handleStaticClickPalette(t, e) {
+    var palGo = t.closest('[data-palette-go]');
+    if (palGo) {
+      e.preventDefault();
+      closePalette();
+      var palPage = palGo.dataset.paletteGo;
+      if (PAGES.indexOf(palPage) !== -1) showPage(palPage);
+      return;
+    }
+    var palSet = t.closest('[data-palette-settings]');
+    if (palSet) {
+      e.preventDefault();
+      closePalette();
+      openSettings('general');
+      return;
+    }
+    var infoEl = t.closest(POP_SELECTOR);
+    if (infoEl) {
+      e.preventDefault();
+      if (popPinned && popTrigger === infoEl) closePop(true);
+      else openPopFor(infoEl, true);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickEmpty(t, e) {
+    var emptyAct = t.closest('[data-empty-act]');
+    if (emptyAct) {
+      e.preventDefault();
+      var act = emptyAct.dataset.emptyAct;
+      if (act === 'calendar') scrollToId('heatTitle');
+      else if (act === 'rules') scrollToId('rulesTitle');
+      else if (act === 'clear') clearAlertFilter();
+      else if (act === 'retry-alerts') loadAlerts({ page: state.alertPage, limit: state.alertPageSize });
+      else if (act === 'retry-heat') loadHeatmap(state.heatmapYear || null, true);
+      return;
+    }
+    var retryHistoryEl = t.closest('[data-retry-history]');
+    if (retryHistoryEl) {
+      e.preventDefault();
+      loadHistory(state.historyRange);
+      return;
+    }
+    var notifRetryEl = t.closest('[data-notif-retry]');
+    if (notifRetryEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      loadNotifications(true);
+      return;
+    }
+    var notifReadEl = t.closest('[data-notif-read]');
+    if (notifReadEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      markNotificationsRead([notifReadEl.dataset.notifRead]);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickAlert(t, e) {
+    var alertStateEl = t.closest('[data-alert-state]');
+    if (alertStateEl) {
+      e.preventDefault();
+      if (alertStateEl.disabled) return;
+      setAlertState(Number(alertStateEl.dataset.alertId), alertStateEl.dataset.alertState);
+      return;
+    }
+    var alertSnoozeEl = t.closest('[data-alert-snooze]');
+    if (alertSnoozeEl) {
+      e.preventDefault();
+      if (alertSnoozeEl.disabled) return;
+      setAlertState(Number(alertSnoozeEl.dataset.alertId), 'snoozed',
+        { minutes: Number(alertSnoozeEl.dataset.alertSnooze) || 30 });
+      return;
+    }
+    var dialogConfirm = t.closest('[data-dialog-confirm]');
+    if (dialogConfirm) {
+      e.preventDefault();
+      var fn = confirmAction;
+      closeDialog();
+      if (fn) fn();
+      return;
+    }
+    var dialogCancel = t.closest('[data-dialog-cancel]');
+    if (dialogCancel) {
+      e.preventDefault();
+      closeDialog();
+      return;
+    }
+    var heatDayItem = t.closest('[data-alert-ev]');
+    if (heatDayItem) {
+      e.preventDefault();
+      var evId = heatDayItem.dataset.alertEv;
+      closeDialog();
+      if (evId) openEntity(ent('alert', evId));
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickRuleSwitch(t, e) {
+    var ruleSwitch = t.closest('[data-rule-enabled]');
+    if (ruleSwitch) {
+      e.preventDefault();
+      if (ruleSwitch.disabled || state.admin === false) {
+        showFlash('需要管理员权限才能修改规则');
+        return;
+      }
+      var on = !ruleSwitch.classList.contains('on');
+      var rcard = ruleSwitch.closest('.rulecard');
+      var rrule = rcard ? ruleById(rcard.dataset.rule) : null;
+      setRuleSwitchState(rcard, on);
+      if (rrule && rcard) {
+        if (!on) {
+          // 停用规则与提醒方式「停用」是同一状态，保持两个控件一致
+          setRuleEnumSelection(rcard, 'mode', 'off');
+        } else {
+          var modeGrp = $('[data-rule-enum="mode"]', rcard);
+          var modeOn = modeGrp ? modeGrp.querySelector('.rseg-btn.on') : null;
+          if (modeOn && modeOn.getAttribute('data-rule-enum-val') === 'off') {
+            var defMode = (rrule.defaults && rrule.defaults.mode) || 'call';
+            setRuleEnumSelection(rcard, 'mode', defMode);
+          }
+        }
+        refreshRuleCard(rrule, rcard);
+      }
+      updateRulesStatus();
+      scheduleRulesSave(0);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickRetry(t, e) {
+    var dataRetry = t.closest('[data-data-retry]');
+    if (dataRetry) {
+      e.preventDefault();
+      loadDataStats(true);
+      return;
+    }
+    var notifyRetry = t.closest('[data-notify-retry]');
+    if (notifyRetry) {
+      e.preventDefault();
+      state.notify = null;
+      state.notifyError = '';
+      state.notifyDraft = null;
+      state.notifyDirty = false;
+      loadNotify(true);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickNotifyControls(t, e) {
+    var notifyDdTrigger = t.closest('[data-notify-dd-trigger]');
+    if (notifyDdTrigger) {
+      e.preventDefault();
+      var ddKind = notifyDdTrigger.dataset.notifyDdTrigger;
+      openPickPop(notifyDdTrigger, ddKind === 'preset' ? notifyPresetPopHtml : notifySecurityPopHtml, function (val) {
+        if (ddKind === 'preset') {
+          applyEmailPreset(val);
+          return;
+        }
+        applyFormToDraft();
+        var dd = notifyDraft();
+        if (!dd.channels.email) dd.channels.email = {};
+        dd.channels.email.security = val === 'starttls' ? 'starttls' : 'ssl';
+        markNotifyDirty();
+        renderNotify(true);
+        saveNotify();
+      }, { className: 'dd-pop dd-pop-left' });
+      return;
+    }
+    var notifySev = t.closest('[data-notify-sev]');
+    if (notifySev) {
+      e.preventDefault();
+      if (notifySev.disabled) return;
+      var ngrp = notifySev.closest('#notifySev');
+      if (ngrp) {
+        $$('.rseg-btn', ngrp).forEach(function (b) {
+          var on = b === notifySev;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+      }
+      applyFormToDraft();
+      markNotifyDirty();
+      saveNotify();
+      return;
+    }
+    var notifyEnabled = t.closest('[data-notify-enabled]');
+    if (notifyEnabled) {
+      e.preventDefault();
+      if (notifyEnabled.disabled) return;
+      var chOn = !notifyEnabled.classList.contains('on');
+      notifyEnabled.classList.toggle('on', chOn);
+      notifyEnabled.setAttribute('aria-checked', chOn ? 'true' : 'false');
+      var ncard = notifyEnabled.closest('.ncard');
+      if (ncard) ncard.classList.toggle('is-off', !chOn);
+      applyFormToDraft();
+      markNotifyDirty();
+      saveNotify({ rollback: true });
+      return;
+    }
+    var notifyRecovered = t.closest('[data-notify-recovered]');
+    if (notifyRecovered) {
+      e.preventDefault();
+      if (notifyRecovered.disabled) return;
+      var recOn = !notifyRecovered.classList.contains('on');
+      notifyRecovered.classList.toggle('on', recOn);
+      notifyRecovered.setAttribute('aria-checked', recOn ? 'true' : 'false');
+      applyFormToDraft();
+      markNotifyDirty();
+      saveNotify();
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickNotifyAuth(t, e) {
+    var feishuAuthStart = t.closest('[data-feishu-auth-start]');
+    if (feishuAuthStart) {
+      e.preventDefault();
+      if (feishuAuthStart.disabled) return;
+      startFeishuAuth();
+      return;
+    }
+    var feishuAuthCopy = t.closest('[data-feishu-auth-copy]');
+    if (feishuAuthCopy) {
+      e.preventDefault();
+      var faCur = state.feishuAuth || {};
+      if (faCur.verification_uri_complete) {
+        copyText(faCur.verification_uri_complete).then(function () {
+          showFlash('授权链接已复制');
+        }).catch(function () {
+          showFlash('复制失败，请点「打开飞书授权页」或手动复制链接');
+        });
+      }
+      return;
+    }
+    var feishuAuthCancel = t.closest('[data-feishu-auth-cancel]');
+    if (feishuAuthCancel) {
+      e.preventDefault();
+      cancelFeishuAuth();
+      return;
+    }
+    var notifyTestBtn = t.closest('[data-notify-test]');
+    if (notifyTestBtn) {
+      e.preventDefault();
+      if (notifyTestBtn.disabled) return;
+      testNotify(notifyTestBtn, notifyTestBtn.dataset.notifyTest);
+      return;
+    }
+    var notifyClearBtn = t.closest('[data-notify-clear-secret]');
+    if (notifyClearBtn) {
+      e.preventDefault();
+      if (notifyClearBtn.disabled) return;
+      clearNotifySecret(notifyClearBtn.dataset.notifyClearSecret);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickNotifyLog(t, e) {
+    var notifyLogBtn = t.closest('[data-notify-log-refresh]');
+    if (notifyLogBtn) {
+      e.preventDefault();
+      loadNotifyLog(true);
+      return;
+    }
+    var notifyLogPageBtn = t.closest('[data-notify-log-page]');
+    if (notifyLogPageBtn) {
+      e.preventDefault();
+      if (notifyLogPageBtn.disabled) return;
+      var lgNow = state.notifyLog || {};
+      var totalNow = Number(lgNow.total || 0);
+      var pagesNow = Math.max(1, Math.ceil(totalNow / NOTIFY_LOG_PAGE));
+      var curPage = Math.max(1, Number(state.notifyLogPage) || 1);
+      var nextPage = curPage + (notifyLogPageBtn.dataset.notifyLogPage === 'prev' ? -1 : 1);
+      nextPage = Math.max(1, Math.min(pagesNow, nextPage));
+      if (nextPage === curPage) return;
+      state.notifyLogPage = nextPage;
+      loadNotifyLog(true);
+      return;
+    }
+    var notifyLogCh = t.closest('[data-notify-log-channel]');
+    if (notifyLogCh) {
+      e.preventDefault();
+      var chVal = notifyLogCh.dataset.notifyLogChannel || 'all';
+      if ((state.notifyLogChannel || 'all') === chVal) return;
+      state.notifyLogChannel = chVal;
+      state.notifyLogPage = 1;
+      loadNotifyLog(true);
+      return;
+    }
+    var notifyLogRes = t.closest('[data-notify-log-result]');
+    if (notifyLogRes) {
+      e.preventDefault();
+      var resVal = notifyLogRes.dataset.notifyLogResult || 'all';
+      if ((state.notifyLogResult || 'all') === resVal) return;
+      state.notifyLogResult = resVal;
+      state.notifyLogPage = 1;
+      loadNotifyLog(true);
+      return;
+    }
+    var notifyLogClear = t.closest('[data-notify-log-clear-filter]');
+    if (notifyLogClear) {
+      e.preventDefault();
+      state.notifyLogChannel = 'all';
+      state.notifyLogResult = 'all';
+      state.notifyLogPage = 1;
+      loadNotifyLog(true);
+      return;
+    }
+    var notifyLogEv = t.closest('[data-notify-log-event]');
+    if (notifyLogEv) {
+      e.preventDefault();
+      var lgEvId = notifyLogEv.dataset.notifyLogEvent;
+      if (lgEvId) {
+        if (settingsOpen) closeSettings(true);
+        openEntity(ent('alert', lgEvId));
+      }
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickEntity(t, e) {
+    var clearBtn = t.closest('[data-clear]');
+    if (clearBtn) {
+      e.preventDefault();
+      if (clearBtn.disabled) return;
+      openClearConfirm(clearBtn.dataset.clear);
+      return;
+    }
+    var permBtn = t.closest('[data-perm-info]');
+    if (permBtn) {
+      e.preventDefault();
+      openPermInfo();
+      return;
+    }
+    var aliasEditEl = t.closest('[data-alias-edit]');
+    if (aliasEditEl) {
+      e.preventDefault();
+      if (aliasEditEl.disabled) return;
+      var ap = parseEntityKey(aliasEditEl.dataset.aliasEdit);
+      if (ap) openAliasDialog(ap.kind, ap.id, entityCurrentName(ap.kind, ap.id));
+      return;
+    }
+    var watchToggleEl = t.closest('[data-watch-toggle]');
+    if (watchToggleEl) {
+      e.preventDefault();
+      if (watchToggleEl.disabled) return;
+      var wp = parseEntityKey(watchToggleEl.dataset.watchToggle);
+      if (wp) toggleEntityWatch(wp.kind, wp.id);
+      return;
+    }
+    var containerLogsBtn = t.closest('[data-container-logs]');
+    if (containerLogsBtn) {
+      e.preventDefault();
+      if (containerLogsBtn.disabled) return;
+      loadContainerLogs(containerLogsBtn.dataset.containerLogs, 100);
+      return;
+    }
+    var catalogRetry = t.closest('[data-catalog-retry]');
+    if (catalogRetry) {
+      e.preventDefault();
+      loadCatalog(true);
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickReplayHealth(t, e) {
+    var replayRetry = t.closest('[data-replay-retry]');
+    if (replayRetry) {
+      e.preventDefault();
+      loadReplay(state.replayPeriod, true);
+      return;
+    }
+    var profileRetry = t.closest('[data-profile-retry]');
+    if (profileRetry) {
+      e.preventDefault();
+      loadProfile(true);
+      return;
+    }
+    var replayPeriodBtn = t.closest('[data-replay-period]');
+    if (replayPeriodBtn) {
+      e.preventDefault();
+      var rp = replayPeriodBtn.dataset.replayPeriod || '24h';
+      if (rp === state.replayPeriod) return;
+      state.replayPeriod = rp;
+      state.replayShowAll = false;
+      state.replay = null;
+      state.replayError = '';
+      renderBaseline();
+      loadReplay(rp, true);
+      return;
+    }
+    var baselineShowAll = t.closest('[data-baseline-showall]');
+    if (baselineShowAll) {
+      e.preventDefault();
+      state.replayShowAll = !state.replayShowAll;
+      renderBaseline();
+      var basBody = byId('baselineBody');
+      var basToggle = basBody ? basBody.querySelector('[data-baseline-showall]') : null;
+      if (basToggle) {
+        // 展开 / 收起后重新渲染会替换按钮节点，焦点落回新按钮避免键盘用户丢失位置
+        if (basToggle.scrollIntoView) basToggle.scrollIntoView({ block: 'nearest' });
+        basToggle.focus({ preventScroll: true });
+      }
+      return;
+    }
+    var baselineMetricBtn = t.closest('[data-baseline-metric]');
+    if (baselineMetricBtn) {
+      e.preventDefault();
+      var bm = baselineMetricBtn.dataset.baselineMetric || 'cpu';
+      if (bm === state.baselineMetric) return;
+      state.baselineMetric = bm;
+      renderBaseline();
+      return;
+    }
+    var baselineMark = t.closest('[data-baseline-ev]');
+    if (baselineMark) {
+      e.preventDefault();
+      focusBaselineEvent(baselineMark.dataset.baselineEv);
+      return;
+    }
+    var healthRetry = t.closest('[data-health-retry]');
+    if (healthRetry) {
+      e.preventDefault();
+      loadHealthCheck();
+      return;
+    }
+    var healthGo = t.closest('[data-health-go]');
+    if (healthGo) {
+      e.preventDefault();
+      var hPage = healthGo.dataset.healthGo;
+      closeHealthCheck();
+      if (PAGES.indexOf(hPage) !== -1) showPage(hPage);
+      return;
+    }
+    var healthSettings = t.closest('[data-health-settings]');
+    if (healthSettings) {
+      e.preventDefault();
+      var hPane = healthSettings.dataset.healthSettings;
+      closeHealthCheck();
+      openSettings(hPane || 'general');
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickNav(t, e) {
+    var apBtn = t.closest('[data-alert-page]');
+    if (apBtn) {
+      e.preventDefault();
+      if (apBtn.disabled) return;
+      var wantPage = Number(apBtn.dataset.alertPage);
+      if (wantPage && wantPage !== state.alertPage) loadAlerts({ page: wantPage, limit: state.alertPageSize });
+      return;
+    }
+    var drawerGo = t.closest('[data-drawer-go]');
+    if (drawerGo) {
+      e.preventDefault();
+      var dest = drawerGo.dataset.drawerGo;
+      closeDrawer();
+      if (PAGES.indexOf(dest) !== -1) showPage(dest);
+      return;
+    }
+    var goneClose = t.closest('[data-drawer-close-gone]');
+    if (goneClose) {
+      e.preventDefault();
+      closeDrawer();
+      return;
+    }
+    var jumpEl = t.closest('[data-jump-pool]');
+    if (jumpEl) {
+      e.preventDefault();
+      jumpToPool(jumpEl.dataset.jumpPool);
+      return;
+    }
+    var ansGo = t.closest('[data-answer-go]');
+    if (ansGo) {
+      e.preventDefault();
+      var destPage = ansGo.dataset.answerGo;
+      if (state.conclOpen) closeConclModal();
+      if (PAGES.indexOf(destPage) !== -1) showPage(destPage);
+      if (ansGo.dataset.answerTab) switchBoxTab(ansGo.dataset.answerTab);
+      if (ansGo.dataset.answerAnchor) setTimeout(function () { scrollToId(ansGo.dataset.answerAnchor); }, 60);
+      return;
+    }
+    var ansSvc = t.closest('[data-answer-svc]');
+    if (ansSvc) {
+      e.preventDefault();
+      if (ansSvc.dataset.answerSvc) openEntity(ent('service', ansSvc.dataset.answerSvc));
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickProc(t, e) {
+    var netBoxToggle = t.closest('[data-netbox-toggle]');
+    if (netBoxToggle) {
+      e.preventDefault();
+      toggleNetBoxGroup(netBoxToggle.dataset.netboxToggle);
+      return;
+    }
+    var procToggle = t.closest('[data-proc-toggle]');
+    if (procToggle) {
+      e.preventDefault();
+      toggleProcGroup(procToggle.dataset.procToggle);
+      return;
+    }
+    var procRetry = t.closest('[data-proc-retry]');
+    if (procRetry) {
+      e.preventDefault();
+      loadProcesses(true);
+      return;
+    }
+    var procExpand = t.closest('[data-proc-expand]');
+    if (procExpand) {
+      e.preventDefault();
+      toggleProcExpandAll();
+      return;
+    }
+    var entEl = t.closest('[data-entity]');
+    if (entEl) {
+      var v = entEl.dataset.entity;
+      if (v) {
+        e.preventDefault();
+        if (state.healthOpen) closeHealthCheck();
+        if (state.conclOpen) closeConclModal();
+        openEntity(v);
+        return;
+      }
+    }
+    var portToggleEl = t.closest('[data-port-toggle]');
+    if (portToggleEl) {
+      e.preventDefault();
+      portChipsExpanded = !portChipsExpanded;
+      if (state.snapshot && !state.snapshot.loading) renderContainers(snapCtx(state.snapshot));
+      var nextPortToggle = document.querySelector('#portsFoot [data-port-toggle]');
+      if (nextPortToggle && nextPortToggle.focus) {
+        try { nextPortToggle.focus({ preventScroll: true }); } catch (focusErr) { try { nextPortToggle.focus(); } catch (focusRetryErr) {} }
+      }
+      return;
+    }
+    return false;
+  }
+
+  function handleStaticClickTabs(t, e) {
+    var tabEl = t.closest('[data-open-tab]');
+    if (tabEl) {
+      e.preventDefault();
+      switchBoxTab(tabEl.dataset.openTab);
+      // 跳到整张明细卡（含表头与页签），而不是只把页签行贴到视口底边
+      var tableCard = byId('boxTableCard');
+      if (tableCard && tableCard.scrollIntoView) {
+        try { tableCard.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+        catch (scrollErr) { tableCard.scrollIntoView(); }
+      }
+      // 键盘触发时把焦点带到目标页签；鼠标点击不抢焦点、不显示焦点环
+      var activeSeg = document.querySelector('#boxTabs .seg.on');
+      if (e.detail === 0 && activeSeg && activeSeg.focus) {
+        try { activeSeg.focus({ preventScroll: true }); } catch (focusErr) { try { activeSeg.focus(); } catch (focusRetryErr) {} }
+      }
+      return;
+    }
+    var moreEl = t.closest('[data-box-more]');
+    if (moreEl) {
+      e.preventDefault();
+      var mk = moreEl.dataset.boxMore;
+      boxLimits[mk] = boxLimit(mk) + 50;
+      if (state.snapshot && !state.snapshot.loading) renderContainers(snapCtx(state.snapshot));
+      return;
+    }
+    var sensToggleEl = t.closest('[data-sens-toggle]');
+    if (sensToggleEl) {
+      e.preventDefault();
+      toggleSens(sensToggleEl.dataset.sensToggle);
+      return;
+    }
+    var sensCatEl = t.closest('[data-sens-cat]');
+    if (sensCatEl) {
+      e.preventDefault();
+      toggleSensCat(sensCatEl.dataset.sensCat);
+      return;
+    }
+    var goEl = t.closest('[data-go]');
+    if (goEl) {
+      e.preventDefault();
+      if (drawerOpen && drawerEl && drawerEl.contains(goEl)) closeDrawer();
+      if (state.conclOpen) closeConclModal();
+      showPage(goEl.dataset.go);
+      return;
+    }
+    var setEl = t.closest('[data-open-settings]');
+    if (setEl) {
+      e.preventDefault(); e.stopPropagation();
+      openSettings(setEl.dataset.openSettings, setEl.dataset.ruleFocus || null);
+      return;
+    }
+    return false;
+  }
+
+  function handleNotifyChange(e) {
+    var nt = e.target;
+    if (nt && nt.dataset && nt.dataset.notifyInput) {
+      applyFormToDraft();
+      markNotifyDirty();
+      saveNotify();
+      return;
+    }
+    var sel = e.target && e.target.id === 'alertPageSize' ? e.target : null;
+    if (!sel) return;
+    var size = alertPageSizeValue(sel.value);
+    if (size === state.alertPageSize) return;
+    setAlertPageSize(size);
+    state.alertPage = 1;
+    loadAlerts({ page: 1, limit: size });
+  }
+
+  function handleNotifyInput(e) {
+    var nt = e.target;
+    if (nt && (nt.id === 'procSearch' || nt.id === 'memProcSearch')) {
+      var pkey = nt.id === 'memProcSearch' ? 'memory' : 'cpu';
+      procPanelState(pkey).query = nt.value || '';
+      renderProcPanel(pkey);
+      return;
+    }
+    if (!nt || !nt.dataset || !nt.dataset.notifyInput) return;
+    applyFormToDraft();
+    markNotifyDirty();
+  }
+
+  function handleNotifyEnter(e) {
+    if (e.key !== 'Enter') return;
+    var t = e.target;
+    if (!t || !t.dataset || !t.dataset.notifyInput) return;
+    e.preventDefault();
+    applyFormToDraft();
+    markNotifyDirty();
+    saveNotify();
+  }
+
+  function handleRoleKeydown(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var t = e.target;
+    if (!t || !t.dataset) return;
+    if (t.dataset.memcat && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      if (popPinned && popTrigger === t) closePop(true);
+      else openPopFor(t, true);
+      return;
+    }
+    if (t.hasAttribute && t.hasAttribute('data-poolseg') && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      if (popPinned && popTrigger === t) closePop(true);
+      else openPopFor(t, true);
+      return;
+    }
+    if (t.dataset.entity && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      if (state.healthOpen) closeHealthCheck();
+      openEntity(t.dataset.entity);
+      return;
+    }
+    if (t.dataset.answerSvc && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      openEntity(ent('service', t.dataset.answerSvc));
+      return;
+    }
+    if (t.dataset.alertEv && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      var hdEvId = t.dataset.alertEv;
+      if (state.dialogOpen) closeDialog();
+      if (hdEvId) openEntity(ent('alert', hdEvId));
+    }
+  }
+
+  function bindMobileTabs() {
     // 移动底栏
     $$('.mtab').forEach(function (tab) {
       tab.addEventListener('click', function () {
@@ -17432,7 +17977,9 @@
         if (tab.dataset.page) showPage(tab.dataset.page);
       });
     });
+  }
 
+  function bindPalette() {
     // 命令面板
     var palette = byId('palette');
     var paletteInput = byId('paletteInput');
@@ -17459,6 +18006,9 @@
     var openPal = byId('openPalette');
     if (openPal) openPal.addEventListener('click', function () { buildPalette(); openPalette(); });
     if (paletteScrim) paletteScrim.addEventListener('click', closePalette);
+  }
+
+  function bindGlobalKeys() {
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Tab') {
         if (topModalEl()) trapTab(e);
@@ -17497,7 +18047,9 @@
         else if (e.key === 'ArrowLeft') { e.preventDefault(); prevTour(); }
       }
     });
+  }
 
+  function bindDrawer() {
     // 抽屉
     drawerEl = byId('drawer');
     var drawerClose = byId('drawerClose');
@@ -17505,7 +18057,9 @@
     if (drawerEl) drawerEl.addEventListener('transitionend', function (e) {
       if (e.target === drawerEl && e.propertyName === 'width') refreshLayoutAfterPush();
     });
+  }
 
+  function bindSettingsEntry() {
     // 设置
     settingsEl = byId('settings');
     var settingsScrim = byId('settingsScrim');
@@ -17521,7 +18075,9 @@
         openSettings(el.dataset.openSettings, el.dataset.ruleFocus || null);
       });
     });
+  }
 
+  function bindSettingsControls() {
     var refreshBtn = byId('setRefresh');
     if (refreshBtn) {
       refreshBtn.addEventListener('click', function () {
@@ -17565,7 +18121,9 @@
         });
       });
     });
+  }
 
+  function bindSettingsRules() {
     // 设置：关闭按钮、头部滚动分隔线、规则编辑与重置、使用引导重开
     var settingsMainEl = $('.settings-main');
     var settingsHeadEl = byId('settingsHead');
@@ -17645,7 +18203,9 @@
         scheduleRulesSave(0);
       });
     }
+  }
 
+  function bindAlertModal() {
     // 紧急告警弹框
     alertModalEl = byId('alertModal');
     var alertScrim = byId('alertModalScrim');
@@ -17653,12 +18213,6 @@
     var alertDismiss = byId('alertModalDismiss');
     var alertSnooze = byId('alertModalSnooze');
     var alertGo = byId('alertModalGo');
-    // 关闭（× / 遮罩 / Esc）等价于「稍后提醒 30 分钟」：不改处置状态，只推迟下一次打断
-    function snoozeFromModal(minutes) {
-      var ev = state.alertModalEvent;
-      closeAlertModal();
-      if (ev && ev.id != null) setAlertState(ev.id, 'snoozed', { minutes: minutes || 30 });
-    }
     if (alertScrim) alertScrim.addEventListener('click', function () { snoozeFromModal(30); });
     if (alertClose) alertClose.addEventListener('click', function () { snoozeFromModal(30); });
     if (alertDismiss) alertDismiss.addEventListener('click', function () {
@@ -17688,21 +18242,34 @@
       closeAlertModal();
       goToAlertTarget(ev);
     });
+  }
 
+  // 关闭（× / 遮罩 / Esc）等价于「稍后提醒 30 分钟」：不改处置状态，只推迟下一次打断
+  function snoozeFromModal(minutes) {
+    var ev = state.alertModalEvent;
+    closeAlertModal();
+    if (ev && ev.id != null) setAlertState(ev.id, 'snoozed', { minutes: minutes || 30 });
+  }
+
+  function bindDialog() {
     // 通用确认弹框
     dialogEl = byId('dialog');
     var dialogScrim = byId('dialogScrim');
     var dialogClose = byId('dialogClose');
     if (dialogScrim) dialogScrim.addEventListener('click', closeDialog);
     if (dialogClose) dialogClose.addEventListener('click', closeDialog);
+  }
 
+  function bindFirstRun() {
     // 30 秒首启卡
     firstRunEl = byId('firstRun');
     var firstRunOk = byId('firstRunOk');
     var firstRunScrim = byId('firstRunScrim');
     if (firstRunOk) firstRunOk.addEventListener('click', closeFirstRun);
     if (firstRunScrim) firstRunScrim.addEventListener('click', closeFirstRun);
+  }
 
+  function bindTour() {
     // 使用引导（页内分步聚焦）
     tourEl = byId('tour');
     var tourSkip = byId('tourSkip');
@@ -17714,7 +18281,9 @@
     var tourScrollHost = byId('appScroll');
     if (tourScrollHost) tourScrollHost.addEventListener('scroll', scheduleTourGeometry, { passive: true });
     window.addEventListener('resize', scheduleTourGeometry);
+  }
 
+  function bindVisibility() {
     // 标签页可见性：隐藏时暂停轮询，恢复时立即刷新
     document.addEventListener('visibilitychange', function () {
       state.hidden = !!document.hidden;
@@ -17726,7 +18295,9 @@
         scheduleSnapshot(120);
       }
     });
+  }
 
+  function bindStorageSync() {
     // 多标签页显示偏好同步
     window.addEventListener('storage', function (e) {
       if (!e || !e.key) return;
@@ -17758,12 +18329,15 @@
         rerenderSensors();
       }
     });
+  }
 
+  function bindPopState() {
     // 浏览器前进 / 后退同步页面
     window.addEventListener('popstate', function () {
       showPage(pageFromUrl(), { silent: true });
     });
   }
+
 
   function stackHover(key) {
     var bar = byId('stackbar');

@@ -77,6 +77,8 @@ CLEAR_SCOPES = ("alerts", "history", "reads", "events", "notify")
 
 
 class MaiboHandler(BaseHTTPRequestHandler):
+    """HTTP 请求处理器：提供页面静态资源与 /api/* 接口。"""
+
     server_version = "Maibo/" + VERSION
     sys_version = ""
     protocol_version = "HTTP/1.1"
@@ -996,6 +998,8 @@ class _QuietErrorMixin:
 
 class ThreadingUnixHTTPServer(_QuietErrorMixin, socketserver.ThreadingMixIn,
                                socketserver.UnixStreamServer):
+    """基于 Unix Socket 的多线程 HTTP 服务（fnOS 网关模式）。"""
+
     daemon_threads = True
     allow_reuse_address = True
 
@@ -1011,6 +1015,8 @@ class ThreadingUnixHTTPServer(_QuietErrorMixin, socketserver.ThreadingMixIn,
 
 
 class ThreadingDevHTTPServer(_QuietErrorMixin, ThreadingHTTPServer):
+    """本地开发用的多线程 TCP HTTP 服务。"""
+
     daemon_threads = True
     allow_reuse_address = True
 
@@ -1107,6 +1113,7 @@ def _start_log_rotation(log_path):
 
 
 def main():
+    """进程入口：初始化日志、路径与设置，启动监控线程和 HTTP 服务。"""
     _setup_logging()
     paths = Paths()
     paths.ensure_dirs()

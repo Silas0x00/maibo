@@ -6,8 +6,8 @@ app_root="$(cd "$here/.." && pwd)"
 etc="${TRIM_PKGETC:-$app_root/etc}"
 var="${TRIM_PKGVAR:-$app_root/var}"
 mkdir -p "$etc" 2>/dev/null || true
-if [ ! -r "$etc/config.json" ] && [ -r "$var/config.backup.json" ]; then
-    cp -f "$var/config.backup.json" "$etc/config.json" 2>/dev/null || true
-    chmod 600 "$etc/config.json" 2>/dev/null || true
+if [[ ! -r "$etc/config.json" && -r "$var/config.backup.json" ]]; then
+  cp -f "$var/config.backup.json" "$etc/config.json" 2>/dev/null || true
+  chmod 600 "$etc/config.json" 2>/dev/null || true
 fi
 exit 0

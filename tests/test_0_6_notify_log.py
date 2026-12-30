@@ -10,7 +10,6 @@
 
 运行：python3 tests/test_0_6_notify_log.py
 """
-import json
 import os
 import re
 import sys
@@ -359,8 +358,10 @@ def test_frontend_static():
 # ---------- [5] 文档与版本同步 ----------
 
 def test_docs_and_release():
-    print("[5] 文档与 0.6.16 版本同步")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.16 — 2026-12-30")
+    print("[5] 文档与 0.6.18 版本同步")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.18 — 2026-12-31")
+          and "## 0.6.17 — 2026-12-30" in CHANGELOG
+          and "## 0.6.16 — 2026-12-30" in CHANGELOG
           and "## 0.6.11 — 2026-12-30" in CHANGELOG
           and "## 0.6.10 — 2026-12-30" in CHANGELOG
           and "## 0.6.9 — 2026-12-30" in CHANGELOG
@@ -368,16 +369,16 @@ def test_docs_and_release():
           and "## 0.6.7 — 2026-12-30" in CHANGELOG
           and "## 0.6.6 — 2026-12-30" in CHANGELOG
           and "## 0.6.5 — 2026-12-30" in CHANGELOG,
-          "CHANGELOG 顶部记录 0.6.16（2026-12-30）并保留 0.6.11 / 0.6.10 / 0.6.9 / 0.6.8 / 0.6.7 / 0.6.6 / 0.6.5")
-    check("version                    = 0.6.16" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.16：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.16"' in INIT and VERSION == "0.6.16"
-          and 'id="aboutVersion">0.6.16<' in HTML
-          and "ctx.snap.version || '0.6.16'" in JS
-          and '"version": "0.6.16"' in JS
-          and "TRIM_APPVER:-0.6.16" in CMDM,
-          "五处版本与 Webhook 示例版本同步为 0.6.16")
-    check("当前版本：**0.6.16**" in AGENTS
+          "CHANGELOG 顶部记录 0.6.18（2026-12-31）并保留 0.6.17 / 0.6.16 / 0.6.11 / 0.6.10 / 0.6.9 / 0.6.8 / 0.6.7 / 0.6.6 / 0.6.5")
+    check("version                    = 0.6.18" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.18：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.18"' in INIT and VERSION == "0.6.18"
+          and 'id="aboutVersion">0.6.18<' in HTML
+          and "ctx.snap.version || '0.6.18'" in JS
+          and '"version": "0.6.18"' in JS
+          and "TRIM_APPVER:-0.6.18" in CMDM,
+          "五处版本与 Webhook 示例版本同步为 0.6.18")
+    check("当前版本：**0.6.18**" in AGENTS
           and "tests/test_0_6_notify_log.py" in AGENTS
           and "群机器人 Webhook 为备选" in AGENTS
           and "发送测试与飞书一键授权前先自动保存当前修改" in AGENTS
@@ -436,7 +437,7 @@ def main():
     test_event_deliveries_fields()
     test_frontend_static()
     test_docs_and_release()
-    print("\n✓ 0.6.6 通知模块 / 0.6.7–0.6.16 回归测试通过：%d checks" % PASS)
+    print("\n✓ 0.6.6 通知模块 / 0.6.7–0.6.18 回归测试通过：%d checks" % PASS)
 
 
 if __name__ == "__main__":

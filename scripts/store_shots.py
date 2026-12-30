@@ -18,7 +18,6 @@
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -270,9 +269,12 @@ def _capture_page() -> str:
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>Maibo 商店截图</title>
 <style>
-body{font:14px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:0;padding:28px;background:#f5f5f7;color:#1f2937}
+body{font:14px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+margin:0;padding:28px;background:#f5f5f7;color:#1f2937}
 h1{font-size:18px;margin:0 0 6px} p{margin:0 0 14px;color:#6b7280}
-#log{font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;max-width:760px}
+#log{font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;
+white-space:pre-wrap;background:#fff;border:1px solid #e5e7eb;
+border-radius:12px;padding:16px;max-width:760px}
 .ok{color:#059669}.bad{color:#dc2626}
 </style></head>
 <body>

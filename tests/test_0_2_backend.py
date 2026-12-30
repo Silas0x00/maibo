@@ -17,11 +17,9 @@
 """
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -39,7 +37,6 @@ from maibo.engine import Monitor  # noqa: E402
 from maibo.events import MAX_EVENTS, SystemEvents  # noqa: E402
 from maibo.exports import (export_alerts_csv, export_history_csv,  # noqa: E402
                            safe_cell, tz_label)
-from maibo.judgment import build_judgment  # noqa: E402
 from maibo.rules import (ALERT_PROFILES, RECORD_DEFAULT_RULES,  # noqa: E402
                          effective_rules, sanitize_overrides)
 import server as maibo_server  # noqa: E402
