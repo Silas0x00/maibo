@@ -351,8 +351,8 @@
       smartHealth = '已休眠';
       smartSummary = '已休眠，未主动读取 SMART';
     } else if (dSkipped) {
-      smartHealth = '未读取';
-      smartSummary = '为防止唤醒，未读取 SMART';
+      smartHealth = '休眠中';
+      smartSummary = '休眠中，为避免唤醒未读取 SMART';
     } else if (smart && smart.ok === false) {
       smartHealth = '— · ' + (smart.error || '需要系统权限');
       smartSummary = '— · ' + (smart.error || '需要系统权限');
@@ -377,8 +377,8 @@
     var discTier = diskTempTier(d);
     var discSub = d.temp_c != null
       ? (discTier ? (diskTempNote(d) + ' · 非 SMART') : '系统温度传感器')
-      : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '未读取（防止唤醒）' : '暂未获取温度'));
-    var discVal = d.temp_c != null ? fmtNum(d.temp_c, 1) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
+      : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '磁盘休眠中，已跳过温度读取以免唤醒' : '暂未获取温度'));
+    var discVal = d.temp_c != null ? fmtNum(d.temp_c, 1) : (diskSleepLabel(d) || '—');
     var discUnit = d.temp_c != null ? '°C' : '';
     var discTh = diskTempThresholds(d);
     var discBarPct = (d.temp_c != null && discTh.crit > 0)
@@ -422,7 +422,7 @@
 
   function drawerDiskSmartRows(smart, smartOk, isNvme, dAsleep, dSkipped, sg) {
     var smartWhy = dAsleep ? '磁盘已休眠，未主动读取 SMART'
-      : (dSkipped ? '为防止唤醒，未读取 SMART'
+      : (dSkipped ? '磁盘休眠中，为避免唤醒未读取 SMART'
         : ((smart && smart.error) ? smart.error
           : (sg.disabled ? '已在设置中关闭'
             : (sg.pending ? '正在探测' : (sg.reason || '暂未获取')))));

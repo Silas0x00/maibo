@@ -33,6 +33,7 @@
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6.5" rx="2"/><rect x="4" y="13.5" width="16" height="6.5" rx="2"/><path d="M8 7.2h.01M8 16.8h.01M12 7.2h4M12 16.8h4"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4 2 18.2A2 2 0 0 0 3.7 21h16.6a2 2 0 0 0 1.7-2.8L13.7 4a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4.2M12 17.2h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.8" r="1.35" fill="currentColor" stroke="none"/><path d="M12 11.2v5.3" stroke-width="2.2"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1Z"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.4c0 4.6 3.2 7.9 7.5 9.6 4.3-1.7 7.5-5 7.5-9.6V6L12 3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
@@ -180,7 +181,7 @@
           <div class="runline">
             <span>开机于 <b id="ovBootAt">—</b></span>
             <span>累计观测 <b id="ovCpuObserved">—</b></span>
-            <button type="button" class="infoi" data-info="observed_runtime" aria-label="本次开机与累计观测说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+            <button type="button" class="infoi" data-info="observed_runtime" aria-label="本次开机与累计观测说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           </div>
           <div class="chart" data-chart="cpu" aria-label="CPU 使用率趋势">
             <svg viewBox="0 0 240 32" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -193,7 +194,7 @@
           <div class="card-head">
             <span class="chip"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>
             <span class="cname">内存</span>
-            <button type="button" class="infoi" data-info="mem_available" aria-label="可用内存说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+            <button type="button" class="infoi" data-info="mem_available" aria-label="可用内存说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
             <button type="button" class="chev" data-go="memory" aria-label="打开内存页"><svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>
           </div>
           <div class="big"><span class="big-main"><span class="num" id="ovMemNum">—</span><span class="unit" id="ovMemUnit">GB</span></span><span class="note" id="ovMemNote"></span></div>
@@ -239,7 +240,7 @@
           <div class="card-head">
             <span class="chip"><svg class="ic" aria-hidden="true"><use href="#i-net"/></svg></span>
             <span class="cname">网络</span>
-            <button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+            <button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
             <button type="button" class="chev" data-go="network" aria-label="打开网络页"><svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>
           </div>
           <div class="big is-dual-net">
@@ -309,7 +310,7 @@
           <div class="big"><span class="big-main"><span class="num" id="ovTempNum">—</span><span class="unit">°C</span></span><span class="note" id="ovTempNote">CPU 封装</span></div>
           <div class="subs is-3" id="ovTempSubs">
             <span class="sub"><span class="k">硬盘最高</span><span class="v" id="ovTempDisk">—</span></span>
-            <span class="sub" id="ovTempFanWrap"><span class="k">风扇 <button type="button" class="infoi" data-info="fan_rpm" aria-label="风扇转速说明" aria-describedby="infoPop" aria-expanded="false">i</button></span><span class="v" id="ovTempFan">—</span></span>
+            <span class="sub" id="ovTempFanWrap"><span class="k">风扇 <button type="button" class="infoi" data-info="fan_rpm" aria-label="风扇转速说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></span><span class="v" id="ovTempFan">—</span></span>
             <span class="sub"><span class="k">今日峰值</span><span class="v" id="ovTempPeak">—</span></span>
           </div>
           <div class="tempband" id="ovTempBand">
@@ -466,12 +467,12 @@
           </div>
         </article>
         <aside class="dcard glass">
-          <div class="side-title">每内核 <span class="side-r"><span id="cpuCoreCount">—</span><button type="button" class="infoi" data-info="cpu_cores" aria-label="每内核使用率说明" aria-describedby="infoPop" aria-expanded="false">i</button></span></div>
+          <div class="side-title">每内核 <span class="side-r"><span id="cpuCoreCount">—</span><button type="button" class="infoi" data-info="cpu_cores" aria-label="每内核使用率说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></span></div>
           <div class="coremeta" id="cpuCoreMeta" hidden></div>
           <div class="corebars" id="cpuCores"></div>
           <div class="runbox">
             <div class="runrow"><em>本次开机</em><b id="cpuUptime">—</b></div>
-            <div class="runrow"><em>累计观测 <button type="button" class="infoi" data-info="observed_runtime" aria-label="本次开机与累计观测说明" aria-describedby="infoPop" aria-expanded="false">i</button></em><b id="cpuObserved">—</b></div>
+            <div class="runrow"><em>累计观测 <button type="button" class="infoi" data-info="observed_runtime" aria-label="本次开机与累计观测说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></em><b id="cpuObserved">—</b></div>
             <div class="runrow is-sub"><em>开机于</em><b id="cpuBootAt">—</b></div>
           </div>
           <div class="side-foot" id="cpuCoresFoot">—</div>
@@ -490,7 +491,7 @@
           <div class="sc-sub">内核 · 中断 · 软中断 · 抢占</div>
         </div>
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-sys"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>负载<button type="button" class="infoi" data-info="load_avg" aria-label="系统负载说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-sys"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>负载<button type="button" class="infoi" data-info="load_avg" aria-label="系统负载说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="cpuLoad">—</div>
           <div class="sc-sub" id="cpuLoadSub">1 / 5 / 15 分钟</div>
         </div>
@@ -565,7 +566,7 @@
           </div>
         </article>
         <aside class="dcard glass">
-          <div class="side-title">按类型 <span class="side-r"><span id="memTotalSmall">—</span><button type="button" class="infoi" data-info="mem_types" aria-label="内存构成说明" aria-describedby="infoPop" aria-expanded="false">i</button></span></div>
+          <div class="side-title">按类型 <span class="side-r"><span id="memTotalSmall">—</span><button type="button" class="infoi" data-info="mem_types" aria-label="内存构成说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></span></div>
           <div class="typestack" id="memStack" role="group" aria-label="内存按类型构成"></div>
           <div class="typelegend" id="memLegend"></div>
           <div class="side-foot">按应用 / 缓存 / 共享 / 内核 / 空闲归并 · 悬停或点击查看说明</div>
@@ -574,17 +575,17 @@
 
       <div class="statstrip">
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-net"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>内存压力<button type="button" class="infoi" data-info="mem_psi" aria-label="内存压力说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-net"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>内存压力<button type="button" class="infoi" data-info="mem_psi" aria-label="内存压力说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="memPsiVal">—</div>
           <div class="sc-sub" id="memPsiSub">—</div>
         </div>
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>可用<button type="button" class="infoi" data-info="mem_available" aria-label="可用内存说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>可用<button type="button" class="infoi" data-info="mem_available" aria-label="可用内存说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="memAvailVal">—</div>
           <div class="sc-sub" id="memAvailSub">—</div>
         </div>
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-disk"><svg class="ic" aria-hidden="true"><use href="#i-disk"/></svg></span>交换空间<button type="button" class="infoi" data-info="swap" aria-label="交换空间说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-disk"><svg class="ic" aria-hidden="true"><use href="#i-disk"/></svg></span>交换空间<button type="button" class="infoi" data-info="swap" aria-label="交换空间说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="memSwapVal">—</div>
           <div class="sc-sub" id="memSwapSub">—</div>
         </div>
@@ -636,7 +637,7 @@
             <button type="button" class="seg" data-smode="simple">简约</button>
             <button type="button" class="seg on" data-smode="pro">专业</button>
           </div>
-          <button type="button" class="infoi" data-info="storage_mode" aria-label="存储显示模式说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="storage_mode" aria-label="存储显示模式说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
         </div>
       </div>
 
@@ -655,7 +656,7 @@
           <div class="dcap-list" id="diskCapList"></div>
           <div class="store-trend-row pro-only">
             <span class="store-trend" id="diskTrend">—</span>
-            <button type="button" class="infoi" data-info="trend" aria-label="容量趋势说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+            <button type="button" class="infoi" data-info="trend" aria-label="容量趋势说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           </div>
         </article>
 
@@ -664,7 +665,7 @@
             <div class="hero-kicker">
               <span class="chip c-disk"><svg class="ic" aria-hidden="true"><use href="#i-disk"/></svg></span>
               <span class="cname">磁盘读写</span>
-              <button type="button" class="infoi" data-info="throughput" aria-label="读写速度说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+              <button type="button" class="infoi" data-info="throughput" aria-label="读写速度说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
             </div>
             <span class="legend">
               <span class="lg" style="--sc:var(--rx)"><i></i>读取</span>
@@ -695,7 +696,7 @@
           <div class="hfoot">
             <span class="hf"><em>读取峰值</em><b data-stat="peak">—</b></span>
             <span class="hf"><em>写入峰值</em><b data-stat="peak1">—</b></span>
-            <span class="hf"><em>今日读写 <button type="button" class="infoi" data-info="today_io" aria-label="今日读写量说明" aria-describedby="infoPop" aria-expanded="false">i</button></em><span class="hf-pair"><b id="diskTodayRead">—</b><i>/</i><b id="diskTodayWrite">—</b></span></span>
+            <span class="hf"><em>今日读写 <button type="button" class="infoi" data-info="today_io" aria-label="今日读写量说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></em><span class="hf-pair"><b id="diskTodayRead">—</b><i>/</i><b id="diskTodayWrite">—</b></span></span>
           </div>
         </article>
       </div>
@@ -703,7 +704,7 @@
       <section class="panel glass storepanel" aria-labelledby="storagePoolsTitle">
         <div class="tablehead">
           <h2 id="storagePoolsTitle">存储空间</h2>
-          <button type="button" class="infoi" data-info="pool" aria-label="存储空间与阵列说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="pool" aria-label="存储空间与阵列说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           <span class="tsrc">存储空间 → 阵列 → 成员磁盘</span>
         </div>
         <div class="poolgrid" id="storagePools"></div>
@@ -712,16 +713,16 @@
       <section class="panel glass storepanel" id="storageTopoPanel" aria-labelledby="storageTopoTitle">
         <div class="tablehead">
           <h2 id="storageTopoTitle">存储拓扑</h2>
-          <button type="button" class="infoi" data-info="storage_topo" aria-label="存储拓扑说明" aria-describedby="infoPop" aria-expanded="false">i</button>
-          <span class="tsrc">存储空间 ← 阵列 ← 成员磁盘 · 挂载为只读时单独标注</span>
+          <button type="button" class="infoi" data-info="storage_topo" aria-label="存储拓扑说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
+          <span class="tsrc">本机 → 存储空间 → 阵列 → 成员磁盘 · 点击存储空间或磁盘查看详情</span>
         </div>
-        <div class="topo-list" id="storageTopo"></div>
+        <div class="tpo-stage" id="storageTopo"></div>
       </section>
 
       <section class="panel glass storepanel st-disks" aria-labelledby="diskTableTitle">
         <div class="tablehead">
           <h2 id="diskTableTitle">物理磁盘</h2>
-          <button type="button" class="infoi" data-info="smart_health" aria-label="SMART 健康说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="smart_health" aria-label="SMART 健康说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           <span class="st-dcount" id="diskCount">—</span>
           <span class="tsrc st-env" id="diskEnvSummary">—</span>
           <button type="button" class="link st-permlink" id="smartPermBtn" data-perm-info="1" title="健康、寿命、通电时长与坏道计数需要系统权限；点击查看原因与获取方式">SMART 需系统权限 · 如何获取</button>
@@ -735,7 +736,7 @@
       <section class="panel glass storepanel st-apps" id="storageAppsPanel" aria-labelledby="storageAppsTitle">
         <div class="tablehead">
           <h2 id="storageAppsTitle">应用磁盘读写</h2>
-          <button type="button" class="infoi" data-info="app_io" aria-label="应用磁盘读写说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="app_io" aria-label="应用磁盘读写说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           <span class="tsrc" id="storageAppsSrc">—</span>
         </div>
         <div class="st-topwriter" id="storageTopWriter" hidden></div>
@@ -825,17 +826,17 @@
 
       <div class="statstrip">
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-rx"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></span>今日已下载<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-rx"><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></span>今日已下载<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="netTodayDown">—</div>
           <div class="sc-sub" id="netTodayDownSub">—</div>
         </div>
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-tx"><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></span>今日已上传<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-tx"><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg></span>今日已上传<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="netTodayUp">—</div>
           <div class="sc-sub" id="netTodayUpSub">—</div>
         </div>
         <div class="statcard glass" id="netWeekCard">
-          <div class="sc-top"><span class="chip scchip c-net"><svg class="ic" aria-hidden="true"><use href="#i-net"/></svg></span>过去 7 天<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-net"><svg class="ic" aria-hidden="true"><use href="#i-net"/></svg></span>过去 7 天<button type="button" class="infoi" data-info="net_totals" aria-label="流量统计范围说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="netWeekVal">—</div>
           <div class="sc-sub" id="netWeekSub">—</div>
         </div>
@@ -850,7 +851,7 @@
       <section class="panel glass" aria-labelledby="netCardsTitle">
         <div class="tablehead">
           <h2 id="netCardsTitle">每张网卡</h2>
-          <button type="button" class="infoi" data-info="net_ifaces" aria-label="每张网卡说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="net_ifaces" aria-label="每张网卡说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           <button type="button" class="net-busiest-link" id="netBusiestBtn" disabled title="暂无网络接口数据"><span id="netBusiestTitle">最忙的接口</span> <b id="netBusiestVal">—</b><span class="net-busiest-sub" id="netBusiestSub"></span></button>
           <span class="tsrc">当前速率 · 自开机累计 · 点击查看详情</span>
         </div>
@@ -866,7 +867,7 @@
       <section class="panel glass tablecard" aria-labelledby="openPortsTitle">
         <div class="tablehead">
           <h2 id="openPortsTitle">已开放的端口</h2>
-          <button type="button" class="infoi" data-info="net_ports" aria-label="已开放的端口说明" aria-describedby="infoPop" aria-expanded="false">i</button>
+          <button type="button" class="infoi" data-info="net_ports" aria-label="已开放的端口说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
           <span class="tsrc" id="netOpenPortsMeta">来源 系统连接表</span>
         </div>
         <div class="portcat-legend table-legend" id="netPortLegend" hidden></div>
@@ -925,22 +926,22 @@
         <div class="accel-notice is-warn" id="gpuNotice" hidden></div>
         <div class="statstrip">
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-gpu"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>利用率<button type="button" class="infoi" data-info="gpu_util" aria-label="GPU 利用率口径说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-gpu"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>利用率<button type="button" class="infoi" data-info="gpu_util" aria-label="GPU 利用率口径说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="gpuStatBusy">—</div>
             <div class="sc-sub" id="gpuStatBusySub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>显存<button type="button" class="infoi" data-info="accel_metrics" aria-label="GPU 显存说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>显存<button type="button" class="infoi" data-info="accel_metrics" aria-label="GPU 显存说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="gpuStatMem">—</div>
             <div class="sc-sub" id="gpuStatMemSub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-temp"><svg class="ic" aria-hidden="true"><use href="#i-temp"/></svg></span>温度<button type="button" class="infoi" data-info="accel_metrics" aria-label="设备温度说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-temp"><svg class="ic" aria-hidden="true"><use href="#i-temp"/></svg></span>温度<button type="button" class="infoi" data-info="accel_metrics" aria-label="设备温度说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="gpuStatTemp">—</div>
             <div class="sc-sub" id="gpuStatTempSub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-gpu"><svg class="ic" aria-hidden="true"><use href="#i-gpu"/></svg></span>频率<button type="button" class="infoi" data-info="accel_metrics" aria-label="GPU 频率说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-gpu"><svg class="ic" aria-hidden="true"><use href="#i-gpu"/></svg></span>频率<button type="button" class="infoi" data-info="accel_metrics" aria-label="GPU 频率说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="gpuStatFreq">—</div>
             <div class="sc-sub" id="gpuStatFreqSub">—</div>
           </div>
@@ -1007,22 +1008,22 @@
         <div class="accel-notice is-warn" id="npuNotice" hidden></div>
         <div class="statstrip">
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-npu"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>利用率<button type="button" class="infoi" data-info="npu_util" aria-label="NPU 利用率口径说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-npu"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg></span>利用率<button type="button" class="infoi" data-info="npu_util" aria-label="NPU 利用率口径说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="npuStatBusy">—</div>
             <div class="sc-sub" id="npuStatBusySub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>内存<button type="button" class="infoi" data-info="accel_metrics" aria-label="NPU 内存说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>内存<button type="button" class="infoi" data-info="accel_metrics" aria-label="NPU 内存说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="npuStatMem">—</div>
             <div class="sc-sub" id="npuStatMemSub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-temp"><svg class="ic" aria-hidden="true"><use href="#i-temp"/></svg></span>温度<button type="button" class="infoi" data-info="accel_metrics" aria-label="设备温度说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-temp"><svg class="ic" aria-hidden="true"><use href="#i-temp"/></svg></span>温度<button type="button" class="infoi" data-info="accel_metrics" aria-label="设备温度说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="npuStatTemp">—</div>
             <div class="sc-sub" id="npuStatTempSub">—</div>
           </div>
           <div class="statcard glass">
-            <div class="sc-top"><span class="chip scchip c-npu"><svg class="ic" aria-hidden="true"><use href="#i-npu"/></svg></span>频率<button type="button" class="infoi" data-info="accel_metrics" aria-label="NPU 频率说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+            <div class="sc-top"><span class="chip scchip c-npu"><svg class="ic" aria-hidden="true"><use href="#i-npu"/></svg></span>频率<button type="button" class="infoi" data-info="accel_metrics" aria-label="NPU 频率说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
             <div class="sc-val" id="npuStatFreq">—</div>
             <div class="sc-sub" id="npuStatFreqSub">—</div>
           </div>
@@ -1091,7 +1092,7 @@
 
       <section class="panel glass sens-drives" id="diskTempCard" aria-labelledby="diskTempTitle" hidden>
         <div class="tablehead">
-          <h2 id="diskTempTitle">硬盘温度 <button type="button" class="infoi" data-info="disk_temp" aria-label="硬盘温度说明" aria-describedby="infoPop" aria-expanded="false">i</button></h2>
+          <h2 id="diskTempTitle">硬盘温度 <button type="button" class="infoi" data-info="disk_temp" aria-label="硬盘温度说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></h2>
           <button type="button" class="hero-rule drv-rule" data-open-settings="rules" data-rule-focus="disk_temp" title="打开 设置 → 告警规则，调整硬盘温度阈值">
             <span class="hero-rule-k">预警设置</span>
             <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
@@ -1104,7 +1105,7 @@
 
       <section class="panel glass fanblock" id="fanPanel" aria-labelledby="fanTitle" hidden>
         <div class="tablehead">
-          <h2 id="fanTitle">风扇 <button type="button" class="infoi" data-info="fan_rpm" aria-label="风扇转速说明" aria-describedby="infoPop" aria-expanded="false">i</button></h2>
+          <h2 id="fanTitle">风扇 <button type="button" class="infoi" data-info="fan_rpm" aria-label="风扇转速说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></h2>
           <span class="tsrc" id="fanPanelMeta">读取成功后显示</span>
         </div>
         <div class="fangrid" id="fanGrid"></div>
@@ -1171,12 +1172,12 @@
 
       <div class="statstrip">
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-cpu"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg></span>合计 CPU<button type="button" class="infoi" data-info="container_totals" aria-label="容器合计资源说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-cpu"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg></span>合计 CPU<button type="button" class="infoi" data-info="container_totals" aria-label="容器合计资源说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="boxStatCpu">—</div>
           <div class="sc-sub" id="boxStatCpuSub">—</div>
         </div>
         <div class="statcard glass">
-          <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>合计内存<button type="button" class="infoi" data-info="container_totals" aria-label="容器合计资源说明" aria-describedby="infoPop" aria-expanded="false">i</button></div>
+          <div class="sc-top"><span class="chip scchip c-mem"><svg class="ic" aria-hidden="true"><use href="#i-mem"/></svg></span>合计内存<button type="button" class="infoi" data-info="container_totals" aria-label="容器合计资源说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></div>
           <div class="sc-val" id="boxStatMem">—</div>
           <div class="sc-sub" id="boxStatMemSub">—</div>
         </div>
@@ -1450,7 +1451,6 @@
       </header>
       <div class="settings-main">
       <section class="spane" data-sbody="general">
-        <p class="sd"><span>界面与数据的保留方式</span><span>所有改动只作用于这台 NAS 上的 Maibo</span></p>
         <div class="srow2 first">
           <div class="st"><b>刷新频率</b><span>界面刷新频率；采样始终每秒一次</span><span>可选 1 / 2 / 5 / 10 秒；修改需要管理员权限</span></div>
           <div class="dd" id="setRefreshDd">
@@ -1507,7 +1507,7 @@
           <button type="button" class="sbtn" data-clear="local">重置</button>
         </div>
         <div class="srow2">
-          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒模式回到安静</span><span>采集项恢复默认（允许唤醒休眠硬盘默认关闭）</span><span>关注与别名清空，已忽略的失败服务恢复显示</span><span>告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认</span></div>
+          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭）</span><span>关注与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认</span></div>
           <button type="button" class="sbtn" data-clear="defaults">恢复默认</button>
         </div>
       </section>
@@ -1539,7 +1539,7 @@
           <span class="pill no" id="collectSmartPill" title="正在检测"><i></i>检测中</span>
         </div>
         <div class="srow2">
-          <div class="st"><b>允许唤醒休眠硬盘</b><span>默认关闭：休眠中的机械硬盘跳过温度与 SMART 读取，界面显示「已休眠」</span><span>开启后允许读取并可能唤醒硬盘，温度与 SMART 读取限频到 60 秒周期</span><span>只影响脉搏自身的读取，系统或其他程序仍可能唤醒硬盘</span></div>
+          <div class="st"><b>允许唤醒休眠硬盘</b><span>默认关闭：休眠中的机械硬盘跳过温度与 SMART 读取，界面标注「已休眠 / 休眠中」</span><span>开启后允许读取并可能唤醒硬盘，温度与 SMART 读取限频到 60 秒周期</span><span>只影响脉搏自身的读取，系统或其他程序仍可能唤醒硬盘</span></div>
           <button type="button" class="switch" role="switch" aria-checked="false" aria-label="允许唤醒休眠硬盘" data-collect="wake_hdd"></button>
         </div>
         <div class="srow2">
@@ -1594,7 +1594,7 @@
       </section>
 
       <section class="spane" data-sbody="about" hidden>
-        <div class="srow2 first"><div class="st"><b>版本</b><span>本机运行，界面内置于应用</span></div><span class="sval" id="aboutVersion">0.6.22</span></div>
+        <div class="srow2 first"><div class="st"><b>版本</b><span>本机运行，界面内置于应用</span></div><span class="sval" id="aboutVersion">0.6.29</span></div>
         <div class="srow2"><div class="st"><b>系统</b><span id="aboutOs">—</span></div><span class="sval" id="aboutOsVal">—</span></div>
         <div class="srow2"><div class="st"><b>处理器 · 内存</b><span id="aboutDevice">—</span></div><span class="sval">本机</span></div>
         <div class="srow2">

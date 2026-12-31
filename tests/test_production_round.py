@@ -1804,7 +1804,7 @@ def test_rules_severity_enum_control():
           "非管理员时枚举项禁用")
     check(".rseg { display: flex;" in css
           and "background: var(--seg-bg);" in css
-          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 600; box-shadow: var(--lens-shadow); }" in css
+          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 700; box-shadow: var(--lens-shadow); }" in css
           and "white-space: nowrap;" in css,
           "分段选择器样式：灰槽浮起选中态清晰且文字不换行")
 
@@ -2101,7 +2101,7 @@ def test_sensors_page_layout():
           and 'id="sensSeriesHead"' in sec and 'id="sensSeriesMeta"' in sec,
           "温度主卡：当前最高读数 / 分类磁贴 / 核心温度曲线 / 曲线开关")
     check('<section class="panel glass sens-drives" id="diskTempCard" aria-labelledby="diskTempTitle" hidden>' in sec
-          and '<h2 id="diskTempTitle">硬盘温度 <button type="button" class="infoi" data-info="disk_temp" aria-label="硬盘温度说明" aria-describedby="infoPop" aria-expanded="false">i</button></h2>' in sec
+          and '<h2 id="diskTempTitle">硬盘温度 <button type="button" class="infoi" data-info="disk_temp" aria-label="硬盘温度说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></h2>' in sec
           and 'id="diskTempMeta"' in sec and 'id="diskTempGrid"' in sec
           and 'id="diskTempNote"' in sec,
           "硬盘温度独立成卡，默认隐藏，有盘温传感器才显示，标题带说明入口")
@@ -2151,7 +2151,7 @@ def test_sensors_page_layout():
           "0.1.23 F-03 / 0.2.0 T2.4：概览大数字右对齐贴紧单位，数字 + 单位不拆行（.big 8 处含网络双主读数 / .hbig 11 处含网络上传主读数）")
     check("grid-template-columns: 7px minmax(0, 1fr) 54px 64px;" in css
           and ".ts-row { grid-template-columns: 7px minmax(0, 1fr) 44px 62px; }" in css
-          and ".ts-val { min-width: 0; font-weight: 600;" in css
+          and ".ts-val { min-width: 0; font-weight: 800;" in css
           and "grid-template-columns: 56px 56px;" in css
           and ".t-disc .tbar { grid-template-columns: 40px 42px; gap: 6px; }" in css
           and ".t-apps .tbar { grid-template-columns: 64px 66px; }" in css
@@ -2308,7 +2308,7 @@ def test_sensors_page_layout():
           and ".dhero-card.is-hot .dh-val { color: var(--red-ink); }" in css
           and "var memberTitle = (disk.model || disk.name) +" in js
           and "hot ? ' · ' + diskTempNote(disk)" in js
-          and "(mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 未读取（防止唤醒）' : '')))" in js,
+          and "(mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 休眠中，已跳过温度读取以免唤醒' : '')))" in js,
           "存储页：磁盘表 / 环境摘要 / 阵列成员 / 磁盘抽屉温度超阈值标红并说明阈值")
     check("var accelTempHot = coreTempOver(temp);" in js
           and "stTempEl.classList.toggle('is-hot', accelTempHot);" in js
@@ -3699,16 +3699,16 @@ def test_0_1_32_sensor_colors_and_units():
           and ".c-gray { --c: var(--ink-3); --c-ink: var(--ink-2); }" in css
           and '.nav .seg[data-page="alerts"] { --nc: var(--red); --nc-ink: var(--red-ink); }' in css
           and '.mtab[data-page="storage"] { --nc: var(--disk); --nc-ink: var(--warn-ink); }' in css
-          and ".seg.on { color: var(--nc-ink, var(--ink)); font-weight: 600; }" in css
+          and ".seg.on { color: var(--nc-ink, var(--ink)); font-weight: 700; }" in css
           and "color: var(--nc-ink, var(--accent-ink));" in css,
           "分类 / 导航 / 页签强调文字改走对应 ink token，图形仍取分类原色")
 
     check(".pcat-web { --pc: var(--port-cat-web); --pc-ink: var(--ok-ink); }" in css
           and "--pb-ink: var(--pc-ink, var(--ink-2));" in css
-          and ".portbubble b { font-weight: 600; font-size: 11px; letter-spacing: -.01em; color: var(--pb-ink); }" in css
+          and ".portbubble b { font-weight: 700; font-size: 11px; letter-spacing: -.01em; color: var(--pb-ink); }" in css
           and "color: var(--pc-ink, var(--ink));" in css
           and "color: var(--c-ink, var(--ink));" in css
-          and ".tbar b { font-weight: 600; text-align: right; color: var(--c-ink, var(--ink));" in css
+          and ".tbar b { font-weight: 800; text-align: right; color: var(--c-ink, var(--ink));" in css
           and ".pill.ok { color: var(--ok-ink);" in css
           and ".pill.warn { color: var(--warn-ink);" in css
           and ".pill.bad { color: var(--red-ink);" in css
@@ -3722,7 +3722,7 @@ def test_0_1_32_sensor_colors_and_units():
           and "box-shadow: inset 0 1px 0 var(--bar-hi);" in css
           and ".al-tbar.is-today:not(.has) i { background: color-mix(in srgb, var(--ink) 22%, transparent); }" in css
           and ".al-tbar.is-today i" not in css
-          and ".al-trend-axis span:last-child { color: var(--ink-2); font-weight: 600; }" in css
+          and ".al-trend-axis span:last-child { color: var(--ink-2); font-weight: 700; }" in css
           and "var pct = c > 0 ? Math.max(8, Math.round(c / dayMax * 100)) : 0;" in js
           and "al-tbar' + (c ? ' has' : '') + (isToday ? ' is-today' : '')" in js,
           "告警每日分布改红阶渐变（与热力图 / 迷你柱同阶），零值柱只留基线、今日基线加深；日期轴末位加粗")
@@ -3795,14 +3795,14 @@ def test_0_1_33_copy_no_readonly():
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
     check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' not in html
           and "本机运行，界面内置于应用" in html
-          and 'id="aboutVersion">0.6.22<' in html
+          and 'id="aboutVersion">0.6.29<' in html
           and 'id="repoLink" href="https://github.com/Silas0x00/maibo"' in html
           and "项目开源地址" in html and "GitHub 仓库" in html
           and "源码、版本发布与手动安装包" in html
           and "非应用中心版本可从这里下载" in html
           and 'id="aboutTour"' not in html and 'id="readmeLink"' not in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于移除对外标语 / 旧引导 / README 行，新增项目开源地址并显示版本 0.6.22")
+          "设置 → 关于移除对外标语 / 旧引导 / README 行，新增项目开源地址并显示版本 0.6.29")
     check('id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer"' in html
           and "飞牛应用开放平台开发文档" in html,
           "设置 → 关于「文档依据」提供飞牛应用开放平台开发文档跳转链接")

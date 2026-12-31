@@ -314,7 +314,7 @@
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.22');
+    setText('aboutVersion', ctx.snap.version || '0.6.29');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -438,13 +438,9 @@
       title: '重置本机显示偏好', confirm: '重置偏好', danger: false,
       html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
         '<p>不影响服务端设置、告警记录与历史采样</p>'
-    },
-    defaults: {
-      title: '恢复默认设置', confirm: '恢复默认', danger: false,
-      html: '<p>刷新频率恢复为每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭），关注列表与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值</p>' +
-        '<p>告警记录与历史采样不会被删除</p>'
     }
   };
+  var defaultsPending = false;
 
   function openClearConfirm(scope) {
     var conf = CLEAR_CONFIRM[scope];
@@ -461,7 +457,6 @@
       danger: conf.danger,
       onConfirm: function () {
         if (scope === 'local') clearLocalPrefs();
-        else if (scope === 'defaults') restoreDefaults();
         else performDataClear(scope);
       }
     });
@@ -622,6 +617,10 @@
       showFlash('需要管理员权限才能修改设置');
       return;
     }
+    if (defaultsPending) return;
+    defaultsPending = true;
+    var defBtn = $('[data-clear="defaults"]');
+    if (defBtn) defBtn.disabled = true;
     state.settingsPending = true;
     api('api/settings', {
       method: 'PUT',
@@ -636,6 +635,7 @@
         rule_overrides: {}
       })
     }).then(function (res) {
+      defaultsPending = false;
       state.settingsPending = false;
       if (res && res.settings) state.settings = res.settings;
       state.settingsGuardUntil = Date.now() + 6000;
@@ -646,6 +646,7 @@
       nudgeSnapshot();
       showFlash('设置已恢复默认');
     }).catch(function (err) {
+      defaultsPending = false;
       state.settingsPending = false;
       if (err && err.status === 403) state.admin = false;
       renderSettingsState();

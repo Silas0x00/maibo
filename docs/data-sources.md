@@ -79,8 +79,8 @@
 
 | 字段 | 来源 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| 硬盘温度 | `/sys/class/hwmon/*`（NVMe 驱动 / `drivetemp`） | 可用 | 读到才显示，读不到显示「—」；部分桥接硬盘不返回温度。0.6.0 起机械硬盘受休眠保护（见下节）：默认关闭时仅近期有 I/O 证据的盘读取，其余不读 `drivetemp`，界面显示「已休眠 / 未读取」 |
-| 硬盘 SMART 健康 / 寿命 / 坏道计数 / 通电时长等 | `smartctl -j -n standby -H -A -i /dev/<disk>`（只读、异步、60 秒缓存、4 秒超时；设置「允许唤醒休眠硬盘」开启时去掉 `-n standby`） | 需要权限 | 真机已验证边界：Linux 非 root 被内核拦截 ATA 透传（需 CAP_SYS_RAWIO），NVMe 管理命令需 CAP_SYS_ADMIN；`join-groups: disk` 无法解锁 SMART，故只保留 `docker` 组。只有拿到实质数据（`smart_status`、属性表或 NVMe 日志任一）才 `ok:true`，全空不报成功。失败原因分为「需要系统权限 / 休眠中（未唤醒）/ 未读取（防止唤醒）/ 读取超时 / 无法打开设备」，解析器对退出位 4（SMART / ATA 命令失败）且无实质数据归类「需要系统权限」。存储表 / 抽屉 / 计数在不可读时显示「— · 需要系统权限」，不凭空列。ATA 5/187/197/198/199、NVMe `percentage_used` / `available_spare` / `unsafe_shutdowns` / `power_cycles` / `media_errors` / `critical_warning` / `data_units_read` / `data_units_written` 等字段有夹具测试。0.6.0 起默认不对休眠或状态未知的机械盘启动 `smartctl`，结果合并为跳过条目 |
+| 硬盘温度 | `/sys/class/hwmon/*`（NVMe 驱动 / `drivetemp`） | 可用 | 读到才显示，读不到显示「—」；部分桥接硬盘不返回温度。0.6.0 起机械硬盘受休眠保护（见下节）：默认关闭时仅近期有 I/O 证据的盘读取，其余不读 `drivetemp`，界面显示「已休眠 / 休眠中」 |
+| 硬盘 SMART 健康 / 寿命 / 坏道计数 / 通电时长等 | `smartctl -j -n standby -H -A -i /dev/<disk>`（只读、异步、60 秒缓存、4 秒超时；设置「允许唤醒休眠硬盘」开启时去掉 `-n standby`） | 需要权限 | 真机已验证边界：Linux 非 root 被内核拦截 ATA 透传（需 CAP_SYS_RAWIO），NVMe 管理命令需 CAP_SYS_ADMIN；`join-groups: disk` 无法解锁 SMART，故只保留 `docker` 组。只有拿到实质数据（`smart_status`、属性表或 NVMe 日志任一）才 `ok:true`，全空不报成功。失败原因分为「需要系统权限 / 休眠中（未唤醒）/ 未读取（防止唤醒）/ 读取超时 / 无法打开设备」（接口 `error` 文案保留原始原因，0.6.24 起界面统一显示「已休眠 / 休眠中」），解析器对退出位 4（SMART / ATA 命令失败）且无实质数据归类「需要系统权限」。存储表 / 抽屉 / 计数在不可读时显示「— · 需要系统权限」，不凭空列。ATA 5/187/197/198/199、NVMe `percentage_used` / `available_spare` / `unsafe_shutdowns` / `power_cycles` / `media_errors` / `critical_warning` / `data_units_read` / `data_units_written` 等字段有夹具测试。0.6.0 起默认不对休眠或状态未知的机械盘启动 `smartctl`，结果合并为跳过条目 |
 | 风扇转速 | `/sys/class/hwmon/*/fan*_input` | 未读到 | 真机 hwmon 无 fan 输入；fnOS 的风扇转速由平台内部管理、不在 sysfs，本应用不接入内部接口；读到时显示 RPM 与传感页风扇面板，否则显示「—」并说明原因 |
 | GPU 型号 / 驱动 / 利用率 / 显存 / 温度 / 频率 / 设备明细 | `/sys/class/drm/card*`、`/sys/bus/pci/devices/*`、`/sys/class/hwmon/*`、`/proc/driver/nvidia/gpus/*/information` | 部分可用 | 只读 sysfs，不打开设备节点、不调用 NVML / nvidia-smi。AMD 780M 已验证；Intel 用 `rc6_residency_ms` / gtidle 估算，NVIDIA 无 sysfs 利用率 / 显存读数时显示「—」加说明；无设备时页面提示不支持。详情接口 `api/entity/gpu/<index\|pci>` |
 | NPU 型号 / 驱动 / 利用率 / 内存 / 温度 / 频率 / 设备明细 | `/sys/class/accel/accel*`、`/sys/bus/pci/devices/*`（class 0x1200，排除 QAT / DLB / IAA）、`/sys/class/hwmon/*` | 待真机验证 | 真机无 NPU；Intel 用 `npu_busy_time_us` 差分等字段，AMD amdxdna 仅静态信息（利用率需特权 ioctl，显示「—」）；详情接口 `api/entity/npu/<index\|pci>` |
@@ -99,7 +99,7 @@
 - **默认关闭（`wake_hdd=false`）的读取行为**：
   - 温度：仅 `active` 的机械盘读 `drivetemp`（活跃盘温度缓存 15 秒，`HDD_TEMP_ACTIVE_TTL`）；`sleeping` 或 `unknown` 机械盘**不读**温控文件，传感器项保留并带 `temp_c: null`、`power_state`（`sleeping` / `unknown`）、`asleep`（仅 `sleeping` 为真）、`temp_skipped: true`；`_disk_temps` / `disk_max` / `storage.temp_max` 不包含被跳过的盘，**不进最高温度与「硬盘温度」告警**。NVMe / 固态始终照常读取。
   - SMART：`_smart_snapshot()` 对 `state != active` 的机械盘不加入探测名单（不启动 `maibo-smart` 线程），在 `smart.disks[<disk>]` 合并跳过条目 `{ok:false, skipped:true, asleep, power_state, error}`，`error` 为「休眠中（未唤醒）」或「未读取（防止唤醒）」；全部机械盘都被跳过且无可用结果时 `smart.available=false`、`reason` 取对应原因，不误报「需要系统权限」。探测命令本身仍带 `-n standby`。
-  - 快照字段：`storage.disks[]` 每块盘带 `power_state`（`active` / `sleeping` / `unknown`；非机械盘恒为 `active`）、`asleep`、`temp_skipped`；`storage.wake_hdd` 回显当前开关；传感器跳过项同样带 `power_state` / `asleep` / `temp_skipped`。传感页 / 存储表 / 成员卡 / 磁盘抽屉按此显示「已休眠」（中性色）或「未读取」；能力检测输出「硬盘 SMART：休眠中 / 未读取」及对应原因。
+  - 快照字段：`storage.disks[]` 每块盘带 `power_state`（`active` / `sleeping` / `unknown`；非机械盘恒为 `active`）、`asleep`、`temp_skipped`；`storage.wake_hdd` 回显当前开关；传感器跳过项同样带 `power_state` / `asleep` / `temp_skipped`。传感页 / 存储表 / 成员卡 / 磁盘抽屉按此显示「已休眠」或「休眠中」（中性色，0.6.24 起不再显示「未读取」）；能力检测输出「硬盘 SMART：休眠中」及对应原因。
 - **开启允许唤醒（`wake_hdd=true`）**：机械盘温度直接读取，但同一块盘 60 秒内复用缓存（`HDD_TEMP_WAKE_TTL`）；SMART 探测去掉 `-n standby`（`smartctl -j -H -A -i /dev/<disk>`），沿用 60 秒探测节流（`SMART_TTL`），探测成功把该盘标记为近期活跃。温度与 SMART 读取因此最多每 60 秒触发一次真实读盘。
 - **真机边界（未验证）**：fnOS 真机上 sysfs 是否暴露 `runtime_status` / `state`、`drivetemp` 读取是否触发机械盘唤醒、`smartctl -n standby` 与去掉该参数后的真实唤醒行为尚未在真机确认；实现按「无法确认状态就保守跳过」降级，不宣称「绝不唤醒」。存放告警 / 历史 / 配置在应用自己的数据目录，不涉及对 NAS 磁盘的写操作。
 
@@ -110,6 +110,8 @@
 - **阵列摘要**：成员数 = `raid_disks`，在线数 = `active_disks`；界面文案「N 块成员 · M 块在线」。
 - **应用磁盘读写**：容器逐项来自 Docker 块设备统计；末行「系统与其它进程（估算）」= 全部物理磁盘读写合计（`/proc/diskstats` 口径）− 容器合计，属差额估算，界面标注「估算」。宿主机逐进程 `/proc/<pid>/io` 需 root，本版本不读取、不伪造。
 - **只读挂载与阵列健康**：卷挂载选项含 `ro` 时下发 `storage.volumes[].readonly`，存储页拓扑与摘要单独标注「只读挂载」；阵列 `mismatch_cnt` 非 0 时在详情与拓扑标注「一致性差异 N」；块成员 `errors > 0` 标注「块成员有读取错误」。只读状态仍按真实挂载选项展示，不做猜测。
+- **系统盘展示与拓扑（0.6.28）**：数据卷容量合计与容量告警仍只统计数据存储空间、不含系统盘（`storage.volumes[].kind === "system"` 的卷不计入 `storagePoolUsage`、概览存储卡主读数 / 分段条与分段比例）；系统盘在概览存储卡明细末行 `.lg.volrow.is-sys`、存储页容量卡 `.dcap-row.is-sys`（标注不计入上方容量合计）、汇总 chips「N 块系统盘」与存储拓扑「直通 · 系统盘 · 不入阵列」中单独展示。存储拓扑完全由 `/api/snapshot` 现有 `storage.volumes` / `arrays` / `disks` 推导（未挂载阵列与未分配磁盘分别成 lane），不新增接口或字段。
+- **多存储空间展示（0.6.29）**：`/api/snapshot` 仍返回全部 `storage.volumes`；概览存储卡只列前 3 个数据存储空间、存储页容量卡只列前 4 个，其余合并为「另有 N 个存储空间」属于前端展示层收敛，不改变 `storagePoolUsage`、容量主读数、分段比例与容量告警口径；每个存储空间仍完整列在存储页下方「存储空间」卡片中。
 - **容量十进制**：全站容量与内存按 `1 GB = 1000³ B` 换算（与硬盘厂商标称及 `MemTotal` 口径一致）；16 GB 机器（`MemTotal = 16018812928` B）显示「16 GB」；速率类单位（MB/s 等）不变。
 
 ## 历史与聚合

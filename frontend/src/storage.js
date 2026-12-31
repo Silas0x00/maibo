@@ -62,9 +62,21 @@
     return !!(d && d.temp_skipped && d.temp_c == null && !diskAsleep(d));
   }
 
+  // 休眠相关展示统一口径：明确休眠显示「已休眠」，休眠保护跳过的未知 / 待机盘显示「休眠中」
+  function diskSleepTxt(asleep, skipped) {
+    if (asleep) return '已休眠';
+    if (skipped) return '休眠中';
+    return '';
+  }
+
+  function diskSleepLabel(d) {
+    return diskSleepTxt(diskAsleep(d), diskTempSkipped(d));
+  }
+
   function diskState(d) {
     if (d.faulty) return { label: '故障', cls: 'bad' };
     if (diskAsleep(d)) return { label: '已休眠', cls: 'no' };
+    if (diskTempSkipped(d)) return { label: '休眠中', cls: 'no' };
     if (d.spare) return { label: '备用', cls: 'info' };
     if (d.member_state) {
       var st = String(d.member_state);
@@ -275,6 +287,7 @@
     var el = byId('diskSummary');
     if (!el) return;
     var dataVols = (vols || []).filter(function (v) { return v.kind !== 'system'; });
+    var sysVols = (vols || []).filter(function (v) { return v.kind === 'system'; });
     // 单成员阵列（fnOS 的单盘卷）按单盘存储空间单独计数与统计异常，不混进 RAID 阵列
     var allArrays = arrays || [];
     var realArrays = allArrays.filter(function (a) { return !a.single_disk; });
@@ -293,6 +306,7 @@
     var parts = [];
     parts.push('<span class="spill">' + (disks || []).length + ' 块磁盘</span>');
     parts.push('<span class="spill">' + dataVols.length + ' 个存储空间</span>');
+    if (sysVols.length) parts.push('<span class="spill">' + sysVols.length + ' 块系统盘</span>');
     if (realArrays.length) {
       parts.push('<span class="spill">' + realArrays.length + ' 个 RAID 阵列</span>');
       if (pushIssues(realArrays, 'array')) parts.push('<span class="spill is-ok">阵列正常</span>');
@@ -307,6 +321,18 @@
     el.innerHTML = parts.join('');
   }
 
+  var CAP_VOL_ROWS = 4;
+
+  function volumeSum(list) {
+    var total = 0, used = 0, avail = 0;
+    (list || []).forEach(function (v) {
+      total += Number(v.total) || 0;
+      used += Number(v.used) || 0;
+      avail += Number(v.avail) || 0;
+    });
+    return { total: total, used: used, avail: avail, pct: total > 0 ? (used / total * 100) : null };
+  }
+
   function storagePoolUsage(st) {
     var vols = (st && st.volumes) || [];
     var dataVols = vols.filter(function (v) { return v.kind !== 'system'; });
@@ -318,19 +344,141 @@
         avail: st ? st.avail : null, pct: st ? st.pct : null
       };
     }
-    var total = 0, used = 0, avail = 0;
-    pool.forEach(function (v) {
-      total += Number(v.total) || 0;
-      used += Number(v.used) || 0;
-      avail += Number(v.avail) || 0;
-    });
+    var sum = volumeSum(pool);
     return {
-      has: total > 0,
-      total: total,
-      used: total > 0 ? used : null,
-      avail: avail,
-      pct: total > 0 ? (used / total * 100) : null
+      has: sum.total > 0,
+      total: sum.total,
+      used: sum.total > 0 ? sum.used : null,
+      avail: sum.avail,
+      pct: sum.pct
     };
+  }
+
+  function dcapSegHtml(v) {
+    var p = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
+    var cls = capacityClass(v.pct);
+    var g = Math.max(1, Math.round(Number(v.total) || 1));
+    var key = v.id || v.mount || '';
+    var label = v.label || v.mount || '存储空间';
+    var pctTxt = fmtPct1(v.pct);
+    var usedTxt = fmtBytes(v.used);
+    var totalTxt = fmtBytes(v.total);
+    return '<span class="dcap-seg ' + cls + '" data-poolseg="' + esc(key) + '"' +
+      ' data-poolseg-label="' + esc(label) + '"' +
+      ' data-poolseg-mount="' + esc(v.mount || '—') + '"' +
+      ' data-poolseg-used="' + esc(usedTxt) + '"' +
+      ' data-poolseg-avail="' + esc(fmtBytes(v.avail)) + '"' +
+      ' data-poolseg-total="' + esc(totalTxt) + '"' +
+      ' data-poolseg-pct="' + esc(pctTxt) + '"' +
+      ' role="button" tabindex="0" aria-describedby="infoPop" aria-expanded="false" aria-label="' +
+      esc(label + ' 已用 ' + pctTxt + ' · ' + usedTxt + ' / ' + totalTxt + '，查看占比与可用空间') + '"' +
+      ' style="flex:' + g + ' 1 0"><i style="width:' + p.toFixed(1) + '%"></i></span>';
+  }
+
+  function dcapRestSegHtml(rest) {
+    var agg = volumeSum(rest);
+    var cls = capacityClass(agg.pct);
+    var n = rest.length;
+    var name = '另有 ' + n + ' 个存储空间';
+    var pctTxt = fmtPct1(agg.pct);
+    var usedTxt = fmtBytes(agg.used);
+    var totalTxt = fmtBytes(agg.total);
+    var g = Math.max(1, Math.round(Number(agg.total) || 1));
+    var pct = agg.pct != null && !isNaN(agg.pct) ? clamp(agg.pct, 0, 100) : 0;
+    return '<span class="dcap-seg is-rest' + (cls ? ' ' + cls : '') + '" data-poolseg="__rest"' +
+      ' data-poolseg-rest="1" data-poolseg-count="' + n + '"' +
+      ' data-poolseg-label="' + esc(name) + '"' +
+      ' data-poolseg-used="' + esc(usedTxt) + '"' +
+      ' data-poolseg-avail="' + esc(fmtBytes(agg.avail)) + '"' +
+      ' data-poolseg-total="' + esc(totalTxt) + '"' +
+      ' data-poolseg-pct="' + esc(pctTxt) + '"' +
+      ' role="button" tabindex="0" aria-describedby="infoPop" aria-expanded="false" aria-label="' +
+      esc(name + ' 已用 ' + pctTxt + ' · ' + usedTxt + ' / ' + totalTxt + '，查看占比与可用空间') + '"' +
+      ' style="flex:' + g + ' 1 0"><i style="width:' + pct.toFixed(1) + '%"></i></span>';
+  }
+
+  function dcapRowHtml(v) {
+    return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + (v.readonly ? '（只读挂载）' : '') + ' 详情">' +
+      '<span class="dcap-dot"></span><b>' + esc(v.label || v.mount || '存储空间') + '</b>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
+      '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
+      '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+  }
+
+  function dcapSysRowHtml(v) {
+    return '<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看' + esc(v.label || '系统盘') + '详情（不计入上方容量合计）' + (v.readonly ? ' · 只读挂载' : '') + '">' +
+      '<span class="dcap-dot"></span><b>' + esc(v.label || '系统盘') + '</b>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
+      '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
+      '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+  }
+
+  function dcapRestRowHtml(rest, totalCount) {
+    var agg = volumeSum(rest);
+    var cls = capacityClass(agg.pct);
+    var n = rest.length;
+    var pctTxt = fmtPct1(agg.pct);
+    return '<button type="button" class="dcap-row is-rest" data-vol-toggle="cap" data-poolseg-row="__rest"' +
+      ' aria-expanded="false" aria-label="' + esc('另有 ' + n + ' 个存储空间，已用 ' + pctTxt + '，展开查看全部 ' + totalCount + ' 个存储空间') + '"' +
+      ' title="' + esc('展开查看全部 ' + totalCount + ' 个存储空间') + '">' +
+      '<span class="dcap-dot"></span><b>' + esc('另有 ' + n + ' 个存储空间') + '</b>' +
+      '<span class="dcap-usage">' + esc(fmtBytes(agg.used) + ' / ' + fmtBytes(agg.total)) + '</span>' +
+      '<span class="dcap-pct ' + cls + '">' + esc(pctTxt) + '</span>' +
+      '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+  }
+
+  function dcapMoreRowHtml() {
+    var label = '收起，只看前 ' + CAP_VOL_ROWS + ' 个';
+    return '<button type="button" class="dcap-row is-collapse" data-vol-toggle="cap" aria-expanded="true"' +
+      ' aria-label="' + esc('收起存储空间列表，只看前 ' + CAP_VOL_ROWS + ' 个') + '" title="' + esc(label) + '">' +
+      '<span class="dcap-more-txt">' + esc(label) + '</span>' +
+      '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+  }
+
+  function renderCapacityBar(bar, poolVols, shown, rest) {
+    if (!bar) return;
+    bar.hidden = !poolVols.length;
+    var barHtml = shown.map(dcapSegHtml).join('') + (rest.length ? dcapRestSegHtml(rest) : '');
+    var segCount = shown.length + (rest.length ? 1 : 0);
+    bar.classList.toggle('is-dense', segCount > 8);
+    if (bar._html !== barHtml) {
+      replaceHTML(bar, barHtml);
+      bar._html = barHtml;
+    }
+  }
+
+  function renderCapacityList(list, shown, rest, sysVols, totalCount, open, collapse) {
+    if (!list) return;
+    var oldScroll = list.querySelector('.dcap-scroll');
+    var prevTop = oldScroll ? oldScroll.scrollTop : 0;
+    var rowsHtml = shown.map(dcapRowHtml).join('');
+    var sysHtml = sysVols.map(dcapSysRowHtml).join('');
+    var toggleHtml = rest.length ? dcapRestRowHtml(rest, totalCount)
+      : (collapse ? dcapMoreRowHtml() : '');
+    var html = '';
+    if (shown.length || toggleHtml || sysHtml) {
+      html = '<div class="dcap-scroll' + (open ? ' is-all' : '') + '">' + rowsHtml + '</div>' +
+        toggleHtml + sysHtml;
+    }
+    if (list._html === html) return;
+    replaceHTML(list, html);
+    list._html = html;
+    var newScroll = list.querySelector('.dcap-scroll');
+    if (newScroll && prevTop > 0) newScroll.scrollTop = prevTop;
+  }
+
+  function toggleCapVols() {
+    state.capVolsOpen = !state.capVolsOpen;
+    var snap = state.snapshot;
+    var st = (snap && snap.storage) || {};
+    renderStorageCapacity(st, st.volumes || []);
+    var btn = $('#diskCapList [data-vol-toggle="cap"]');
+    if (btn) {
+      if (btn.scrollIntoView) btn.scrollIntoView({ block: 'nearest' });
+      try { btn.focus({ preventScroll: true }); } catch (e) { try { btn.focus(); } catch (e2) {} }
+    }
   }
 
   function renderStorageCapacity(st, vols) {
@@ -338,13 +486,13 @@
     var sysVols = (vols || []).filter(function (v) { return v.kind === 'system'; });
     var poolVols = dataVols.length ? dataVols : (vols || []);
     if (!dataVols.length) sysVols = [];
-    var tot = 0, used = 0, avail = 0;
-    poolVols.forEach(function (v) {
-      tot += Number(v.total) || 0;
-      used += Number(v.used) || 0;
-      avail += Number(v.avail) || 0;
-    });
-    var pct = tot > 0 ? (used / tot * 100) : null;
+    var sum = volumeSum(poolVols);
+    var tot = sum.total, used = sum.used, avail = sum.avail, pct = sum.pct;
+    if (poolVols.length <= CAP_VOL_ROWS) state.capVolsOpen = false;
+    var collapse = poolVols.length > CAP_VOL_ROWS;
+    var open = collapse && !!state.capVolsOpen;
+    var shown = collapse && !open ? poolVols.slice(0, CAP_VOL_ROWS) : poolVols;
+    var rest = collapse && !open ? poolVols.slice(CAP_VOL_ROWS) : [];
     var usedSplit = splitBytes(tot > 0 ? used : null);
     setText('diskBig', tot > 0 ? usedSplit.num : '—');
     setText('diskUnit', tot > 0 ? usedSplit.unit : '');
@@ -352,53 +500,8 @@
       ? ('已用 ' + fmtPct1(pct) + ' · 共 ' + fmtBytes(tot) + ' · 可用 ' + fmtBytes(avail))
       : '未检测到已挂载的存储空间');
     var bar = byId('diskCapBar');
-    if (bar) {
-      bar.hidden = !poolVols.length;
-      var barHtml = poolVols.map(function (v) {
-        var p = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
-        var cls = capacityClass(v.pct);
-        var g = Math.max(1, Math.round(Number(v.total) || 1));
-        var key = v.id || v.mount || '';
-        var label = v.label || v.mount || '存储空间';
-        var pctTxt = fmtPct1(v.pct);
-        var usedTxt = fmtBytes(v.used);
-        var totalTxt = fmtBytes(v.total);
-        return '<span class="dcap-seg ' + cls + '" data-poolseg="' + esc(key) + '"' +
-          ' data-poolseg-label="' + esc(label) + '"' +
-          ' data-poolseg-mount="' + esc(v.mount || '—') + '"' +
-          ' data-poolseg-used="' + esc(usedTxt) + '"' +
-          ' data-poolseg-avail="' + esc(fmtBytes(v.avail)) + '"' +
-          ' data-poolseg-total="' + esc(totalTxt) + '"' +
-          ' data-poolseg-pct="' + esc(pctTxt) + '"' +
-          ' role="button" tabindex="0" aria-describedby="infoPop" aria-expanded="false" aria-label="' +
-          esc(label + ' 已用 ' + pctTxt + ' · ' + usedTxt + ' / ' + totalTxt + '，查看占比与可用空间') + '"' +
-          ' style="flex:' + g + ' 1 0"><i style="width:' + p.toFixed(1) + '%"></i></span>';
-      }).join('');
-      if (bar._html !== barHtml) {
-        replaceHTML(bar, barHtml);
-        bar._html = barHtml;
-      }
-    }
-    var list = byId('diskCapList');
-    if (list) {
-      var rows = poolVols.map(function (v) {
-        return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + (v.readonly ? '（只读挂载）' : '') + ' 详情">' +
-          '<span class="dcap-dot"></span><b>' + esc(v.label || v.mount || '存储空间') + '</b>' +
-          '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
-          '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
-          '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
-          '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
-      });
-      sysVols.forEach(function (v) {
-        rows.push('<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看系统盘详情' + (v.readonly ? '（只读挂载）' : '') + '">' +
-          '<span class="dcap-dot"></span><b>系统盘</b>' +
-          '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
-          '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
-          '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
-          '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>');
-      });
-      replaceHTML(list, rows.join(''));
-    }
+    renderCapacityBar(bar, poolVols, shown, rest);
+    renderCapacityList(byId('diskCapList'), shown, rest, sysVols, poolVols.length, open, collapse);
     if (activePoolSeg) highlightPoolSeg(activePoolSeg);
     if (popEl && popTrigger && popTrigger.hasAttribute && popTrigger.hasAttribute('data-poolseg') &&
         popEl.classList.contains('on')) {
@@ -476,6 +579,21 @@
     return { text: '—', cls: '' };
   }
 
+  function diskSmartCells(d, sm, smartAny) {
+    if (!smartAny) return '';
+    var asleep = diskAsleep(d) || !!(sm && sm.skipped && sm.asleep);
+    var skipped = !asleep && (diskTempSkipped(d) || !!(sm && sm.skipped));
+    var info = smartHealthShort(sm);
+    var txt = asleep ? '已休眠' : (skipped ? '休眠中' : info.text);
+    var title = asleep ? '已休眠，未主动读取 SMART'
+      : (skipped ? '休眠中，为避免唤醒未读取 SMART' : ((sm && sm.error) ? sm.error : ''));
+    var ok = !!(sm && sm.ok);
+    return '<span class="tcell-pill pro-only"><span class="tcell-main ' + (asleep || skipped ? 'is-muted' : info.cls) + '"' +
+      (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(txt) + '</span></span>' +
+      '<span class="tnum tcell-main pro-only"' + (ok && sm.power_on_hours != null ? ' title="' + esc('通电 ' + fmtPowerHours(sm.power_on_hours)) + '"' : '') + '>' +
+      esc(ok && sm.power_on_hours != null ? fmtPowerShort(sm.power_on_hours) : '—') + '</span>';
+  }
+
   function renderDiskTable(st, vols, arrays, disks) {
     var host = byId('diskTable');
     if (!host) return;
@@ -517,7 +635,7 @@
           '<button type="button" class="link" data-perm-info="1">无法读取的原因与获取方式</button>';
       } else if (smartOkCount < disks.length) {
         noteEl.innerHTML = '<span>已读取 <b>' + smartOkCount + ' / ' + disks.length + '</b> 块磁盘的 SMART；其余不可用项显示「—」' +
-          (skipN ? '（' + skipN + ' 块已休眠或未读取）' : '') + '。</span>';
+          (skipN ? '（其中 ' + skipN + ' 块休眠中）' : '') + '。</span>';
       } else {
         noteEl.innerHTML = '<span><b>SMART 已读取</b> · 健康、寿命与通电时长来自系统健康信息。</span>';
       }
@@ -576,24 +694,12 @@
       }
       var slotHtml = d.slot != null ? '<span class="tslot pro-only">阵列槽位 ' + esc(String(d.slot)) + '</span>' : '';
       var busy = d.busy_pct != null && !isNaN(d.busy_pct) ? clamp(d.busy_pct, 0, 100) : 0;
-      var sm = smartMap[d.name] || null;
-      var smAsleep = diskAsleep(d) || !!(sm && sm.skipped && sm.asleep);
-      var smSkipped = !smAsleep && (diskTempSkipped(d) || !!(sm && sm.skipped));
-      var smTxt = smAsleep ? '已休眠' : (smSkipped ? '未读取' : smartHealthShort(sm).text);
-      var smartCells = '';
-      if (smartAny) {
-        var smInfo = smartHealthShort(sm);
-        var smOk = !!(sm && sm.ok);
-        smartCells = '<span class="tcell-pill pro-only"><span class="tcell-main ' + (smAsleep || smSkipped ? 'is-muted' : smInfo.cls) + '"' +
-          (sm && sm.error ? ' title="' + esc(sm.error) + '"' : '') + '>' + esc(smTxt) + '</span></span>' +
-          '<span class="tnum tcell-main pro-only"' + (smOk && sm.power_on_hours != null ? ' title="' + esc('通电 ' + fmtPowerHours(sm.power_on_hours)) + '"' : '') + '>' +
-          esc(smOk && sm.power_on_hours != null ? fmtPowerShort(sm.power_on_hours) : '—') + '</span>';
-      }
+      var smartCells = diskSmartCells(d, smartMap[d.name] || null, smartAny);
       var dAsleep = diskAsleep(d);
       var dSkipped = diskTempSkipped(d);
-      var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c) : (dAsleep ? '已休眠' : (dSkipped ? '未读取' : '—'));
+      var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c) : (diskSleepLabel(d) || '—');
       var tempCls = d.temp_c != null ? (hot ? ' is-hot' : '') : ((dAsleep || dSkipped) ? ' is-muted' : '');
-      var tempTitle = d.temp_c != null ? (hot ? diskTempNote(d) : '') : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '磁盘当前未读取温度（防止唤醒）；可在 设置 → 采集 中允许唤醒' : ''));
+      var tempTitle = d.temp_c != null ? (hot ? diskTempNote(d) : '') : (dAsleep ? '磁盘已休眠，未主动读取温度' : (dSkipped ? '磁盘休眠中，已跳过温度读取以免唤醒；可在 设置 → 采集 中允许唤醒' : ''));
       return '<div class="trow" data-entity="' + esc(ent('disk', d.name)) + '" role="button" tabindex="0" title="查看 ' + esc(d.name) + ' 详情">' +
         '<span class="tdisk">' + procAvatarHtml(d.name || '', 'disk') +
         '<span class="tdisk-col"><b>' + esc(entityLabelOf('disk', d.name, d.name)) + slotHtml + watchTagHtml('disk', d.name) + '</b><em>' + esc(d.model || '—') + '</em></span></span>' +
@@ -738,7 +844,7 @@
       }
       cls += ' is-spare';
     } else if (disk.member_state && (String(disk.member_state).indexOf('in_sync') !== -1 || disk.member_state === 'active')
-        && !diskAsleep(disk)) {
+        && !diskAsleep(disk) && !diskTempSkipped(disk)) {
       label = (arr && arr.single_disk) ? '正常' : '成员 · 正常';
     }
     if (pro && disk.member_errors != null && disk.member_errors > 0) label += ' · 错误 ' + disk.member_errors;
@@ -747,10 +853,10 @@
     if (pro && disk.slot != null) metaBits.push('阵列槽位 ' + disk.slot);
     var mAsleep = diskAsleep(disk);
     var mSkipped = diskTempSkipped(disk);
-    var mTempTxt = disk.temp_c != null ? fmtTemp(disk.temp_c) : (mAsleep ? '已休眠' : (mSkipped ? '未读取' : '—'));
+    var mTempTxt = disk.temp_c != null ? fmtTemp(disk.temp_c) : (diskSleepLabel(disk) || '—');
     var memberTitle = (disk.model || disk.name) +
       (hot ? ' · ' + diskTempNote(disk)
-        : (mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 未读取（防止唤醒）' : ''))) +
+        : (mAsleep ? ' · 已休眠，未主动读取温度' : (mSkipped ? ' · 休眠中，已跳过温度读取以免唤醒' : ''))) +
       ' · 点击查看磁盘详情';
     return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('disk', disk.name)) +
       '" title="' + esc(memberTitle) + '">' +
@@ -933,91 +1039,7 @@
     replaceHTML(host, html);
   }
 
-  function renderStorageTopology(ctx) {
-    var host = byId('storageTopo');
-    if (!host) return;
-    var st = ctx.storage || {};
-    var vols = st.volumes || [];
-    var arrays = st.arrays || [];
-    var diskMap = {};
-    (st.disks || []).forEach(function (d) { diskMap[d.name] = d; });
-    var arrByName = {};
-    arrays.forEach(function (a) { arrByName[a.name] = a; });
-    var usedArr = {};
-    function diskChip(name) {
-      if (diskMap[name]) {
-        return '<button type="button" class="topo-disk" data-entity="' + esc(ent('disk', name)) +
-          '" title="查看 ' + esc(name) + ' 详情">' + esc(name) + '</button>';
-      }
-      return '<span class="topo-disk is-missing" title="未在磁盘列表中找到该成员">' + esc(name) + '（未检测到）</span>';
-    }
-    function arrTags(arr) {
-      var bits = '';
-      if (arr.state === 'offline') bits += '<span class="tag c-diag">离线</span>';
-      else if (arr.degraded) bits += '<span class="tag c-diag">降级</span>';
-      else if (arr.state === 'readonly') bits += '<span class="tag c-diag-warn">写保护</span>';
-      if (arr.sync && arr.sync.action) {
-        var p = arr.sync.pct;
-        bits += '<span class="tag c-diag-warn">' + esc(syncLabel(arr.sync.action) +
-          (p != null && !isNaN(p) ? ' ' + fmtPct1(p) : '')) + '</span>';
-      }
-      if (arr.mismatch_cnt != null && Number(arr.mismatch_cnt) > 0) {
-        bits += '<span class="tag c-diag-warn">一致性差异 ' + esc(String(arr.mismatch_cnt)) + '</span>';
-      }
-      var errMem = (arr.members || []).filter(function (m) {
-        return m && m.errors != null && Number(m.errors) > 0;
-      });
-      if (errMem.length) bits += '<span class="tag c-diag-warn">' + errMem.length + ' 块成员有读取错误</span>';
-      return bits;
-    }
-    function arrNameHtml(arr) {
-      return esc(arr.single_disk ? '单盘' : (arr.name + ' · ' + raidLabel(arr)));
-    }
-    var rows = [];
-    vols.forEach(function (v) {
-      var an = v.array || (v.arrays && v.arrays[0]);
-      var arr = an ? arrByName[an] : null;
-      if (arr) usedArr[arr.name] = true;
-      var volTxt = (v.kind === 'system' ? '系统盘' : (v.label || v.mount || '存储空间')) +
-        (v.kind !== 'system' && v.mount ? ' ' + v.mount : '');
-      var tags = '<span class="tag">' + esc(v.fstype || '已挂载') + '</span>';
-      if (v.readonly) tags += '<span class="tag c-diag">只读挂载</span>';
-      var arrHtml = arr
-        ? ('<span class="topo-arr">' + arrNameHtml(arr) + '</span>' +
-           (arrTags(arr) ? '<span class="topo-tags">' + arrTags(arr) + '</span>' : ''))
-        : '<span class="topo-arr">未检测到阵列</span>';
-      var diskNames = (v.disks || []).slice();
-      if (!diskNames.length && arr) {
-        diskNames = (arr.members || []).map(function (m) { return m.disk; }).filter(Boolean);
-      }
-      var disksHtml = diskNames.length
-        ? diskNames.map(diskChip).join('')
-        : '<span class="topo-disk is-missing">未检测到成员盘</span>';
-      rows.push('<div class="topo-item">' +
-        '<span class="topo-vol">' + esc(volTxt) + '</span>' +
-        '<span class="topo-tags">' + tags + '</span>' +
-        '<span class="topo-arrow" aria-hidden="true">←</span>' +
-        arrHtml +
-        '<span class="topo-disks">' + disksHtml + '</span>' +
-        '</div>');
-    });
-    arrays.forEach(function (arr) {
-      if (usedArr[arr.name]) return;
-      var diskNames = (arr.members || []).map(function (m) { return m.disk; }).filter(Boolean);
-      rows.push('<div class="topo-item">' +
-        '<span class="topo-vol">未挂载到已解析存储空间</span>' +
-        '<span class="topo-arrow" aria-hidden="true">←</span>' +
-        '<span class="topo-arr">' + arrNameHtml(arr) + '</span>' +
-        (arrTags(arr) ? '<span class="topo-tags">' + arrTags(arr) + '</span>' : '') +
-        '<span class="topo-disks">' + (diskNames.length ? diskNames.map(diskChip).join('') : '') + '</span>' +
-        '</div>');
-    });
-    var html = rows.length ? rows.join('') : '<div class="pool-empty">未检测到存储空间或阵列信息。</div>';
-    if (host._html !== html) {
-      replaceHTML(host, html);
-      host._html = html;
-    }
-  }
+  // 存储拓扑图（0.6.28）的布局与渲染见 storage-topology.js
 
   function renderStorage(ctx) {
     var st = ctx.storage || {};

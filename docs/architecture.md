@@ -26,7 +26,7 @@ server.py ── 静态文件（package/app/www/）+ /api/*
   └── SettingsStore（config.py）config.json 设置与规则覆盖
 ```
 
-前端运行时仍是 `index.html` + `maibo.css` + `maibo.js` 三个静态文件，没有打包器：`maibo.js` 由 `frontend/src/*.js` 分片经 `scripts/build_frontend.py` 按 `frontend/manifest.json` 声明的顺序纯文本拼接生成（产物提交入库，preflight 校验新鲜度）；通过 `/api/snapshot` 轮询实时快照，按需请求历史、告警、通知、设置与实体详情。默认仅本机：SQLite 与日志写入应用自己的 `TRIM_PKGVAR`，设置与通知凭据写入 `TRIM_PKGETC`；只有管理员开启外部通知渠道后，才会访问对应渠道地址。
+前端运行时仍是 `index.html` + `maibo.css` + `maibo.js` 三个静态文件，没有打包器：`maibo.js` 由 `frontend/src/*.js` 分片经 `scripts/build_frontend.py` 按 `frontend/manifest.json` 声明的顺序纯文本拼接生成（产物提交入库，preflight 校验新鲜度）；界面字体全部同源内置在 `www/fonts/`（Nunito / Noto Sans SC / JetBrains Mono 三款 woff2 与三份 OFL 许可文本），不依赖 CDN。通过 `/api/snapshot` 轮询实时快照，按需请求历史、告警、通知、设置与实体详情。默认仅本机：SQLite 与日志写入应用自己的 `TRIM_PKGVAR`，设置与通知凭据写入 `TRIM_PKGETC`；只有管理员开启外部通知渠道后，才会访问对应渠道地址。
 
 ## 目录结构
 
@@ -37,7 +37,7 @@ maibo/
 │   ├── app/
 │   │   ├── server.py        HTTP 服务、静态文件、网关接入、API
 │   │   ├── maibo/           后端模块
-│   │   └── www/             前端静态文件（index.html / maibo.css / maibo.js〔生成产物〕/ logo.png）
+│   │   └── www/             前端静态文件（index.html / maibo.css / maibo.js〔生成产物〕/ fonts/ / logo.png）
 │   ├── cmd/main             生命周期脚本（start / stop / status）
 │   ├── config/              privilege / resource 声明
 │   ├── ui/                  应用中心入口配置与图标
@@ -127,7 +127,7 @@ maibo/
 
 CSV 响应带 `X-Maibo-Rows`、`X-Maibo-Truncated`（`1` / `0`）与 `Content-Disposition` 文件名，UTF-8 BOM 且首行 `#` 写范围、条数、导出时间与时区。
 
-静态文件服务带路径穿越防护；响应附带 `Content-Security-Policy`（`img-src 'self' data:`，其余同源）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 `X-Frame-Options: SAMEORIGIN`。请求体上限 16 KB，写请求统一关闭连接避免残留字节污染 keep-alive。
+静态文件服务带路径穿越防护，并按后缀设置 MIME（`.woff2` 为 `font/woff2`）；响应附带 `Content-Security-Policy`（`img-src 'self' data:`，其余同源，同源字体无需放开外链）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 `X-Frame-Options: SAMEORIGIN`。请求体上限 16 KB，写请求统一关闭连接避免残留字节污染 keep-alive。
 
 ## 数据与存储
 
@@ -181,7 +181,7 @@ SQLite 表与保留期：
 - 显示偏好只存 `localStorage`：`maibo-theme`、`maibo-storage-mode`、`maibo-alert-range`、`maibo-alert-page-size`、`maibo-sensor-vis`、`maibo-onboarded-v1`；答案层「上次查看」时间存 `maibo-ov-viewed`。
 - 概览首屏为硬件图表卡，其后为「值得关注」面板（`#worth`，`alerts.worth` 最多 4 条）与「回看」面板（历史回放 / 时段规律）；原答案层（`judgment` 状态句 / 依据 / 待办 / 留意 / 最近变化 / 盲区）收进标题旁「系统结论」状态按钮（显示 `judgment.label`）与弹框 `#conclModal`，顶栏铃铛仍是通知中心；一键体检入口位于「系统结论」弹层与移动端「更多」。首次访问弹出 30 秒首启卡替代默认 7 步导览（导览保留在设置 → 通用 → 使用引导）。
 - 容器与服务页含容器 / 服务 / 端口 / 目录四个页签；目录按 Compose 项目分组并展示配置体检与引擎占用，容器日志与配置详情仅管理员可见。
-- 分享面板（顶栏入口 `#shareBtn` 当前隐藏，底层代码与弹层保留）包含状态图（Canvas 自绘，默认隐藏主机名 / IP / 序列号）与页面截图（克隆 DOM 内联样式后经 SVG `foreignObject` 绘制到 Canvas；预览用 FileReader data URL，不放宽 CSP）；CSV 导出走统一 `fetchCsv` 并解析 `X-Maibo-Rows` / `X-Maibo-Truncated`。
+- 分享面板（顶栏入口 `#shareBtn` 当前隐藏，底层代码与弹层保留）包含状态图（Canvas 自绘，使用内置字体栈并在绘制前等待字体就绪，默认隐藏主机名 / IP / 序列号）与页面截图（克隆 DOM 内联样式后经 SVG `foreignObject` 绘制到 Canvas；预览用 FileReader data URL，不放宽 CSP）；CSV 导出走统一 `fetchCsv` 并解析 `X-Maibo-Rows` / `X-Maibo-Truncated`。
 - 事件驱动 UI：快照轮询、历史加载、抽屉按刷新间隔节流刷新、浮层与设置弹层独立管理焦点归还；移动端底部「更多」打开页面网格（当前页高亮，含设置与搜索入口）。
 - 设置采用即时保存：告警规则与通知分区的开关、分段、下拉与恢复此条默认点击即写入，文本与数值输入失焦或回车自动提交；无全局保存按钮、未保存徽标与关闭拦截，切换分区或关闭设置时刷新仍在提交的修改。规则与通知分区不设粘性底部操作栏（规则全局「恢复默认」移除，每卡恢复默认与通用「恢复默认设置」覆盖重置），保存状态为分区顶部非粘性行内提示（`#rulesState` / `#notifyState`，初始隐藏，成功短暂提示后自动隐藏，错误 / 权限提示保留）；设置说明统一不加句末句号并按语义分行。设置 → 通知面板（管理员）：推送级别分段、恢复通知开关、飞书 / 邮件 / 通用 Webhook 三张渠道卡（启用开关、已配置状态、字段输入、发送测试、清除凭据）与最近发送（默认折叠、每页 20 条、按渠道 / 结果筛选、摘要显示总数与最新状态，带事件的记录可跳转告警抽屉）；凭据输入框不回显已保存内容，非管理员只显示无权限说明。
 

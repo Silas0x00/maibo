@@ -973,6 +973,7 @@ class MaiboHandler(BaseHTTPRequestHandler):
             ".svg": "image/svg+xml",
             ".ico": "image/x-icon",
             ".json": "application/json; charset=utf-8",
+            ".woff2": "font/woff2",
         }.get(suffix) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         extra = {"Cache-Control": "no-cache"}
         if suffix in (".html",):

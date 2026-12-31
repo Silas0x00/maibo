@@ -68,6 +68,9 @@ python3 tests/test_0_6_hdd.py                 # 0.6.0 机械硬盘休眠保护�
 python3 tests/test_0_6_icons.py               # 0.6.1 统一实体图标、品牌主色与系统服务角色
 python3 tests/test_0_6_network.py             # 0.6.4 网络板块页首改版
 python3 tests/test_0_6_notify_log.py          # 0.6.6–0.6.7 通知文案、最近发送筛选与关于页文档链接
+python3 tests/test_0_6_fonts.py               # 0.6.23–0.6.24 内置字体、字体栈 / 字重、OFL 许可文本、woff2 MIME 与分享图字体
+python3 tests/test_0_6_ui_fix.py              # 0.6.24–0.6.26 界面修复：滚动区玻璃防漏绘 / 铃铛角标与未读红点 / 设置首行间距 / 悬浮单核高亮 / 布局 / 休眠文案 / info SVG / 恢复默认
+python3 tests/test_0_6_storage_topology.py    # 0.6.28 磁盘显示补全与图形化存储拓扑 + 0.6.29 多存储空间折叠 / 聚合（系统盘行 / SVG 拓扑 / 动画 / 响应式 / 版本同步）
 python3 tests/test_0_6_press_modal.py         # 0.6.5 按压反馈、禁用态、弹层动效与设置控件统一（0.6.12–0.6.13）
 python3 tests/test_0_6_process.py             # 0.6.2–0.6.3 进程分组行交互、抽屉展示与分组资源
 python3 tests/test_alert_disposition.py       # 告警四态处置、稍后提醒、恢复回音

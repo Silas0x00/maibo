@@ -842,7 +842,7 @@ def test_frontend_static():
           and "安静中 · 仅故障提醒" not in html,
           "顶栏不再常驻「安静中 · 仅故障提醒」胶囊")
     check("background: var(--seg-bg);" in css
-          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 600; box-shadow: var(--lens-shadow); }" in css
+          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 700; box-shadow: var(--lens-shadow); }" in css
           and "white-space: nowrap;" in css
           and ".rseg-btn:hover" in css
           and ".rseg-btn:disabled { opacity: .45; cursor: not-allowed; }" in css,

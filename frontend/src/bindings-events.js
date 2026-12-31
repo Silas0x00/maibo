@@ -368,7 +368,8 @@
     if (clearBtn) {
       e.preventDefault();
       if (clearBtn.disabled) return;
-      openClearConfirm(clearBtn.dataset.clear);
+      if (clearBtn.dataset.clear === 'defaults') restoreDefaults();
+      else openClearConfirm(clearBtn.dataset.clear);
       return;
     }
     var permBtn = t.closest('[data-perm-info]');
@@ -496,6 +497,12 @@
       if (apBtn.disabled) return;
       var wantPage = Number(apBtn.dataset.alertPage);
       if (wantPage && wantPage !== state.alertPage) loadAlerts({ page: wantPage, limit: state.alertPageSize });
+      return;
+    }
+    var volToggle = t.closest('[data-vol-toggle]');
+    if (volToggle) {
+      e.preventDefault();
+      toggleCapVols();
       return;
     }
     var drawerGo = t.closest('[data-drawer-go]');
@@ -696,6 +703,11 @@
       e.preventDefault();
       if (popPinned && popTrigger === t) closePop(true);
       else openPopFor(t, true);
+      return;
+    }
+    if (t.dataset.jumpPool && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {
+      e.preventDefault();
+      jumpToPool(t.dataset.jumpPool);
       return;
     }
     if (t.dataset.entity && t.tagName !== 'BUTTON' && t.getAttribute('role') === 'button') {

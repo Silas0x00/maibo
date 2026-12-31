@@ -114,7 +114,7 @@
       title: '传感与硬盘温度',
       text: '大数字是当前最高的温度传感器；下方分类卡汇总 CPU、GPU、主板等各类最高温，硬盘温度卡逐盘显示走势、当前温度与留意阈值。',
       list: [
-        '休眠或状态未知的机械硬盘默认跳过读取，显示「已休眠 / 未读取」，不计入最高温度与硬盘温度告警。',
+        '休眠或状态未知的机械硬盘默认跳过读取，显示「已休眠 / 休眠中」，不计入最高温度与硬盘温度告警。',
         '「核心温度走势」可悬停或点击查看各时刻读数；曲线开关胶囊可单独控制显隐。',
         '点击任意磁盘行打开详情抽屉；温度阈值在 设置 → 告警规则 中调整。'
       ]
@@ -228,6 +228,7 @@
     currentPage: 'overview',
     heroKey: '',
     storageMode: 'pro',
+    capVolsOpen: false,
     polling: false,
     hidden: false,
     onboardingSeen: false,
@@ -672,7 +673,7 @@
     var item = INFO[key];
     var labelTxt = label || ((item && item.title) || '参数') + '说明';
     return '<button type="button" class="infoi" data-info="' + esc(key) + '" aria-label="' + esc(labelTxt) +
-      '" aria-describedby="infoPop" aria-expanded="false">i</button>';
+      '" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>';
   }
   function emptyRow(msg) {
     return '<div style="padding:14px 8px;font-size:12px;color:var(--ink-3);line-height:1.5">' + esc(msg) + '</div>';

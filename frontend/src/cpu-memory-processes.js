@@ -69,7 +69,7 @@
     var html = '';
     if (govText) {
       html += '<span class="coregov" title="' + esc(govTitle) + '"><span class="coregov-t">' + esc(govText) + '</span>' +
-        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明" aria-describedby="infoPop" aria-expanded="false">i</button></span>';
+        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明" aria-describedby="infoPop" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></span>';
     }
     if (hasType) {
       html += '<span class="corelegend" aria-label="核心类型图例">' +

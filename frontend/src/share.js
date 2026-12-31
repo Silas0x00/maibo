@@ -1,6 +1,18 @@
   // ---------- 截图与分享（状态图 Canvas 自绘 + 页面截图 DOM→foreignObject→canvas） ----------
 
-  var SHARE_FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif';
+  var SHARE_FONT = '"Noto Sans SC", "Nunito", system-ui, sans-serif';
+  var shareFontsPromise = null;
+
+  function ensureShareFonts(cb) {
+    if (!document.fonts || !document.fonts.load) { cb(); return; }
+    if (!shareFontsPromise) {
+      shareFontsPromise = Promise.all([
+        document.fonts.load('600 26px "Nunito"', '0'),
+        document.fonts.load('600 26px "Noto Sans SC"', '脉搏')
+      ]);
+    }
+    shareFontsPromise.then(function () { cb(); }, function () { cb(); });
+  }
 
   function statusPalette() {
     var dark = root.dataset.theme === 'dark';
@@ -129,7 +141,7 @@
     // 头部
     c.textAlign = 'left';
     c.fillStyle = p.ink3;
-    c.font = '600 11.5px ' + SHARE_FONT;
+    c.font = '700 11.5px ' + SHARE_FONT;
     c.fillText('脉搏 Maibo · 系统状态', pad, 38);
     var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
     var dd = new Date(now * 1000);
@@ -154,7 +166,7 @@
     }
     if (hostLine) {
       c.fillStyle = p.ink2;
-      c.font = '500 11.5px ' + SHARE_FONT;
+      c.font = '600 11.5px ' + SHARE_FONT;
       var hostLines = wrapCanvasText(c, hostLine, W - pad * 2, 1);
       c.fillText(hostLines[0] || '', pad, 58);
     }
@@ -167,10 +179,10 @@
     c.arc(pad + 6, mainY - 8, 5.5, 0, Math.PI * 2);
     c.fill();
     c.fillStyle = lvInk;
-    c.font = '600 26px ' + SHARE_FONT;
+    c.font = '700 26px ' + SHARE_FONT;
     c.fillText(String(j.label || '—'), pad + 20, mainY);
     c.fillStyle = p.ink2;
-    c.font = '400 13.5px ' + SHARE_FONT;
+    c.font = '500 13.5px ' + SHARE_FONT;
     var stmtLines = wrapCanvasText(c, j.statement || '', W - pad * 2, 2);
     stmtLines.forEach(function (ln, i) { c.fillText(ln, pad, mainY + 26 + i * 20); });
     // 分隔线
@@ -190,13 +202,13 @@
       var mx = pad + col * colW;
       var my = metricsY + row * 60;
       c.fillStyle = p.ink3;
-      c.font = '500 10.5px ' + SHARE_FONT;
+      c.font = '700 10.5px ' + SHARE_FONT;
       c.fillText(m.k, mx, my);
       c.fillStyle = p.ink;
-      c.font = '600 18px ' + SHARE_FONT;
+      c.font = '700 18px ' + SHARE_FONT;
       c.fillText(String(m.v || '—').slice(0, 16), mx, my + 23);
       c.fillStyle = p.ink3;
-      c.font = '400 10.5px ' + SHARE_FONT;
+      c.font = '500 10.5px ' + SHARE_FONT;
       c.fillText(String(m.s || '').slice(0, 22), mx, my + 39);
     });
     // 迷你趋势
@@ -206,11 +218,11 @@
     var cpuVals = histValues('cpu');
     var cpuMax = niceMax(Math.max(10, maxVals([cpuVals]) * 1.1));
     c.fillStyle = p.ink3;
-    c.font = '600 10.5px ' + SHARE_FONT;
+    c.font = '700 10.5px ' + SHARE_FONT;
     c.fillText('CPU 使用率', pad, sparkY);
     if (!drawCardSpark(c, pad, sparkY + 8, pw, 56, [{ color: p.cpu, vals: cpuVals }], cpuMax, p)) {
       c.fillStyle = p.ink3;
-      c.font = '400 11px ' + SHARE_FONT;
+      c.font = '500 11px ' + SHARE_FONT;
       c.fillText('历史数据积累中', pad, sparkY + 40);
     }
     var rxVals = histValues('netRx');
@@ -218,13 +230,13 @@
     var netMax = niceMax(Math.max(0.5, maxVals([rxVals, txVals]) * 1.1));
     var rx2 = pad + pw + gap;
     c.fillStyle = p.ink3;
-    c.font = '600 10.5px ' + SHARE_FONT;
+    c.font = '700 10.5px ' + SHARE_FONT;
     c.fillText('网络  ↓ 下载  ↑ 上传', rx2, sparkY);
     // 图例
     c.fillStyle = p.net;
     c.fillRect(rx2 + pw - 78, sparkY - 7, 8, 3);
     c.fillStyle = p.ink3;
-    c.font = '400 10px ' + SHARE_FONT;
+    c.font = '500 10px ' + SHARE_FONT;
     c.fillText('↓', rx2 + pw - 68, sparkY);
     c.fillStyle = p.cpu;
     c.fillRect(rx2 + pw - 44, sparkY - 7, 8, 3);
@@ -233,12 +245,12 @@
     if (!drawCardSpark(c, rx2, sparkY + 8, pw, 56,
       [{ color: p.net, vals: rxVals }, { color: p.cpu, vals: txVals }], netMax, p)) {
       c.fillStyle = p.ink3;
-      c.font = '400 11px ' + SHARE_FONT;
+      c.font = '500 11px ' + SHARE_FONT;
       c.fillText('历史数据积累中', rx2, sparkY + 40);
     }
     // 页脚
     c.fillStyle = p.ink3;
-    c.font = '400 10.5px ' + SHARE_FONT;
+    c.font = '500 10.5px ' + SHARE_FONT;
     c.textAlign = 'left';
     c.fillText('由 脉搏 Maibo 在本机生成 · 数据截至 ' + clockLabel(now), pad, H - 16);
     c.textAlign = 'right';
@@ -468,9 +480,14 @@
     }
     // 状态图：Canvas 自绘
     state.shareBusy = false;
-    shareToken++;
+    var statusToken = ++shareToken;
     if (loading) loading.hidden = true;
     drawStatusCard(byId('shareCanvas'));
+    ensureShareFonts(function () {
+      if (state.shareOpen && state.shareTab !== 'page' && statusToken === shareToken) {
+        drawStatusCard(byId('shareCanvas'));
+      }
+    });
     if (meta) {
       meta.textContent = '状态图 · 720 × 420 PNG' +
         (state.shareHide ? ' · 已隐藏主机名 / IP / 序列号' : ' · 含主机名 / IP / 序列号');
@@ -485,12 +502,14 @@
     }
     var cv = byId('shareCanvas');
     if (!cv || !state.snapshot) { showFlash('暂无可用数据'); return; }
-    drawStatusCard(cv);
-    if (cv.toBlob) {
-      cv.toBlob(function (blob) { cb(blob, shareFileName('status')); }, 'image/png');
-    } else {
-      showFlash('当前浏览器不支持导出图片');
-    }
+    ensureShareFonts(function () {
+      drawStatusCard(cv);
+      if (cv.toBlob) {
+        cv.toBlob(function (blob) { cb(blob, shareFileName('status')); }, 'image/png');
+      } else {
+        showFlash('当前浏览器不支持导出图片');
+      }
+    });
   }
 
   function openShare() {

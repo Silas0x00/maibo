@@ -295,14 +295,14 @@ def test_settings_unified():
     row_body = rule_bodies(".srow2")
     check(row_body and "padding: 12px 0;" in row_body[0]
           and "border-top: 1px solid var(--hairline);" in row_body[0]
-          and ".srow2 .st b { display: block; font-size: 12.5px; font-weight: 500; }" in CSS
+          and ".srow2 .st b { display: block; font-size: 12.5px; font-weight: 600; }" in CSS
           and ".srow2 .st span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-2); line-height: 1.5; }" in CSS
           and ".settings-main .sd { margin: 0 0 12px; font-size: 11.5px; color: var(--ink-2); line-height: 1.55; }" in CSS,
           "设置行、行标题与说明字号统一")
     btn_body = rule_bodies(".sbtn")
     check(btn_body and "height: 32px; padding: 0 12px;" in btn_body[0]
           and "border-radius: 10px;" in btn_body[0]
-          and "font-size: 12px; font-weight: 500;" in btn_body[0]
+          and "font-size: 12px; font-weight: 600;" in btn_body[0]
           and ".sbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }" in CSS
           and ".sbtn:disabled { opacity: .45; cursor: not-allowed; }" in CSS
           and ".sbtn.primary { background: var(--accent);" in CSS,
@@ -321,7 +321,7 @@ def test_settings_unified():
     check(rseg_body and "height: 32px;" in rseg_body[0]
           and "border-radius: 10px;" in rseg_body[0]
           and "background: var(--seg-bg);" in rseg_body[0]
-          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 600; box-shadow: var(--lens-shadow); }" in CSS
+          and ".rseg-btn.on { background: var(--lens-bg); color: var(--ink); font-weight: 700; box-shadow: var(--lens-shadow); }" in CSS
           and ".rseg-btn:disabled { opacity: .45; cursor: not-allowed; }" in CSS
           and "@supports selector(:has(*))" in CSS,
           "分段统一 32px 灰槽、选中浮起与聚焦环")
@@ -372,10 +372,13 @@ def test_settings_unified():
 
 def test_docs_release():
     print("[6] 文档与版本同步")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.22 — 2026-12-31")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31")
+          and "## 0.6.28 — 2026-12-31" in CHANGELOG
+          and "## 0.6.27 — 2026-12-31" in CHANGELOG
+          and "## 0.6.26 — 2026-12-31" in CHANGELOG
           and "## 0.6.21 — 2026-12-31" in CHANGELOG
           and "## 0.6.19 — 2026-12-31" in CHANGELOG,
-          "CHANGELOG 顶部记录 0.6.22（2026-12-31）并保留 0.6.21 / 0.6.19")
+          "CHANGELOG 顶部记录 0.6.29（2026-12-31）并保留 0.6.28 / 0.6.27 / 0.6.26 / 0.6.21 / 0.6.19")
     check("## 0.6.17 — 2026-12-30" in CHANGELOG and "## 0.6.11 — 2026-12-30" in CHANGELOG and "## 0.6.10 — 2026-12-30" in CHANGELOG
           and "## 0.6.9 — 2026-12-30" in CHANGELOG
           and "## 0.6.8 — 2026-12-30" in CHANGELOG
@@ -405,18 +408,18 @@ def test_docs_release():
           and "刷新频率（0.6.13）" in SPEC and "设置控件统一（0.6.13）" in SPEC
           and ".rinput.is-select" not in SPEC,
           "ui-spec 同步 0.6.13 设置控件统一、开关 token 与按压名单")
-    check("当前版本：**0.6.22**" in AGENTS
+    check("当前版本：**0.6.29**" in AGENTS
           and "tests/test_0_6_press_modal.py" in AGENTS
           and "--dur-out" in AGENTS
           and "设置弹框七分区（通用 / 告警规则 / 通知 / 采集 / 传感支持 / 数据 / 关于）共用一套控件与卡片规格（0.6.13）" in AGENTS,
           "AGENTS 更新当前版本、测试命令、动效与设置控件约定")
-    check("version                    = 0.6.22" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.22：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.22"' in INIT
-          and 'id="aboutVersion">0.6.22<' in HTML
-          and "ctx.snap.version || '0.6.22'" in JS
-          and "TRIM_APPVER:-0.6.22" in CMDM,
-          "五处版本同步为 0.6.22")
+    check("version                    = 0.6.29" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.29"' in INIT
+          and 'id="aboutVersion">0.6.29<' in HTML
+          and "ctx.snap.version || '0.6.29'" in JS
+          and "TRIM_APPVER:-0.6.29" in CMDM,
+          "五处版本同步为 0.6.29")
 
 
 def main():

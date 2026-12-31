@@ -115,6 +115,16 @@
     var availTxt = d.poolsegAvail || '—';
     var pctTxt = d.poolsegPct || '—';
     var mountTxt = d.poolsegMount || '—';
+    if (d.poolsegRest) {
+      return {
+        kind: 'tip',
+        title: d.poolsegLabel || '其他存储空间',
+        html: '<div class="ip-core"><b>' + esc(usedTxt) + '</b><span>已用 ' + esc(pctTxt) + ' · 共 ' + esc(totalTxt) + '</span></div>' +
+          '<div class="ip-row"><em>可用</em><span>' + esc(availTxt) + '</span></div>' +
+          '<div class="ip-row"><em>包含</em><span>' + esc((d.poolsegCount || '') + ' 个存储空间') + '</span></div>' +
+          '<p class="ip-def">已计入上方容量合计；点击下方「另有…」可展开全部存储空间</p>'
+      };
+    }
     return {
       kind: 'tip',
       title: d.poolsegLabel || '存储空间',
@@ -137,7 +147,8 @@
     var list = byId('diskCapList');
     if (list) {
       $$('.dcap-row', list).forEach(function (row) {
-        row.classList.toggle('hot', !!activePoolSeg && row.dataset.jumpPool === activePoolSeg);
+        var rowKey = row.dataset.poolsegRow || row.dataset.jumpPool;
+        row.classList.toggle('hot', !!activePoolSeg && rowKey === activePoolSeg);
       });
     }
   }
@@ -261,35 +272,18 @@
     }, 120);
   }
 
-  // 同物理核线程悬停联动：只做描边提示，不改变占用柱高度
-  function highlightCoreSiblings(cell) {
-    $$('.corecell.is-sib').forEach(function (el) { el.classList.remove('is-sib'); });
-    if (!cell || !cell.classList || !cell.classList.contains('corecell')) return;
-    var sibs = (cell.dataset.sib || '').split(',').filter(Boolean);
-    if (!sibs.length) return;
-    var host = cell.parentNode;
-    if (!host) return;
-    $$('.corecell', host).forEach(function (el) {
-      if (el !== cell && sibs.indexOf(el.dataset.core) !== -1) el.classList.add('is-sib');
-    });
-  }
-
   function initInfoPopover() {
     $$('.infoi[data-info]').forEach(function (b) {
       if (!b.hasAttribute('aria-describedby')) b.setAttribute('aria-describedby', 'infoPop');
       if (!b.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', 'false');
     });
     document.addEventListener('mouseover', function (e) {
-      var c = e.target && e.target.closest ? e.target.closest('.corecell') : null;
-      if (c) highlightCoreSiblings(c);
       if (popPinned) return;
       var t = e.target && e.target.closest ? e.target.closest(POP_SELECTOR) : null;
       if (!t || popTrigger === t) return;
       openPopFor(t, false);
     });
     document.addEventListener('mouseout', function (e) {
-      var c = e.target && e.target.closest ? e.target.closest('.corecell') : null;
-      if (c && !(e.relatedTarget && c.contains(e.relatedTarget))) highlightCoreSiblings(null);
       if (popPinned) return;
       var t = e.target && e.target.closest ? e.target.closest(POP_SELECTOR) : null;
       if (!t) return;
@@ -298,13 +292,10 @@
     });
     document.addEventListener('focusin', function (e) {
       var t = e.target && e.target.closest ? e.target.closest(POP_SELECTOR) : null;
-      if (t && t.classList.contains('corecell')) highlightCoreSiblings(t);
       if (!t || popPinned) return;
       openPopFor(t, false);
     });
     document.addEventListener('focusout', function (e) {
-      var c = e.target && e.target.closest ? e.target.closest('.corecell') : null;
-      if (c && !(e.relatedTarget && c.contains(e.relatedTarget))) highlightCoreSiblings(null);
       var t = e.target && e.target.closest ? e.target.closest(POP_SELECTOR) : null;
       if (!t || popPinned) return;
       schedulePopClose(t);

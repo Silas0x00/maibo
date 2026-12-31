@@ -1,30 +1,52 @@
   // ---------- 通知中心 ----------
 
+  // 铃铛角标沿用旧版口径：有「需要处理 N」时显示红色计数胶囊（随铃铛脉冲），
+  // 仅未读时只显示红色圆点（不计数、不脉冲）
+  function syncBellBadge() {
+    var pending = Math.max(0, Number(state.pendingCount) || 0);
+    var unread = Math.max(0, Number(state.unreadCount) || 0);
+    var hasPending = pending > 0;
+    var hasUnread = unread > 0;
+    var show = hasPending || hasUnread;
+    var dot = byId('bellDot');
+    if (dot) {
+      if (dot.hidden !== !show) dot.hidden = !show;
+      setTextEl(dot, hasPending ? (pending > 99 ? '99+' : String(pending)) : '');
+      if (dot.classList.contains('is-count') !== hasPending) dot.classList.toggle('is-count', hasPending);
+      setAttrIf(dot, 'data-mode', hasPending ? 'pending' : (hasUnread ? 'unread' : ''));
+    }
+    var bell = byId('bellBtn');
+    if (bell) {
+      var tip;
+      if (pending > 0 && unread > 0) tip = '需要处理 · ' + pending + ' 条 · ' + unread + ' 条未读';
+      else if (pending > 0) tip = '需要处理 · ' + pending + ' 条';
+      else if (unread > 0) tip = unread + ' 条未读';
+      else tip = '没有需要处理的告警';
+      setAttrIf(bell, 'data-tip', tip);
+      var aria = '查看通知';
+      if (pending > 0 && unread > 0) aria = '查看通知，' + pending + ' 条待处理，' + unread + ' 条未读';
+      else if (pending > 0) aria = '查看通知，' + pending + ' 条待处理';
+      else if (unread > 0) aria = '查看通知，' + unread + ' 条未读';
+      setAttrIf(bell, 'aria-label', aria);
+    }
+  }
+
   // 铃铛口径 = 需要处理 N（持续中 + 未处置 + 未稍后提醒）；通知中心内部仍是未读数
   function updateBellPending(n) {
     n = Math.max(0, Number(n) || 0);
     state.pendingCount = n;
-    var dot = byId('bellDot');
-    if (dot) {
-      if (dot.hidden !== (n <= 0)) dot.hidden = n <= 0;
-      setTextEl(dot, n > 99 ? '99+' : String(n));
-      if (dot.classList.contains('is-count') !== (n > 0)) dot.classList.toggle('is-count', n > 0);
-    }
-    var bell = byId('bellBtn');
-    if (bell) {
-      setAttrIf(bell, 'data-tip', n > 0 ? ('需要处理 · ' + n + ' 条') : '没有需要处理的告警');
-      setAttrIf(bell, 'aria-label', n > 0 ? ('查看通知，' + n + ' 条待处理') : '查看通知');
-    }
     var pend = byId('notifPending');
     if (pend) {
       setTextEl(pend, n > 0 ? ('待处理 ' + n) : '');
       setClassIf(pend, 'is-unread', n > 0);
     }
+    syncBellBadge();
     updateAlertBlink();
   }
 
   function updateBellUnread(n) {
     n = Math.max(0, Number(n) || 0);
+    state.unreadCount = n;
     var un = byId('notifUnread');
     if (un) {
       setTextEl(un, n > 0 ? (n + ' 条未读') : '全部已读');
@@ -32,6 +54,7 @@
     }
     var readAll = byId('notifReadAll');
     if (readAll && readAll.disabled !== (n <= 0)) readAll.disabled = n <= 0;
+    syncBellBadge();
   }
 
   function notifNow() {

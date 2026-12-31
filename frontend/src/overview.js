@@ -323,31 +323,92 @@
   }
 
   // 概览存储容量条：优先按各数据存储空间展示（总量占比分段 + 每卷已用 / 总量 / 占比），
-  // 无卷数据时回退聚合已用 / 可用
+  // 数据卷较多时只列前几个，其余合并为「另有 N 个存储空间」；无卷数据时回退聚合已用 / 可用
+  var OV_VOL_ROWS = 3;
+
+  function ovVolHtml(v) {
+    var key = v.id || v.mount || v.label || '';
+    var label = v.label || v.mount || '存储空间';
+    var pct = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
+    var cls = capacityClass(v.pct);
+    var g = Math.max(1, Math.round((Number(v.total) || 1) / GB));
+    var pctTxt = fmtPct1(v.pct);
+    var usedTxt = fmtBytes(v.used);
+    var totalTxt = fmtBytes(v.total);
+    return {
+      seg: '<span class="segbar is-vol' + (cls ? ' is-' + cls : '') + '" data-key="' + esc(key) + '"' +
+        ' style="flex:' + g + ' 1 0" title="' +
+        esc(label + ' 已用 ' + usedTxt + ' / 共 ' + totalTxt + ' · ' + pctTxt) + '">' +
+        '<i style="width:' + pct.toFixed(1) + '%"></i></span>',
+      row: '<span class="lg volrow" data-key="' + esc(key) + '" title="' +
+        esc(label + '（' + (v.mount || '—') + '）已用 ' + usedTxt + ' / 共 ' + totalTxt +
+          ' · 可用 ' + fmtBytes(v.avail)) + '">' +
+        '<i></i><span class="vol-name">' + esc(label) + '</span>' +
+        '<span class="vol-usage">' + esc(usedTxt + ' / ' + totalTxt) + '</span>' +
+        '<b class="vol-pct' + (cls ? ' ' + cls : '') + '">' + esc(pctTxt) + '</b></span>',
+      aria: label + ' ' + pctTxt
+    };
+  }
+
+  function ovRestHtml(rest) {
+    var agg = volumeSum(rest);
+    var cls = capacityClass(agg.pct);
+    var pct = agg.pct != null && !isNaN(agg.pct) ? clamp(agg.pct, 0, 100) : 0;
+    var g = Math.max(1, Math.round((Number(agg.total) || 1) / GB));
+    var name = '另有 ' + rest.length + ' 个存储空间';
+    var pctTxt = fmtPct1(agg.pct);
+    var usedTxt = fmtBytes(agg.used);
+    var totalTxt = fmtBytes(agg.total);
+    var detail = rest.slice(0, 5).map(function (v) {
+      return (v.label || v.mount || '存储空间') + ' 已用 ' + fmtBytes(v.used) +
+        ' / 共 ' + fmtBytes(v.total) + ' · ' + fmtPct1(v.pct);
+    }).join('；') + (rest.length > 5 ? ' 等' : '');
+    var title = name + '（已计入上方合计）：' + detail + '；点击卡片进入存储页查看全部';
+    return {
+      seg: '<span class="segbar is-vol is-rest' + (cls ? ' is-' + cls : '') + '" data-key="__rest"' +
+        ' style="flex:' + g + ' 1 0" title="' +
+        esc(name + ' 已用 ' + usedTxt + ' / 共 ' + totalTxt + ' · ' + pctTxt) + '">' +
+        '<i style="width:' + pct.toFixed(1) + '%"></i></span>',
+      row: '<span class="lg volrow is-rest" data-key="__rest" title="' + esc(title) + '">' +
+        '<i></i><span class="vol-name">' + esc(name) + '</span>' +
+        '<span class="vol-usage">' + esc(usedTxt + ' / ' + totalTxt) + '</span>' +
+        '<b class="vol-pct' + (cls ? ' ' + cls : '') + '">' + esc(pctTxt) + '</b></span>',
+      aria: name + ' ' + pctTxt
+    };
+  }
+
   function renderOverviewStorage(st, ovUsed, ovAvail, ovTot) {
     var stackbar = byId('stackbar');
     var legend = byId('stackLegend');
     if (!stackbar || !legend) return;
     var vols = (st.volumes || []).filter(function (v) { return v && v.kind !== 'system'; });
+    var sysVols = (st.volumes || []).filter(function (v) { return v && v.kind === 'system'; });
     if (vols.length) {
       var segHtml = '', lgHtml = '', labels = [];
-      vols.forEach(function (v) {
-        var key = v.id || v.mount || v.label || '';
-        var label = v.label || v.mount || '存储空间';
+      vols.slice(0, OV_VOL_ROWS).forEach(function (v) {
+        var h = ovVolHtml(v);
+        segHtml += h.seg;
+        lgHtml += h.row;
+        labels.push(h.aria);
+      });
+      if (vols.length > OV_VOL_ROWS) {
+        var rest = ovRestHtml(vols.slice(OV_VOL_ROWS));
+        segHtml += rest.seg;
+        lgHtml += rest.row;
+        labels.push(rest.aria);
+      }
+      // 系统盘不作为数据卷计入上方合计，在明细末尾单独列出，避免首页看不到系统盘
+      sysVols.forEach(function (v) {
+        var label = v.label || '系统盘';
         var pct = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
         var cls = capacityClass(v.pct);
-        var g = Math.max(1, Math.round((Number(v.total) || 1) / GB));
         var pctTxt = fmtPct1(v.pct);
         var usedTxt = fmtBytes(v.used);
         var totalTxt = fmtBytes(v.total);
-        labels.push(label + ' ' + pctTxt);
-        segHtml += '<span class="segbar is-vol' + (cls ? ' is-' + cls : '') + '" data-key="' + esc(key) + '"' +
-          ' style="flex:' + g + ' 1 0" title="' +
-          esc(label + ' 已用 ' + usedTxt + ' / 共 ' + totalTxt + ' · ' + pctTxt) + '">' +
-          '<i style="width:' + pct.toFixed(1) + '%"></i></span>';
-        lgHtml += '<span class="lg volrow" data-key="' + esc(key) + '" title="' +
-          esc(label + '（' + (v.mount || '—') + '）已用 ' + usedTxt + ' / 共 ' + totalTxt +
-            ' · 可用 ' + fmtBytes(v.avail)) + '">' +
+        labels.push(label + ' ' + pctTxt + '（单独列出，不计入合计）');
+        lgHtml += '<span class="lg volrow is-sys" title="' +
+          esc(label + '（' + (v.mount || '/') + '）已用 ' + usedTxt + ' / 共 ' + totalTxt +
+            ' · 可用 ' + fmtBytes(v.avail) + '；系统盘单独列出，不计入数据存储空间合计') + '">' +
           '<i></i><span class="vol-name">' + esc(label) + '</span>' +
           '<span class="vol-usage">' + esc(usedTxt + ' / ' + totalTxt) + '</span>' +
           '<b class="vol-pct' + (cls ? ' ' + cls : '') + '">' + esc(pctTxt) + '</b></span>';

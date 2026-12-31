@@ -241,10 +241,13 @@ def test_frontend_static():
           and "允许唤醒休眠硬盘" in html and "系统或其他程序仍可能唤醒硬盘" in html
           and "wake_hdd: false" in js and "s.collect && s.collect.wake_hdd" in js,
           "设置 → 采集新增允许唤醒休眠硬盘（默认关闭 + 边界文案）")
-    check("function diskAsleep(" in js and "已休眠" in js and "未读取" in js
+    check("function diskAsleep(" in js and "function diskSleepTxt(" in js
+          and "if (asleep) return '已休眠';" in js and "if (skipped) return '休眠中';" in js
+          and "休眠中，为避免唤醒未读取 SMART" in js
+          and "未读取（防止唤醒）" not in js and "暂未获取温度" in js
           and "temp_skipped" in js and ".drv-val b.is-muted" in css
           and ".t-disc .tcell-main.is-muted" in css,
-          "存储 / 抽屉 / 传感页显示已休眠与未读取")
+          "存储 / 抽屉 / 传感页统一显示已休眠与休眠中，不再显示未读取")
     check("function dminiHtml(iconId, cls, label, value, unit, sub, extraCls, subHtml)" in js
           and ".dm-sub .dm-dir.dl" in css and ".dm-sub .dm-dir.ul" in css,
           "抽屉网络流量 tile 方向色与磁盘读写方向色统一")

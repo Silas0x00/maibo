@@ -101,7 +101,7 @@ def test_css_layout():
           and "grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px;" in CSS,
           "底部双峰值两列等宽并贴底")
     check(".net-legend .lg i { width: 12px; height: 2px; border-radius: 999px; background: var(--sc); }" in CSS
-          and ".net-legend .lg b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }" in CSS,
+          and ".net-legend .lg b { color: var(--ink); font-weight: 800; font-variant-numeric: tabular-nums; }" in CSS,
           "图例短横用方向色、当前值墨色等宽数字")
     check(".net-main .hc-plot { height: auto; flex: 1; min-height: 170px; }" in CSS
           and "@media (max-width: 760px) {\n  .net-hero { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }" in CSS
@@ -122,16 +122,16 @@ def test_docs_and_version():
     check("0.6.4 已交付" in ROADMAP and "无填充双折线" in ROADMAP
           and "**真机待确认**" in ROADMAP.split("0.6.4 已交付", 1)[1].split("\n", 1)[0],
           "roadmap 记录 0.6.4 交付与真机待确认项")
-    check("当前版本：**0.6.22**" in AGENTS
+    check("当前版本：**0.6.29**" in AGENTS
           and "0.6.4 改版页首" in AGENTS
           and "tests/test_0_6_network.py" in AGENTS,
           "AGENTS 更新当前版本、网络页约定与测试命令")
-    check("version                    = 0.6.22" in MANIFEST
-          and 'VERSION = "0.6.22"' in INIT
-          and 'id="aboutVersion">0.6.22<' in HTML
-          and "ctx.snap.version || '0.6.22'" in JS
-          and "TRIM_APPVER:-0.6.22" in CMDM,
-          "五处版本同步为 0.6.22")
+    check("version                    = 0.6.29" in MANIFEST
+          and 'VERSION = "0.6.29"' in INIT
+          and 'id="aboutVersion">0.6.29<' in HTML
+          and "ctx.snap.version || '0.6.29'" in JS
+          and "TRIM_APPVER:-0.6.29" in CMDM,
+          "五处版本同步为 0.6.29")
 
 
 def main():

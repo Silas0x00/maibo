@@ -198,21 +198,21 @@ def test_frontend_markup_and_js():
           and "所属物理核" in JS and "核心类型" in JS and "策略标识：" in JS
           and "物理核 ' + t.dataset.physicalCore" in JS,
           "单核气泡携带中文调频策略、所属物理核 / 同核线程与核心类型")
-    check("function highlightCoreSiblings(cell)" in JS
-          and "highlightCoreSiblings(c);" in JS and "highlightCoreSiblings(null);" in JS
-          and "function highlightCoreSiblings" in JS,
-          "同物理核线程悬停 / 聚焦联动高亮已接入气泡事件")
+    check("highlightCoreSiblings" not in JS and ".is-sib" not in JS
+          and "data-physical-core=" in JS and "siblings" in JS,
+          "0.6.24 起移除同物理核线程联动高亮，仅保留气泡内的物理核 / 同核线程信息")
     check("host.classList.toggle('is-dense', n > 16);" in JS
           and "'各核频率 ' + fmtNum(fmin, 0) + '–' + fmtNum(fmax, 0) + ' MHz'" in JS
           and "'当前频率 ' + fmtNum(fmin, 0) + ' MHz'" in JS
           and "footParts.push(h.cores + ' 物理核')" not in JS
           and "footParts.push(h.threads + ' 线程')" not in JS,
           ">16 核启用紧凑柱高；页脚改显示各核频率范围 / 当前频率，不再重复核数")
-    check("cpu_cores: {" in JS and "同一物理核的两个线程在悬停时会一并标出" in JS
+    check("cpu_cores: {" in JS and "同一时间只显示并高亮当前查看的柱体" in JS
+          and "同一物理核的两个线程在悬停时会一并标出" not in JS
           and "cpu_governor: {" in JS
           and "amd-pstate 与 intel_pstate 下通常仍随负载调频" in JS
           and "acpi-cpufreq 下固定在最低频率" in JS,
-          "指标说明按驱动区分节能策略并保留每内核说明")
+          "指标说明按驱动区分节能策略并写明同一时间只高亮当前柱体")
 
 
 def test_frontend_css():
@@ -230,28 +230,32 @@ def test_frontend_css():
     check(".corebars.is-dense .coreplot { height: 60px; }" in CSS
           and '.corecell[data-core-type="efficiency"] { --core-c: var(--core-eff); }' in CSS
           and "color-mix(in srgb, var(--core-c) 26%, var(--track))" in CSS
-          and ".corecell.is-sib .coreplot" in CSS,
-          "多核紧凑柱高、核心类型柱色与同核线程描边样式就位")
+          and ".corecell.is-sib" not in CSS
+          and ".corecell:hover .coreplot i," in CSS
+          and ".corecell:focus-visible .coreplot i {" in CSS
+          and ".corecell.is-max .coreplot" not in CSS
+          and ".corecell.is-max .coreval { color: var(--ink); font-weight: 800; }" in CSS,
+          "多核紧凑柱高、核心类型柱色就位；仅当前悬浮 / 聚焦柱体高亮，最忙核只保留文字强调")
     check(".coredeets" not in CSS and ".coredetail" not in CSS and ".corerow" not in CSS,
           "旧每核明细样式已移除")
 
 
 def test_docs_and_version():
-    print("[5] 文档与 0.6.22 版本同步")
-    check("version                    = 0.6.22" in MANIFEST
-          and "changelog                  = 0.6.22：" in MANIFEST
-          and 'VERSION = "0.6.22"' in INIT
-          and 'id="aboutVersion">0.6.22<' in HTML
-          and "ctx.snap.version || '0.6.22'" in JS
-          and '"version": "0.6.22"' in JS
-          and "TRIM_APPVER:-0.6.22" in CMDM,
+    print("[5] 文档与 0.6.29 版本同步")
+    check("version                    = 0.6.29" in MANIFEST
+          and "changelog                  = 0.6.29：" in MANIFEST
+          and 'VERSION = "0.6.29"' in INIT
+          and 'id="aboutVersion">0.6.29<' in HTML
+          and "ctx.snap.version || '0.6.29'" in JS
+          and '"version": "0.6.29"' in JS
+          and "TRIM_APPVER:-0.6.29" in CMDM,
           "版本号同步五处（manifest / __init__.py / index.html / maibo.js / cmd/main）")
     check("## 0.6.16 — 2026-12-30" in CHANGELOG
           and "每核明细" in CHANGELOG and "性能核 / 能效核" in CHANGELOG
           and "0.6.16 已交付" in ROADMAP
-          and "当前版本：**0.6.22**" in AGENTS
+          and "当前版本：**0.6.29**" in AGENTS
           and "tests/test_0_6_cpu.py" in AGENTS,
-          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与当前 0.6.22 版本及真机待确认项")
+          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与当前 0.6.29 版本及真机待确认项")
     check("调频策略与核心类型" in SPEC
           and "原 `#cpuCoreDetailBox`" in SPEC
           and "`cpu.cores[]` 带 `physical_core` / `siblings` / `core_type`" in SPEC

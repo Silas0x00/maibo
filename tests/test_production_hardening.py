@@ -196,13 +196,18 @@ def test_settings_consistency():
           and "传感曲线显隐" in JS
           and "重置本机显示偏好清 6 个 key" in SPEC,
           "S-05 重置本机显示偏好包含 6 个键并与文档一致")
-    # S-06 恢复默认规则含严重程度，并按默认关闭休眠盘唤醒
-    check("采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in JS
-          and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值" in JS
-          and "采集项全部开启" not in JS
+    # S-06 恢复默认规则说明与直接生效（0.6.24：不再弹确认框）
+    check("采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in HTML
           and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML
+          and "界面与数据的保留方式" not in HTML
+          and "defaults: {" not in JS
+          and "if (clearBtn.dataset.clear === 'defaults') restoreDefaults();" in JS
+          and "if (defaultsPending) return;" in JS
+          and "if (defBtn) defBtn.disabled = true;" in JS
+          and "showFlash('设置已恢复默认');" in JS
+          and "采集项全部开启" not in JS
           and "function resetRules(" not in JS,
-          "S-06 恢复默认规则的确认文案补齐严重程度与提醒方式，并说明唤醒硬盘保持关闭")
+          "S-06 恢复默认行说明保留休眠盘默认关闭，点击直接生效（有防重复提交守卫）")
     # S-07 设置改为即时保存：关闭时不拦截未保存规则改动
     check("function closeSettings(force)" in JS
           and "function scheduleRulesSave(delay)" in JS

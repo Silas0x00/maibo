@@ -689,8 +689,8 @@ class Monitor:
                 add("smart", "硬盘 SMART", "no", "休眠中",
                     "机械硬盘处于休眠状态，未主动读取 SMART；可在 设置 → 采集 中开启「允许唤醒休眠硬盘」")
             elif "防止唤醒" in reason:
-                add("smart", "硬盘 SMART", "no", "未读取",
-                    "机械硬盘当前未读取；为防止唤醒，未读取休眠或未知状态硬盘的 SMART")
+                add("smart", "硬盘 SMART", "no", "休眠中",
+                    "机械硬盘处于休眠或状态未知，已跳过 SMART 读取以免唤醒；可在 设置 → 采集 中开启「允许唤醒休眠硬盘」")
             elif "权限" in reason:
                 add("smart", "硬盘 SMART", "warn", "需要权限",
                     "当前应用账号无权读取硬盘健康详情；硬盘温度来自温度传感器")

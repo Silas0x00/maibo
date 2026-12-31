@@ -350,10 +350,18 @@ def test_frontend_static():
           and "function focusStorageArray(name)" in js
           and "function goToAlertTarget(ev)" in js,
           "弹框主动作：按规则跳到阵列 / 硬盘 / 传感等落点")
-    check("function updateBellPending(n)" in js
-          and "'需要处理 · '" in js and "dot.classList.toggle('is-count'" in js,
-          "铃铛改为「需要处理 N」计数徽标")
-    check(".tool .dot.is-count {" in css, "铃铛计数徽标有样式")
+    check("function updateBellPending(n)" in js and "function updateBellUnread(n)" in js
+          and "function syncBellBadge()" in js
+          and "var hasPending = pending > 0;" in js
+          and "var hasUnread = unread > 0;" in js
+          and "var show = hasPending || hasUnread;" in js
+          and "'需要处理 · '" in js and "条未读" in js
+          and "dot.classList.toggle('is-count', hasPending)" in js
+          and "setAttrIf(dot, 'data-mode', hasPending ? 'pending' : (hasUnread ? 'unread' : ''));" in js,
+          "铃铛待处理显示计数徽标并随铃铛脉冲，仅未读显示 7px 红点（不计数、不脉冲）")
+    check(".tool .dot.is-count {" in css and "width: 7px; height: 7px; border-radius: 50%;" in css
+          and ".is-blinking .dot { animation: maiboDotPulse" in css,
+          "铃铛计数徽标与未读红点样式沿用旧版口径")
     check("snoozeFromModal(30)" in js and "setAlertState(ev.id, 'snoozed'" in js
           and "'snoozed', { minutes: 30 }" in js,
           "关闭弹框等价于稍后提醒 30 分钟")

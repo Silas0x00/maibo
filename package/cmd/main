@@ -63,7 +63,7 @@ start_app() {
   fi
 
   rm -f "$SOCKET_PATH" 2>/dev/null || true
-  log_msg "Starting Maibo ${TRIM_APPVER:-0.6.22} (user=${TRIM_RUN_USERNAME:-unknown})"
+  log_msg "Starting Maibo ${TRIM_APPVER:-0.6.29} (user=${TRIM_RUN_USERNAME:-unknown})"
 
   cd "$TRIM_APPDEST" || fail "无法进入应用目录 ${TRIM_APPDEST}。"
   PYTHONUNBUFFERED=1 \

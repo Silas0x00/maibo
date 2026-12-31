@@ -47,7 +47,7 @@
       tags.push('<span class="drv-tag is-warn">' + esc(memberStateLabel(e.diskMemberState)) + '</span>');
     }
     if (e.diskAsleep) tags.push('<span class="drv-tag">已休眠</span>');
-    else if (e.diskTempSkipped) tags.push('<span class="drv-tag">未读取</span>');
+    else if (e.diskTempSkipped) tags.push('<span class="drv-tag">休眠中</span>');
     return tags.join('');
   }
   function renderDriveRow(e, rowEl) {
@@ -80,7 +80,7 @@
     var valEl = rowEl.querySelector('.drv-val b');
     var unitEl = rowEl.querySelector('.drv-val > span');
     var hasTemp = e.temp_c != null && !isNaN(e.temp_c);
-    var mutedTxt = hasTemp ? '' : (e.diskAsleep ? '已休眠' : (e.diskTempSkipped ? '未读取' : ''));
+    var mutedTxt = hasTemp ? '' : diskSleepTxt(e.diskAsleep, e.diskTempSkipped);
     if (valEl) {
       valEl.textContent = mutedTxt || (hasTemp ? fmtNum(e.temp_c, 1) : '—');
       valEl.classList.toggle('is-hot', !!tier);
@@ -186,7 +186,7 @@
         ? ' · ' + (tier === 'crit' ? '达到告警阈值 ' : '超过留意阈值 ') +
           fmtNum(tier === 'crit' ? th.crit : th.warn, 0) + '°C'
         : '') +
-      (e.diskAsleep ? ' · 已休眠（未主动读取温度）' : (e.diskTempSkipped ? ' · 未读取温度（防止唤醒）' : '')) +
+      (e.diskAsleep ? ' · 已休眠（未主动读取温度）' : (e.diskTempSkipped ? ' · 休眠中（已跳过温度读取以免唤醒）' : '')) +
       ' · 点击查看磁盘详情';
   }
   function renderSensDrives(model) {
@@ -210,7 +210,9 @@
           (hottest.diskDevice ? ' · ' + hottest.diskDevice : '') + '）');
       }
       var asleepN = drives.filter(function (e) { return e.diskAsleep; }).length;
+      var sleepN = drives.filter(function (e) { return !e.diskAsleep && e.diskTempSkipped; }).length;
       if (asleepN) bits.push(asleepN + ' 块已休眠');
+      if (sleepN) bits.push(sleepN + ' 块休眠中');
       if (alertN) bits.push(alertN + ' 块偏高');
       metaEl.textContent = bits.join(' · ');
     }
