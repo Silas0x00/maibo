@@ -317,7 +317,7 @@
           }).join('');
         }
         if (!svcs.length && !failedSvc.length) {
-          sh += emptyRow('没有正在运行的系统服务。');
+          sh += emptyRow('当前没有正在运行的系统服务。');
         } else if (svcs.length) {
           var sShown = svcs.slice(0, boxLimit('services'));
           sh += sShown.map(function (s) {
@@ -435,7 +435,7 @@
     var containers = g.containers || [];
     return '<div class="cat-proj">' +
       '<div class="cat-proj-head"><b>' + esc(g.label || '独立容器') + '</b><span>' + esc(heads.join(' · ')) + '</span></div>' +
-      (containers.length ? containers.map(catalogContainerRowHtml).join('') : '<div class="cat-empty">没有容器。</div>') +
+      (containers.length ? containers.map(catalogContainerRowHtml).join('') : '<div class="cat-empty">暂无容器。</div>') +
       '</div>';
   }
 
@@ -485,7 +485,7 @@
     html += '<div class="cat-sec"><div class="cat-sec-head"><b>配置体检</b><span>' +
       Number(sum.warn || 0) + ' 项留意 · ' + Number(sum.info || 0) + ' 项建议</span></div>';
     if (!findings.length) {
-      html += '<div class="cat-empty">没有发现明显的容器配置问题。</div>';
+      html += '<div class="cat-empty">未发现明显的容器配置问题。</div>';
     } else {
       html += '<div class="cat-finds">' + findings.slice(0, 20).map(catalogFindingHtml).join('') + '</div>';
       if (findings.length > 20) html += '<p class="cat-note">仅显示前 20 项，共 ' + findings.length + ' 项。</p>';
@@ -503,7 +503,7 @@
       html += '<div class="cat-sec"><div class="cat-sec-head"><b>系统服务与资源</b><span>' +
         services.length + ' 个 · 资源按服务进程组汇总</span></div>' +
         '<div class="cat-proj">' + services.slice(0, 60).map(catalogServiceRowHtml).join('') + '</div></div>';
-      if (services.length > 60) html += '<p class="cat-note">仅显示前 60 个服务，共 ' + services.length + ' 个。</p>';
+      if (services.length > 60) html += '<p class="cat-note">共 ' + services.length + ' 个，当前显示前 60 个。</p>';
     }
     return html;
   }

@@ -188,17 +188,21 @@ def test_settings_consistency():
           and "今日」统计与累计观测会一并清零" in JS,
           "S-03 清空历史披露影响范围并清理 first_sample_ts")
     # S-04 关闭历史记录副作用披露
-    check("关闭后停止记录历史与聚合，「今日」统计与累计观测不再更新；已有数据保留" in HTML,
+    check("关闭后停止记录历史与聚合，「今日」统计与累计观测不再更新" in HTML
+          and "已有数据保留，可随时重新开启" in HTML,
           "S-04 关闭「记录历史与聚合」的副作用写入设置说明")
     # S-05 重置本机偏好 6 个键 + 文档同步
     check("['maibo-theme', 'maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY]" in JS
           and "传感曲线显隐" in JS
           and "重置本机显示偏好清 6 个 key" in SPEC,
           "S-05 重置本机显示偏好包含 6 个键并与文档一致")
-    # S-06 恢复默认规则含严重程度
-    check("持续时间、严重程度、提醒方式与启用状态恢复为默认值" in JS
-          and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML,
-          "S-06 恢复默认规则的确认文案补齐严重程度与提醒方式")
+    # S-06 恢复默认规则含严重程度，并按默认关闭休眠盘唤醒
+    check("采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in JS
+          and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值" in JS
+          and "采集项全部开启" not in JS
+          and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML
+          and "function resetRules(" not in JS,
+          "S-06 恢复默认规则的确认文案补齐严重程度与提醒方式，并说明唤醒硬盘保持关闭")
     # S-07 设置改为即时保存：关闭时不拦截未保存规则改动
     check("function closeSettings(force)" in JS
           and "function scheduleRulesSave(delay)" in JS
@@ -211,13 +215,15 @@ def test_settings_consistency():
     # S-08 INFO 不引用不存在的旧文案
     check("写入突增" not in JS and "暂无足够聚合数据" not in JS,
           "S-08 INFO 不再引用已废弃的旧文案")
-    # S-09 首次引导补全与措辞
-    check("页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用" in HTML
-          and "title: '开始使用'" in JS
-          and "普通应用账号无法读取" in JS
-          and "风扇转速由飞牛系统内部管理" in JS
+    # S-09 首次引导补全与措辞（0.6.19 升级为 9 步）
+    check("重新查看 9 步页内引导" in HTML
+          and "页面导航与搜索、时间范围、指标卡与详情抽屉、系统结论与体检、回看" in HTML
+          and "传感与硬盘温度、容器与服务、通知中心与外部通知、设置与开始使用" in HTML
+          and "title: '设置与开始使用'" in JS
+          and "硬盘 SMART 等需要系统权限的项目无法读取时会写明原因" in JS
+          and "风扇转速由飞牛平台内部管理" in JS
           and "这两类字段显示「—」" not in JS,
-          "S-09 首次引导补全「开始使用」并改写绝对化措辞（0.1.23 如实说明 SMART 权限边界）")
+          "S-09 首次引导补全「设置与开始使用」并改写绝对化措辞（如实说明 SMART 权限边界）")
     # S-10 SMART 不可用文案不再指向不存在的开关
     check("当前配置未开启 SMART 读取" in COLLECTORS
           and "当前配置未开启 SMART 读取；硬盘温度仍来自温度传感器" in ENGINE
@@ -263,8 +269,9 @@ def test_a11y_static():
           and "window.addEventListener('resize', function () {\n      syncDrawerModal();" in JS,
           "A-05 通知面板补 aria-modal，抽屉模态语义随宽度同步")
     # A-06 命令面板输入框可访问名称
-    check('id="paletteInput" type="text" aria-label="搜索页面、磁盘、容器、服务或操作"' in HTML,
-          "A-06 命令面板输入框补 aria-label")
+    check('id="paletteInput" type="text" aria-label="搜索页面、容器、服务、磁盘、进程或操作"' in HTML
+          and 'placeholder="搜索页面、容器、服务、磁盘、进程或操作…"' in HTML,
+          "A-06 命令面板输入框补 aria-label 并覆盖进程搜索")
     # A-07 通知项无嵌套交互元素
     check('class="notif-open" data-entity=' in JS
           and ".notif-open { flex: 1;" in CSS

@@ -71,7 +71,7 @@ def main():
     print("2. T2.2 30 秒首启卡")
     check("function maybeShowFirstRun()" in js, "首启卡入口存在")
     check("else maybeShowFirstRun();" in js, "渲染快照后检查是否展示首启卡")
-    check("function maybeShowTour()" in js, "7 步导览保留")
+    check("function maybeShowTour()" in js, "9 步导览保留")
     check("function openTour(index)" in js, "导览可从设置重开")
     check("localStorage.setItem(ONBOARD_KEY, '1');" in js, "导览完成仍写 ONBOARD_KEY")
     check("使用引导（页内分步聚焦）" in js, "设置中保留使用引导说明")
@@ -190,6 +190,11 @@ def main():
     check("scope === 'events'" in js, "清空分支处理 events")
     check("系统事件已清空" in js, "清空系统事件提示")
     check('data-clear="events"' in html, "HTML 含清空系统事件按钮")
+    check("容器事件（启动 / 停止 / 重启 / 内存耗尽 / 健康状态变化）" in js
+          and "容器事件（启动 / 停止 / 重启 / 内存耗尽 / 健康状态变化）" in html,
+          "清空系统事件说明补充容器事件范围")
+    check("告警触发 / 升级 / 恢复、系统重启、阵列状态变化与容器事件会出现在这里" in js,
+          "最近变化空态说明补充容器事件")
     check("var MODE_LABELS = { call: '主动提醒', record: '仅记录', off: '停用' };" in js,
           "规则提醒方式三值中文标签")
     check("function ruleModeTag(rule)" in js, "规则列表提醒方式标签")

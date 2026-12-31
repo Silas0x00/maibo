@@ -85,6 +85,7 @@
   function renderBaseline() {
     var body = byId('baselineBody');
     if (!body) return;
+    syncBaselineControls();
     var sub = byId('baselineSub');
     if (sub) setTextEl(sub, baselineStateTitle());
     // 数据 / 视图未变时不重算整块 HTML（轮询每 2 秒都会走到这里）

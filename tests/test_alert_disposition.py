@@ -331,6 +331,11 @@ def test_frontend_static():
           "弹框按钮文案为「标记已处理」，旧的「持续关注」主按钮已移除")
     check('aria-label="稍后提醒（30 分钟内不再提醒）"' in html,
           "关闭按钮语义写明是稍后提醒")
+    check('id="alertModalHint"' in html
+          and "关闭、点击遮罩或按 Esc 会将这条告警稍后提醒 30 分钟。" in html
+          and 'aria-describedby="alertModalDesc alertModalHint"' in html
+          and ".am-hint {" in css,
+          "紧急告警弹框常显关闭 / 遮罩 / Esc 等价于稍后提醒 30 分钟")
 
     check("function dispositionOf(ev)" in js
           and "var DISPOSITION_LABELS = {" in js

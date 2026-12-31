@@ -199,261 +199,37 @@
     setText(pre + 'Dev', items.length + ' 个');
   }
 
-  // ---------- 首屏答案层（服务端 judgment 单一真源，前端只渲染） ----------
-
-  function answerDescBits(it) {
-    var bits = [];
-    if (it.detail) bits.push(it.detail);
-    if (it.peak != null && it.threshold != null) {
-      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit) + ' / 阈值 ' + fmtRuleVal(it.threshold, it.unit));
-    } else if (it.peak != null) {
-      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit));
-    }
-    if (it.duration_seconds) bits.push('持续 ' + fmtDurationShort(it.duration_seconds));
-    if (it.disposition === 'watching') bits.push('长期关注');
-    if (it.snoozed || it.disposition === 'snoozed') bits.push('稍后提醒中');
-    return bits;
-  }
-  function answerItemTitle(it) {
-    var name = it.rule_name || it.title || '告警';
-    var t = it.source === 'service' ? name : (name + (it.subject ? ' · ' + it.subject : ''));
-    return t;
-  }
-  function answerItemHtml(it, isWatch) {
-    var soul = '';
-    if (it.source === 'service' && it.id) soul = ' data-answer-svc="' + esc(it.id) + '"';
-    else if (it.id != null) soul = ' data-entity="' + esc(ent('alert', it.id)) + '"';
-    var bits = answerDescBits(it);
-    var act = '';
-    if (!isWatch) {
-      var page = it.page || 'alerts';
-      var tab = it.source === 'service' ? ' data-answer-tab="services"' : '';
-      act = '<button type="button" class="ans-item-act" data-answer-go="' + esc(page) + '"' + tab +
-        ' aria-label="' + esc((it.action_label || '查看') + '：' + answerItemTitle(it)) + '">' +
-        esc(it.action_label || '查看') + ' →</button>';
-    }
-    return '<div class="ans-item' + (isWatch ? ' is-watch' : '') + '" role="button" tabindex="0"' + soul + '>' +
-      sevDot(it.severity) +
-      '<span class="ans-item-main"><span class="ans-item-title">' + esc(answerItemTitle(it)) + '</span>' +
-      (bits.length ? '<span class="ans-item-desc">' + esc(bits.join(' · ')) + '</span>' : '') +
-      '</span>' + act + '</div>';
-  }
-  function answerReasonRow(it) {
-    var fact = [];
-    if (it.detail) fact.push(esc(it.detail));
-    if (it.peak != null && it.threshold != null) {
-      fact.push('峰值 ' + esc(fmtRuleVal(it.peak, it.unit)) + ' / 阈值 ' + esc(fmtRuleVal(it.threshold, it.unit)));
-    }
-    if (it.duration_seconds) fact.push('持续 ' + esc(fmtDurationShort(it.duration_seconds)));
-    if (it.disposition === 'snoozed') fact.push('稍后提醒中');
-    if (it.record_only) fact.push('仅记录');
-    return '<div class="ans-reason">' + sevDot(it.severity) +
-      '<b>' + esc(it.rule_name || '告警') + '</b>' +
-      (it.subject ? '<span class="ar-sep">·</span><span>' + esc(it.subject) + '</span>' : '') +
-      (fact.length ? '<span class="ar-fact">' + fact.join(' · ') + '</span>' : '') + '</div>';
-  }
-  function answerRecentRow(ev, now) {
-    var type = ev.type || '';
-    var title = ev.title || ev.type_label || '变化';
-    var time = ev.created_at ? timeAgo(ev.created_at, now) : '';
-    var cls = 'ans-recent-row';
-    var inner = '<span class="ar-type">' + esc(ev.type_label || '变化') + '</span>' +
-      '<span class="ar-title">' + esc(title) + '</span>' +
-      '<span class="ar-time">' + esc(time) + '</span>';
-    if (type.indexOf('alert_') === 0 && ev.source_id != null && ev.source_id !== '') {
-      return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('alert', ev.source_id)) + '">' + inner + '</button>';
-    }
-    if (type.indexOf('array_') === 0) {
-      return '<button type="button" class="' + cls + '" data-answer-go="storage" data-answer-anchor="storagePools">' + inner + '</button>';
-    }
-    return '<div class="' + cls + '">' + inner + '</div>';
+  // 系统结论里的失败服务（仅 source=service）也属于「值得关注」，
+  // 避免上方显示 N 项留意、下方却说暂无值得关注
+  function worthServiceItems(ctx) {
+    var j = ctx.judgment || {};
+    return (j.watch || []).filter(function (it) {
+      return it && it.source === 'service' && it.id;
+    });
   }
 
-  function updateStatusButton(j) {
-    var btn = byId('ovStatBtn');
-    if (!btn) return;
-    var lvl = (j && j.level) || '';
-    if (btn.dataset.level !== lvl) btn.dataset.level = lvl;
-    var label = (j && j.label) || '';
-    var txt = byId('ovStatTxt');
-    var labelTxt = label || '系统结论';
-    if (txt && txt.textContent !== labelTxt) { if (txt) txt.textContent = label || '系统结论'; }
-    var tip = label ? ('系统结论：' + label) : '系统结论';
-    if (btn.title !== tip) btn.title = tip;
-    setAttrIf(btn, 'aria-label', tip + '（打开查看依据与一键体检）');
+  function worthServiceRowHtml(it) {
+    var unit = it.subject || it.id || '';
+    var title = it.title || it.rule_name || '系统服务异常';
+    var desc = it.detail || unit;
+    var locked = state.admin === false;
+    var ign = '<button type="button" class="row-ign" data-service-ignore="' + esc(String(it.id)) + '"' +
+      (locked ? ' disabled title="仅管理员可以忽略失败服务"'
+        : ' title="不再在系统结论与值得关注中显示（可在设置 → 通用中恢复）"') +
+      ' aria-label="忽略系统服务异常：' + esc(unit) + '">忽略</button>';
+    return '<div class="row" role="button" tabindex="0" data-answer-svc="' + esc(String(it.id)) + '"' +
+      ' aria-label="' + esc(title + (desc ? ' ' + desc : '') + '，查看服务详情') + '">' +
+      '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></span>' +
+      '<span class="rt"><span class="rtitle">' + esc(title) + '</span>' +
+      (desc ? '<span class="rdesc">' + esc(desc) + '</span>' : '') + '</span>' +
+      '<span class="rside"><span class="tag">系统服务</span>' + ign + '</span></div>';
   }
 
-  function answerMetaHtml(now, j) {
-    var metaBits = [];
-    metaBits.push(state.ovLastView
-      ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
-      : '首次查看');
-    var mon = Number(j.monitored_seconds) || 0;
-    if (j.first_sample_ts) {
-      metaBits.push('已监测 ' + fmtUptimeLong(mon));
-      if (mon < 86400) {
-        metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
-      }
-    }
-    if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
-    return metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
-  }
-
-  function renderAnswer(ctx) {
-    var panel = byId('answerPanel');
-    if (!panel) return;
-    var j = ctx.judgment;
-    var labelEl = byId('answerLabel');
-    var stmtEl = byId('answerStmt');
-    var metaEl = byId('answerMeta');
-    var reasonsEl = byId('answerReasons');
-    var blindEl = byId('answerBlind');
-    var todoWrap = byId('answerTodoWrap');
-    var todoEl = byId('answerTodo');
-    var watchWrap = byId('answerWatchWrap');
-    var watchEl = byId('answerWatch');
-    var recentWrap = byId('answerRecentWrap');
-    var recentEl = byId('answerRecent');
-    var footEl = byId('answerFoot');
-    var reasonsBtn = byId('answerReasonsBtn');
-    if (!j) {
-      if (panel.dataset.level !== '') panel.dataset.level = '';
-      if (labelEl) setTextEl(labelEl, '正在读取本机数据…');
-      if (stmtEl) setTextEl(stmtEl, '—');
-      if (metaEl) setTextEl(metaEl, '');
-      if (reasonsBtn) setHidden(reasonsBtn, true);
-      if (blindEl) setHidden(blindEl, true);
-      if (todoWrap) setHidden(todoWrap, true);
-      if (watchWrap) setHidden(watchWrap, true);
-      if (recentWrap) setHidden(recentWrap, true);
-      if (footEl) setHidden(footEl, true);
-      updateStatusButton(null);
-      return;
-    }
-    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
-    var level = j.level || 'ok';
-    var prevLevel = panel.dataset.level || '';
-    if (prevLevel !== level) panel.dataset.level = level;
-    // 仅级别变化时让读屏播报：同一级别内的计数刷新不打断用户
-    if (labelEl) {
-      if (prevLevel && prevLevel !== level) {
-        labelEl.setAttribute('aria-live', 'polite');
-        setTimeout(function () {
-          if (labelEl && panel.dataset.level === level) labelEl.setAttribute('aria-live', 'off');
-        }, 1200);
-      } else if (prevLevel === level && labelEl.getAttribute('aria-live') !== 'off') {
-        labelEl.setAttribute('aria-live', 'off');
-      }
-      if (labelEl.textContent !== String(j.label || '—')) labelEl.textContent = String(j.label || '—');
-    }
-    if (stmtEl) {
-      var stmt = j.statement || '—';
-      if (stmtEl.textContent !== stmt) stmtEl.textContent = stmt;
-    }
-    // 时间锚点：上次查看 + 已监测 + 本次开机 + 首启 24h 历史积累
-    if (metaEl) {
-      var metaHtml = answerMetaHtml(now, j);
-      if (metaEl._ansMeta !== metaHtml) {
-        metaEl.innerHTML = metaHtml;
-        metaEl._ansMeta = metaHtml;
-      }
-    }
-    // 依据
-    var reasons = j.reasons || [];
-    if (reasonsBtn) {
-      setHidden(reasonsBtn, !reasons.length);
-      var exp = state.answerOpen && reasons.length ? 'true' : 'false';
-      if (reasonsBtn.getAttribute('aria-expanded') !== exp) {
-        reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
-      }
-    }
-    if (reasonsEl) {
-      if (reasons.length && state.answerOpen) {
-        var reasonHtml = reasons.map(answerReasonRow).join('') +
-          '<div class="ans-reason-meta">来自 ' + esc(currentRules().length) + ' 条内置规则的实时判断；' +
-          '“需要处理”与铃铛计数同源。状态级别只在正常 / 留意 / 需要处理之间变化时播报。</div>';
-        if (reasonsEl._ansHtml !== reasonHtml) {
-          reasonsEl.innerHTML = reasonHtml;
-          reasonsEl._ansHtml = reasonHtml;
-        }
-        setHidden(reasonsEl, false);
-      } else {
-        setHidden(reasonsEl, true);
-      }
-    }
-    // 盲区（只列相关项）
-    var spots = j.blind_spots || [];
-    if (blindEl) {
-      if (spots.length) {
-        var blindHtml = '<b>暂无法读取</b>' + spots.map(function (b) {
-          return '<span class="ab-item" title="' + esc(b.reason || '') + '">' + esc(b.label || b.key) + '</span>';
-        }).join('');
-        if (blindEl._ansBlind !== blindHtml) {
-          blindEl.innerHTML = blindHtml;
-          blindEl._ansBlind = blindHtml;
-        }
-        setHidden(blindEl, false);
-      } else {
-        setHidden(blindEl, true);
-      }
-    }
-    // 需要你做什么（≤3）
-    var todo = j.todo || [];
-    if (todoWrap && todoEl) {
-      if (todo.length) {
-        var todoHtml = todo.slice(0, 3).map(function (it) { return answerItemHtml(it, false); }).join('');
-        if (todoEl._ansHtml !== todoHtml) {
-          todoEl.innerHTML = todoHtml;
-          todoEl._ansHtml = todoHtml;
-        }
-        setHidden(todoWrap, false);
-      } else {
-        setHidden(todoWrap, true);
-      }
-    }
-    // 留意（去掉已在待办里的）
-    var seenKey = {};
-    todo.forEach(function (it) { if (it && it.key) seenKey[it.key] = true; });
-    var watch = (j.watch || []).filter(function (it) {
-      return it && !seenKey[it.key];
-    }).slice(0, 5);
-    if (watchWrap && watchEl) {
-      if (watch.length) {
-        var watchHtml = watch.map(function (it) { return answerItemHtml(it, true); }).join('');
-        if (watchEl._ansHtml !== watchHtml) {
-          watchEl.innerHTML = watchHtml;
-          watchEl._ansHtml = watchHtml;
-        }
-        setHidden(watchWrap, false);
-      } else {
-        setHidden(watchWrap, true);
-      }
-    }
-    // 最近变化（≤5）
-    var recent = j.recent_changes || [];
-    if (recentWrap && recentEl) {
-      var recentHtml = recent.length
-        ? recent.slice(0, 5).map(function (ev) { return answerRecentRow(ev, now); }).join('')
-        : '<div class="ans-empty">近期没有记录到变化（告警触发 / 恢复、系统重启与阵列状态变化会出现在这里）。</div>';
-      if (recentEl._ansHtml !== recentHtml) {
-        recentEl.innerHTML = recentHtml;
-        recentEl._ansHtml = recentHtml;
-      }
-      setHidden(recentWrap, false);
-    }
-    // 底部「查看全部告警」入口（原「值得关注」面板的查看全部入口并入答案层）
-    if (footEl) {
-      var allTotal = Number((ctx.summary && ctx.summary.total) || 0);
-      setText('answerAllTxt', '查看全部告警' + (allTotal > 0 ? '（' + allTotal + ' 条）' : ''));
-      setHidden(footEl, false);
-    }
-    updateStatusButton(j);
-  }
-
-  // 概览「值得关注」：持续中与近 24 小时的告警事件（最多 4 条，含已恢复；仅记录不进）
+  // 概览「值得关注」：持续中与近 24 小时的告警事件 + 系统结论里的失败服务（最多 4 条）
   function renderWorth(ctx) {
     var s = ctx.summary || {};
     var worth = ctx.worth || [];
+    var svcWorth = worthServiceItems(ctx);
     var allBtn = byId('worthAll');
     if (allBtn) {
       setHTMLCachedEl(allBtn, '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
@@ -461,7 +237,7 @@
     }
     var rows = byId('worthRows');
     if (!rows) return;
-    if (!worth.length) {
+    if (!worth.length && !svcWorth.length) {
       setHTMLCached('worthRows', '<div class="row" style="cursor:default">' +
         '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-rings"/></svg></span>' +
         '<span class="rt"><span class="rtitle">暂无值得关注的事件</span>' +
@@ -482,6 +258,9 @@
         '<span class="tag">' + esc(alertKindLabel(ev)) + '</span>' +
         '<span class="time">' + esc(timeAgo(ev.started_at, now)) + '</span></span></div>';
     }).join('');
+    if (worth.length < 4 && svcWorth.length) {
+      worthHtml += svcWorth.slice(0, 4 - worth.length).map(worthServiceRowHtml).join('');
+    }
     setHTMLCached('worthRows', worthHtml);
   }
 
@@ -543,6 +322,64 @@
       cpuTemp, st.today_temp_min, st.today_temp_max);
   }
 
+  // 概览存储容量条：优先按各数据存储空间展示（总量占比分段 + 每卷已用 / 总量 / 占比），
+  // 无卷数据时回退聚合已用 / 可用
+  function renderOverviewStorage(st, ovUsed, ovAvail, ovTot) {
+    var stackbar = byId('stackbar');
+    var legend = byId('stackLegend');
+    if (!stackbar || !legend) return;
+    var vols = (st.volumes || []).filter(function (v) { return v && v.kind !== 'system'; });
+    if (vols.length) {
+      var segHtml = '', lgHtml = '', labels = [];
+      vols.forEach(function (v) {
+        var key = v.id || v.mount || v.label || '';
+        var label = v.label || v.mount || '存储空间';
+        var pct = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
+        var cls = capacityClass(v.pct);
+        var g = Math.max(1, Math.round((Number(v.total) || 1) / GB));
+        var pctTxt = fmtPct1(v.pct);
+        var usedTxt = fmtBytes(v.used);
+        var totalTxt = fmtBytes(v.total);
+        labels.push(label + ' ' + pctTxt);
+        segHtml += '<span class="segbar is-vol' + (cls ? ' is-' + cls : '') + '" data-key="' + esc(key) + '"' +
+          ' style="flex:' + g + ' 1 0" title="' +
+          esc(label + ' 已用 ' + usedTxt + ' / 共 ' + totalTxt + ' · ' + pctTxt) + '">' +
+          '<i style="width:' + pct.toFixed(1) + '%"></i></span>';
+        lgHtml += '<span class="lg volrow" data-key="' + esc(key) + '" title="' +
+          esc(label + '（' + (v.mount || '—') + '）已用 ' + usedTxt + ' / 共 ' + totalTxt +
+            ' · 可用 ' + fmtBytes(v.avail)) + '">' +
+          '<i></i><span class="vol-name">' + esc(label) + '</span>' +
+          '<span class="vol-usage">' + esc(usedTxt + ' / ' + totalTxt) + '</span>' +
+          '<b class="vol-pct' + (cls ? ' ' + cls : '') + '">' + esc(pctTxt) + '</b></span>';
+      });
+      stackbar.classList.add('is-vols');
+      legend.classList.add('is-vols');
+      setHTMLCachedEl(stackbar, segHtml);
+      setHTMLCachedEl(legend, lgHtml);
+      setAttrIf(stackbar, 'aria-label', '存储空间容量：' + labels.join('，'));
+      return;
+    }
+    stackbar.classList.remove('is-vols');
+    legend.classList.remove('is-vols');
+    var usedFlex = '0 1 0', freeFlex = '1 1 0';
+    if (ovTot > 0 && ovUsed != null) {
+      var u = Math.max(0, Number(ovUsed) || 0);
+      var f = Math.max(0, Number(ovAvail) || 0);
+      var sum = u + f || 1;
+      usedFlex = ((u / sum) * 100).toFixed(2) + ' 1 0';
+      freeFlex = ((f / sum) * 100).toFixed(2) + ' 1 0';
+    }
+    setHTMLCachedEl(stackbar,
+      '<span class="segbar" data-key="used" style="flex:' + usedFlex + '"></span>' +
+      '<span class="segbar" data-key="free" style="flex:' + freeFlex + '"></span>');
+    setHTMLCachedEl(legend,
+      '<span class="lg" data-key="used"><i></i>已用 ' + esc(fmtBytes(num0(ovUsed))) + '</span>' +
+      '<span class="lg" data-key="free"><i></i>可用 ' + esc(fmtBytes(num0(ovAvail))) + '</span>');
+    if (ovTot > 0 && ovUsed != null) {
+      setAttrIf(stackbar, 'aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
+    }
+  }
+
   function renderOverview(ctx) {
     renderWorth(ctx);
     renderAnswer(ctx);
@@ -581,33 +418,7 @@
     setText('ovDiskWrite', fmtRate(num0(st.write_mbps)));
     setText('ovDiskTodayWrite', fmtBytes(num0(st.today_write_bytes)));
     setText('ovDiskAvail', fmtBytes(num0(ovAvail)));
-    var stackbar = byId('stackbar');
-    if (stackbar) {
-      var segs = $$('.segbar', stackbar);
-      var segUsed = segs[0], segFree = segs[1];
-      var lgs = $$('#stackLegend .lg');
-      var lgUsed = lgs[0], lgFree = lgs[1];
-      if (segUsed) {
-        setStyleIf(segUsed, '--sc', 'var(--disk)');
-        if (lgUsed) setStyleIf(lgUsed, '--sc', 'var(--disk)');
-      }
-      if (ovTot > 0 && ovUsed != null) {
-        var u = Math.max(0, Number(ovUsed) || 0);
-        var f = Math.max(0, Number(ovAvail) || 0);
-        var sum = u + f || 1;
-        if (segUsed) setStyleIf(segUsed, 'flex', ((u / sum) * 100).toFixed(2) + ' 1 0');
-        if (segFree) setStyleIf(segFree, 'flex', ((f / sum) * 100).toFixed(2) + ' 1 0');
-        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(ovUsed)));
-        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(ovAvail)));
-        setAttrIf(stackbar, 'aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
-      } else {
-        // 已用为 0 时不画橙色段，避免容量条显示「用了一半」和图例「已用 0 B」打架
-        if (segUsed) setStyleIf(segUsed, 'flex', '0 1 0');
-        if (segFree) setStyleIf(segFree, 'flex', '1 1 0');
-        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(num0(ovUsed))));
-        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(num0(ovAvail))));
-      }
-    }
+    renderOverviewStorage(st, ovUsed, ovAvail, ovTot);
 
     // 网络
     setText('ovNetNum', fmtRateNum(num0(net.rx_mbps)));
@@ -626,6 +437,17 @@
     // GPU / NPU 概览卡（有硬件才显示）
     renderAccelOverview('gpu', ctx);
     renderAccelOverview('npu', ctx);
+    syncOverviewGrid();
+  }
+
+  // 温度卡补位按当前可见卡片数（5 / 6 / 7）决定，不按 DOM 子元素序号
+  function syncOverviewGrid() {
+    var grid = byId('overview');
+    if (!grid) return;
+    var n = 0;
+    $$('.card', grid).forEach(function (c) { if (!c.hidden) n++; });
+    var val = String(n);
+    if (grid.dataset.cards !== val) grid.dataset.cards = val;
   }
 
   function ruleVisual(rule) {
@@ -778,7 +600,7 @@
   // 此刻面板：原地更新（结构只建一次，之后只写真的变了的属性 / 文本 / 弧段）
   function nowMemRowHtml(d, i) {
     return '<div class="nl-row nl-mem" data-memcat="' + d.id + '" data-memlabel="' + esc(d.label) + '"' +
-      ' data-memval="' + esc(d.valTxt) + '" data-mempct="' + esc(d.pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button"' +
+      ' data-memval="' + esc(d.valTxt) + '" data-mempct="' + esc(d.pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button" aria-describedby="infoPop" aria-expanded="false"' +
       ' aria-label="' + esc(d.aria) + '">' +
       '<i class="nl-dot" style="background:' + d.color + '"></i>' +
       '<span class="nl-name">' + esc(d.label) + '</span>' +

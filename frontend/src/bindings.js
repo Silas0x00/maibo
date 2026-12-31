@@ -81,6 +81,8 @@
     alertCatLens = initLens(byId('alertFilterCats'), function (btn) { setAlertFilter({ cat: btn.dataset.afCat || '' }); });
     boxLens = initLens(byId('boxTabs'), function (btn) { switchBoxTab(btn.dataset.box); });
     baselineLens = initLens(byId('baselineTabs'), function (btn) { setBaselineTab(btn.dataset.baseline); });
+    baselinePeriodLens = initLens(byId('baselinePeriods'), function (btn) { setReplayPeriod(btn.dataset.replayPeriod); });
+    baselineMetricLens = initLens(byId('baselineMetrics'), function (btn) { setBaselineMetric(btn.dataset.baselineMetric); });
     initBaselineTips();
     procSortLens = initLens(byId('procSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
     memProcSortLens = initLens(byId('memProcSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
@@ -238,7 +240,7 @@
   }
 
   function finalizeLenses() {
-    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, shareLens].filter(Boolean);
+    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, baselinePeriodLens, baselineMetricLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, shareLens].filter(Boolean);
     syncRangeControls(false);
     if (alertRangeLens) {
       var arActive = $('.seg.on', byId('alertRangeSeg'));
@@ -266,18 +268,15 @@
       nowGridEl.addEventListener('focusout', function () { hotNowRing(null); });
     }
 
-    // 数值范围提示
-    var rangeHint = $('#stackbar');    if (rangeHint) {
-      var segs = $$('.segbar', rangeHint);
-      segs.forEach(function (s) {
-        s.addEventListener('pointerenter', function () { stackHover(s.dataset.key); });
-        s.addEventListener('pointerleave', function () { stackHover(null); });
+    // 数值范围提示（存储条随快照重绘，事件委托到容器）
+    [byId('stackbar'), byId('stackLegend')].forEach(function (host) {
+      if (!host) return;
+      host.addEventListener('pointerover', function (e) {
+        var el = e.target && e.target.closest ? e.target.closest('[data-key]') : null;
+        stackHover(el ? el.dataset.key : null);
       });
-      $$('#stackLegend .lg').forEach(function (l) {
-        l.addEventListener('pointerenter', function () { stackHover(l.dataset.key); });
-        l.addEventListener('pointerleave', function () { stackHover(null); });
-      });
-    }
+      host.addEventListener('pointerleave', function () { stackHover(null); });
+    });
   }
 
   function bindAlertTrendHover() {

@@ -27,7 +27,7 @@
     function procRows(list, key, fmtVal) {
       var items = groupProcs(list, key).filter(function (g) { return g.v > 0; });
       items.sort(function (a, b) { return b.v - a.v; });
-      var top = items.slice(0, 5);
+      var top = items.slice(0, 10);
       var max = top.length ? top[0].v : 0;
       return top.map(function (g) {
         return {
@@ -49,7 +49,7 @@
       var items = ifs.map(function (i) {
         var v = (Number(i.rx_mbps) || 0) + (Number(i.tx_mbps) || 0);
         return { name: i.name, v: v, rx: i.rx_mbps, tx: i.tx_mbps, entity: ent('iface', i.name) };
-      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
+      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 10);
       var max = items.length ? items[0].v : 0;
       var rows = items.map(function (r) {
         return {
@@ -64,7 +64,7 @@
       var items = disks.map(function (d) {
         var v = (Number(d.read_mbps) || 0) + (Number(d.write_mbps) || 0);
         return { name: d.name, v: v, r: d.read_mbps, w: d.write_mbps, entity: ent('disk', d.name) };
-      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
+      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 10);
       var max = items.length ? items[0].v : 0;
       var rows = items.map(function (r) {
         return {
@@ -77,8 +77,8 @@
     if (metric === 'temp') {
       var items = (sensors.items || []).filter(function (it) { return it && it.temp_c != null && !isNaN(it.temp_c); });
       items.sort(function (a, b) { return Number(b.temp_c) - Number(a.temp_c); });
-      var rows = items.slice(0, 5).map(function (it) {
-        var label = it.label || it.id || '传感器';
+      var rows = items.slice(0, 10).map(function (it) {
+        var label = it.display_label || sensFallbackName(it.label || it.id || '传感器', it.kind);
         return {
           name: label, val: fmtTemp(it.temp_c), frac: clamp((Number(it.temp_c) - 20) / 70, 0, 1),
           aria: label + ' ' + fmtTemp(it.temp_c)

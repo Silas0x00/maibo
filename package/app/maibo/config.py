@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "notify": json.loads(json.dumps(DEFAULT_NOTIFY_CONFIG)),
     "watchlist": [],
     "aliases": {},
+    "ignored_services": [],
 }
 
 COLLECT_KEYS = ("sensors", "containers", "smart", "history", "process_history", "wake_hdd")
@@ -46,9 +47,11 @@ ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
 
 # 关注对象与别名：只接受磁盘 / 容器 / 服务 / 进程四类对象的稳定标识
 ENTITY_KEY_RE = re.compile(r"^(disk|container|service|process):[A-Za-z0-9_.:@\-]{1,120}$")
+UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9_.@:\\\-]{1,160}$")
 MAX_WATCH_ITEMS = 100
 MAX_ALIAS_ITEMS = 100
 MAX_ALIAS_LEN = 32
+MAX_IGNORED_SERVICES = 100
 
 
 def sanitize_entity_key(key):
@@ -95,6 +98,26 @@ def sanitize_aliases(raw):
             raise ValueError("别名最多 %d 个字符" % MAX_ALIAS_LEN)
         if alias:
             out[k] = alias
+    return out
+
+
+def sanitize_ignored_services(raw):
+    """校验忽略的失败服务列表：元素为 systemd 服务单元名，去空白去重保序。"""
+    if not isinstance(raw, list):
+        raise ValueError("忽略的服务列表必须是数组")
+    if len(raw) > MAX_IGNORED_SERVICES:
+        raise ValueError("忽略的服务最多 %d 个" % MAX_IGNORED_SERVICES)
+    out = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValueError("服务名必须是文本")
+        unit = item.strip()
+        if not unit or len(unit) > 160 or not UNIT_NAME_RE.match(unit):
+            raise ValueError("服务名只能是 systemd 服务单元名")
+        if unit not in seen:
+            seen.add(unit)
+            out.append(unit)
     return out
 
 
@@ -217,10 +240,13 @@ def sanitize_settings(raw, base=None):
     if "aliases" in raw:
         out["aliases"] = sanitize_aliases(raw["aliases"])
 
+    if "ignored_services" in raw:
+        out["ignored_services"] = sanitize_ignored_services(raw["ignored_services"])
+
     # version / config_version 由本函数自行写入；读回文件时允许出现，但忽略其值
     unknown = set(raw) - {"version", "config_version", "refresh_interval",
                           "collect", "rule_overrides", "alert_profile", "notify",
-                          "watchlist", "aliases"}
+                          "watchlist", "aliases", "ignored_services"}
     if unknown:
         raise ValueError("未知的设置项：%s" % ", ".join(sorted(unknown)))
 

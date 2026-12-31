@@ -200,21 +200,23 @@ def test_pages():
 
 
 def test_release_sync():
-    print("[6] 0.6.18 版本与文档同步")
-    check("version                    = 0.6.18" in MANIFEST, "manifest 版本为 0.6.18")
-    check(re.search(r"^changelog\s+= 0\.6\.18：", MANIFEST, re.M) is not None,
-          "manifest changelog 以 0.6.18：开头")
-    check('VERSION = "0.6.18"' in INIT, "__init__.py 版本为 0.6.18")
-    check('id="aboutVersion">0.6.18<' in HTML, "index.html 关于版本为 0.6.18")
-    check("ctx.snap.version || '0.6.18'" in JS, "maibo.js 回退版本为 0.6.18")
-    check('"version": "0.6.18"' in JS, "maibo.js Webhook 示例版本为 0.6.18")
-    check("TRIM_APPVER:-0.6.18" in CMDM, "cmd/main 回退版本为 0.6.18")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.18 — 2026-12-31")
+    print("[6] 0.6.22 版本与文档同步")
+    check("version                    = 0.6.22" in MANIFEST, "manifest 版本为 0.6.22")
+    check(re.search(r"^changelog\s+= 0\.6\.22：", MANIFEST, re.M) is not None,
+          "manifest changelog 以 0.6.22：开头")
+    check('VERSION = "0.6.22"' in INIT, "__init__.py 版本为 0.6.22")
+    check('id="aboutVersion">0.6.22<' in HTML, "index.html 关于版本为 0.6.22")
+    check("ctx.snap.version || '0.6.22'" in JS, "maibo.js 回退版本为 0.6.22")
+    check('"version": "0.6.22"' in JS, "maibo.js Webhook 示例版本为 0.6.22")
+    check("TRIM_APPVER:-0.6.22" in CMDM, "cmd/main 回退版本为 0.6.22")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.22 — 2026-12-31")
+          and "## 0.6.21 — 2026-12-31" in CHANGELOG
+          and "## 0.6.19 — 2026-12-31" in CHANGELOG
           and "## 0.6.17 — 2026-12-30" in CHANGELOG
           and "## 0.6.16 — 2026-12-30" in CHANGELOG
           and "## 0.6.11 — 2026-12-30" in CHANGELOG
           and "## 0.6.10 — 2026-12-30" in CHANGELOG
-          and "## 0.6.9 — 2026-12-30" in CHANGELOG, "CHANGELOG 顶部记录 0.6.18 并保留 0.6.17 / 0.6.16 / 0.6.13 / 0.6.11 / 0.6.10 / 0.6.9")
+          and "## 0.6.9 — 2026-12-30" in CHANGELOG, "CHANGELOG 顶部记录 0.6.22 并保留 0.6.21 / 0.6.19 / 0.6.17 / 0.6.16 / 0.6.13 / 0.6.11 / 0.6.10 / 0.6.9")
     check("## 0.6.8 — 2026-12-30" in CHANGELOG
           and "## 0.6.7 — 2026-12-30" in CHANGELOG
           and "## 0.6.6 — 2026-12-30" in CHANGELOG and "## 0.6.5 — 2026-12-30" in CHANGELOG,

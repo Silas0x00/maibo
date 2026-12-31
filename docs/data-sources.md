@@ -66,7 +66,7 @@
 | 端口归属（容器 / 进程 / 账号 / 单元） | 连接表 uid 列 + `/etc/passwd` 映射；`/proc/[pid]/fd` 反查 socket inode；Docker 端口映射；可选只读 `systemctl list-sockets --no-legend --no-pager`（2 秒超时，失败静默） | 部分可用；容器端口可归属，其它账号进程受 `/proc/<pid>/fd` 限制读不到进程名，显示「系统服务 · <账号>」或「未识别归属」；systemd 单元映射失败时静默降级，不新增权限 |
 | 温度（CPU 封装 / 每核 / NVMe / 硬盘 / 主板 / 其它） | `/sys/class/hwmon/*`、`/sys/class/thermal/*` | 可用；每块盘只输出 1 条主盘温（NVMe 优先 Composite），辅助通道不进盘温清单；显示名 `display_label` 中文（无线网卡 / 有线网卡 / 内存条 / 其它温度传感器 N），`label` 仍作历史与偏好主键 |
 | 系统服务列表与占用 | systemd 只读查询与 `/proc` 聚合 | 可用；返回全部运行中服务与真实总数，不截断；systemd 不可用时服务子页签不出现 |
-| 失败服务单元 | `systemctl list-units --type=service --state=failed --plain --no-legend --no-pager`（2.5 秒超时，失败静默返回空） | 可用（无 systemd 时为 0 项）；`services.failed_items` / `failed_count`，进入答案层留意与服务区告警；`GET /api/entity/service/<name\|unit>` 同时覆盖失败单元（不在运行列表里也能打开详情） |
+| 失败服务单元 | `systemctl list-units --type=service --state=failed --plain --no-legend --no-pager`（2.5 秒超时，失败静默返回空） | 可用（无 systemd 时为 0 项）；`services.failed_items` / `failed_count` 保留真实失败状态，服务页、能力项与体检 `services_failed` 按真实数量展示；进入答案层留意与概览「值得关注」时跳过 `settings.ignored_services` 中已忽略的单元；`GET /api/entity/service/<name\|unit>` 同时覆盖失败单元（不在运行列表里也能打开详情） |
 | 卷只读挂载 | `/proc/mounts` 挂载选项含 `ro` | 可用；`storage.volumes[].readonly`，存储拓扑与摘要标注「只读挂载」 |
 
 ### 温度口径
@@ -125,7 +125,7 @@
 
 ## 状态结论与系统事件
 
-- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，仅记录事件不计入；`todo`（≤3 条，只来自待处理告警）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，`watch_count` 等于 `watch` 条数）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
+- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，仅记录事件不计入；`todo`（≤3 条，只来自待处理告警；`pending_count` 为真实总数）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，已列入 `settings.ignored_services` 的失败服务不计入；`watch_count` 为真实总数，不因列表截断而减少；其中 `source=service` 的失败服务同时由前端并入概览「值得关注」面板）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
 - 系统事件表 `system_events`：写入告警触发 / 升级 / 恢复（由告警钩子产生）、意外重启（boot time 与上次记录对比）、阵列降级 / 恢复 / 同步开始 / 完成（状态变化时）与容器事件（`docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，来自 Docker 事件轮询）；仅记录模式的告警事件不写入。保留 365 天且最多 1000 条；清空系统事件只清 `system_events`，不影响告警记录与历史。
 
 ## 告警规则与处置
@@ -222,12 +222,12 @@
 
 ### 关注对象与别名
 
-- `config.json` 升 `config_version = 4`：新增 `watchlist`（对象 key 数组，最多 100 项，自动去重）、`aliases`（对象 key → 别名，最多 100 项，别名去首尾空白、最多 32 字符、禁止换行 / 制表符 / 控制字符）、`collect.process_history`（默认 `true`）与 `collect.wake_hdd`（0.6.0，默认 `false`，机械硬盘休眠保护见「机械硬盘休眠保护」）。对象 key 格式限定 `^(disk|container|service|process):[A-Za-z0-9_.:@\-]{1,120}$`（`ENTITY_KEY_RE`）；不合法类型、空值、超长、非数组 / 非对象一律拒绝并给出中文错误。
+- `config.json` 升 `config_version = 4`：新增 `watchlist`（对象 key 数组，最多 100 项，自动去重）、`aliases`（对象 key → 别名，最多 100 项，别名去首尾空白、最多 32 字符、禁止换行 / 制表符 / 控制字符）、`ignored_services`（0.6.20，默认 `[]`，systemd 服务单元名数组，最多 100 项、去空白去重，`UNIT_NAME_RE = ^[A-Za-z0-9_.@:\\-]{1,160}$` 校验；只影响 `judgment` 留意与概览「值得关注」，不改变 `services.failed_items` / `failed_count` 与体检 `services_failed` 的真实失败数量）、`collect.process_history`（默认 `true`）与 `collect.wake_hdd`（0.6.0，默认 `false`，机械硬盘休眠保护见「机械硬盘休眠保护」）。对象 key 格式限定 `^(disk|container|service|process):[A-Za-z0-9_.:@\-]{1,120}$`（`ENTITY_KEY_RE`）；不合法类型、空值、超长、非数组 / 非对象一律拒绝并给出中文错误。
 - 关注 / 别名的写入沿用管理员 `PUT /api/settings`（非管理员 403）；读接口（`/api/catalog`、`/api/snapshot` 的 `settings`、实体详情）对所有登录用户返回当前关注列表与别名，仅用于本机展示，不影响实际对象名称与系统配置。
 
 ### 一键体检
 
-- `GET /api/healthcheck`（所有登录用户）由快照的 `judgment`、`capabilities` 与统计合成：`level` / `label` / `statement` / `pending_count` / `watch_count` / `todo`（≤3）/ `watch`（≤5）/ `blind_spots` / `checks[]`（能力项状态）/ `actions[]`（由待办与留意去重生成的跳转动作，盲区存在时追加「查看能力与限制」）/ `metrics{cpu_pct, mem_pct, storage_pct, temp_cpu, containers_running, containers_total, services_count, services_failed}` / `coverage{first_sample_ts, monitored_seconds}` / `version`。`share_text` 为纯文本摘要，**不含主机名、IP、序列号**，末尾固定写「由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。」；快照仍在加载时返回 `loading: true`。
+- `GET /api/healthcheck`（所有登录用户）由快照的 `judgment`、`capabilities` 与统计合成：`level` / `label` / `statement` / `pending_count` / `watch_count` / `todo`（≤3）/ `watch`（≤5）/ `blind_spots` / `checks[]`（能力项状态）/ `actions[]`（由待办与留意去重生成的跳转动作，盲区存在时追加「查看能力与限制」）/ `metrics{cpu_pct, mem_pct, storage_pct, temp_cpu, containers_running, containers_total, services_count, services_failed}` / `coverage{first_sample_ts, monitored_seconds}` / `version`。`share_text` 为纯文本摘要，**不含主机名、IP、序列号**，末尾固定写「由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。」；待办或留意列表被截断时补「另有 N 项需要处理，请在告警页查看全部。」「需留意：… 等共 N 项」；快照仍在加载时返回 `loading: true`。
 
 ## 端口与服务口径
 
@@ -267,8 +267,6 @@
 | AMD NPU 利用率 | 暂不支持 | 需特权 DRM ioctl，不引入 |
 | fnOS 内部 GPU / NPU 接口（`appcgi.resmon.gpu` / `npu`） | 不做 | 未经官方文档确认，不调用 |
 | UPS · 电池 | 未检测到 | 当前不包含；接入后作为条件页显示 |
-| 蓝牙 · 声效 | 不做 | NAS 无此硬件 |
-| 风扇控制 · 蜂鸣器 | 不做 | 写操作，不在监控范围内 |
 | 公网 IP | 不做 | 仅本机监控，不依赖外部网络 |
 | CPU P/E 核心分区 | 不做 | 本机同构核 |
 | 内存「联动 / 被压缩」 | 不做 | 非 Linux 概念 |

@@ -227,30 +227,31 @@
       ? '当前为「安静」模式（默认）：磁盘写入与网络流量默认仅记录，其余规则主动提醒。'
       : '当前为「标准」模式：所有规则默认主动提醒，逐条修改以规则设置为准。';
     if (recRules.length) whenText += '当前仅记录、不提醒：' + recRules.join('、') + '。';
-    whenText += '可在 设置 → 通用 切换提醒模式，或在告警规则中逐条修改。';
+    whenText += '可在 设置 → 通用 切换提醒模式，或在 设置 → 告警规则 中逐条修改。';
     var blind = j.blind_spots || [];
     var blindHtml = blind.length
       ? '<ul>' + blind.map(function (b) {
         return '<li>' + esc(b.label || b.key) + (b.reason ? '：' + esc(b.reason) : '') + '</li>';
       }).join('') + '</ul>'
-      : '<p>当前接入的项目均可读取；如后续出现无法读取的项目（例如硬盘 SMART 需要系统权限），会在此列出，不会显示为「一切正常」。</p>';
+      : '<p>当前已接入的项目均可正常读取。后续若出现无法读取的项目（如硬盘 SMART 需要系统权限），会在此列出。</p>';
     var verdictHtml = j.label
       ? '<div class="fr-verdict" data-level="' + esc(j.level || 'ok') + '"><i aria-hidden="true"></i><span>' +
         esc(j.label) + ' · ' + esc(j.statement || '') + '</span></div>'
-      : '<p>体检结论会在采集完成后显示。</p>';
+      : '<p>系统结论会在采集完成后显示。</p>';
     var histText;
     if (!j.first_sample_ts) {
-      histText = '历史采样尚未开始：开始后约 10 分钟可估算容量趋势，48 小时后具备完整的两天趋势；7 天 / 30 天趋势需持续运行后累积。';
+      histText = '历史采样尚未开始：开始采样约 10 分钟后可估算容量趋势；运行满 24 小时后 1 小时 / 24 小时趋势完整；7 天与 30 天范围需继续运行累积。';
     } else if ((Number(j.monitored_seconds) || 0) < 86400) {
-      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；24 小时后 1 小时 / 24 小时趋势与今日统计完整，更长时间范围需继续累积。';
+      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；24 小时后 1 小时 / 24 小时趋势与今日统计完整；7 天与 30 天范围需继续运行累积。';
     } else {
       histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；可在各页切换 1 小时 / 24 小时 / 7 天 / 30 天查看趋势。';
     }
+    var dataText = '默认仅本机运行，无需账号，也不做多机纳管；外部通知默认关闭，只有管理员在 设置 → 通知 开启后才会访问配置的渠道。历史数据保留：原始采样 48 小时、1 分钟聚合 30 天、小时与日聚合 1 年，可在 设置 → 数据 清理或导出。';
     return '<div class="fr-sec"><h3>监控范围</h3><p>' + esc(watchNames.join('、')) + '</p></div>' +
       '<div class="fr-sec"><h3>提醒条件</h3><p>' + esc(whenText) + '</p></div>' +
-      '<div class="fr-sec"><h3>当前体检</h3>' + verdictHtml + '</div>' +
-      '<div class="fr-sec"><h3>暂无法读取</h3>' + blindHtml + '</div>' +
-      '<div class="fr-sec"><h3>历史可用时间</h3><p>' + esc(histText) + '</p></div>';
+      '<div class="fr-sec"><h3>当前状态</h3>' + verdictHtml + '</div>' +
+      '<div class="fr-sec"><h3>当前不可读取项</h3>' + blindHtml + '</div>' +
+      '<div class="fr-sec"><h3>本机与数据</h3><p>' + esc(dataText) + '</p><p>' + esc(histText) + '</p></div>';
   }
 
   function openFirstRun() {
@@ -260,7 +261,7 @@
     var body = byId('firstRunBody');
     var sub = byId('firstRunSub');
     if (body) body.innerHTML = buildFirstRunBody(ctx);
-    if (sub) sub.textContent = '查看概览、监控范围与提醒条件；如需分步导览，可在 设置 → 通用 → 使用引导 中开始';
+    if (sub) sub.textContent = '监控范围、提醒条件、当前状态与本机数据；可随时开始分步导览';
     state.firstRunOpen = true;
     rememberFocus('firstRun');
     firstRunEl.hidden = false;

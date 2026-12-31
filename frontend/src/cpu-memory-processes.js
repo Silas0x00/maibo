@@ -69,7 +69,7 @@
     var html = '';
     if (govText) {
       html += '<span class="coregov" title="' + esc(govTitle) + '"><span class="coregov-t">' + esc(govText) + '</span>' +
-        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明">i</button></span>';
+        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明" aria-describedby="infoPop" aria-expanded="false">i</button></span>';
     }
     if (hasType) {
       html += '<span class="corelegend" aria-label="核心类型图例">' +
@@ -114,7 +114,7 @@
           (c.physical_core != null ? ' data-physical-core="' + esc(c.physical_core) + '"' : '') +
           (c.core_type ? ' data-core-type="' + esc(c.core_type) + '"' : '') +
           ' data-sib="' + esc((c.siblings || []).join(',')) + '"' +
-          ' style="--i:' + Math.min(idx, 15) + '" aria-label="' + esc(bits.join(' · ')) + '">' +
+          ' style="--i:' + Math.min(idx, 15) + '" aria-describedby="infoPop" aria-expanded="false" aria-label="' + esc(bits.join(' · ')) + '">' +
           '<span class="coreval">—</span>' +
           '<span class="coreplot" aria-hidden="true"><i></i></span>' +
           '<span class="coreid">' + (n > 8 ? esc(c.id) : '核 ' + esc(c.id)) + '</span>' +
@@ -700,7 +700,7 @@
       var pctTxt = memPctText(c);
       return ' data-memcat="' + c.id + '" data-memlabel="' + esc(c.label) + '"' +
         ' data-memval="' + esc(valTxt) + '" data-mempct="' + esc(pctTxt) + '"' +
-        ' tabindex="0" role="button" aria-label="' + esc(c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明') + '"';
+        ' tabindex="0" role="button" aria-describedby="infoPop" aria-expanded="false" aria-label="' + esc(c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明') + '"';
     }
     if (stack) {
       if (total > 0) {

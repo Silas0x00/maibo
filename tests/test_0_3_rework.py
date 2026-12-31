@@ -869,12 +869,12 @@ def test_frontend_static():
           and "HMAC-SHA256" in js and "class=\"ncode\"" in js
           and "\"triggered_at\"" in js,
           "通用 Webhook 提供接入说明与请求示例")
-    check("'<div class=\"notify-actions\">'" in js
+    check("class=\"notify-actions\"" not in js and ".notify-actions" not in css
           and "'<details class=\"nlogsec\" id=\"notifyLogDetails\"'" in js
-          and ".notify-actions {" in css and ".nlogsec {" in css
+          and ".nlogsec {" in css
           and ".nblock {" in css and ".nrow {" in css
           and ".nlog .gh-empty" in css,
-          "通知页改用独立保存栏 / 折叠日志分组与紧凑空态，不再沿用规则面板压边底条")
+          "通知页移除底部粘性保存栏，改用顶部行内状态提示 / 折叠日志分组与紧凑空态")
 
     check("if (!force && state.notifyDirty && host._built)" in js
           and "if (!force && host._built && host._html === html)" in js
@@ -896,8 +896,8 @@ def test_frontend_static():
     check("@media (max-width: 760px)" in css
           and ".settings-side { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));" in css
           and ".snav .ic" in css
-          and ".ruleactions, .notify-actions { bottom: -14px; margin-left: 0; margin-right: 0; margin-bottom: -14px; padding: 10px 0 14px; }" in css,
-          "移动设置侧栏两行网格展示全部 7 项，规则 / 通知保存栏不再内溢")
+          and ".ruleactions" not in css and ".notify-actions" not in css,
+          "移动设置侧栏两行网格展示全部 7 项，设置分区不再设粘性底部操作栏")
 
 
 def main():

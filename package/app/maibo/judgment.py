@@ -65,14 +65,17 @@ def _alert_item(ev):
     }
 
 
-def _service_items(failed_units):
+def _service_items(failed_units, ignored_units=None):
+    ignored = set(ignored_units or [])
     items = []
-    for u in (failed_units or [])[:5]:
+    for u in (failed_units or []):
         if not isinstance(u, dict):
             continue
         unit = u.get("unit") or u.get("name")
-        if not unit:
+        if not unit or unit in ignored:
             continue
+        if len(items) >= 5:
+            break
         items.append({
             "key": "service:%s" % unit,
             "source": "service",
@@ -126,7 +129,8 @@ def _blind_spots(capabilities):
 
 
 def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
-                   failed_units=None, now=None, first_sample_ts=None):
+                   failed_units=None, now=None, first_sample_ts=None,
+                   ignored_units=None):
     """汇总采样、告警与能力项，生成概览「系统结论」及分区判断。"""
     now = int(now or 0)
     host = (sample or {}).get("host") or {}
@@ -148,14 +152,16 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
     pending_items.sort(key=_sort_key, reverse=True)
     watch_items = [_alert_item(ev) for ev in watch_raw]
     watch_items.sort(key=_sort_key, reverse=True)
-    service_items = _service_items(failed_units)
+    service_items = _service_items(failed_units, ignored_units)
     blind_spots = _blind_spots(capabilities)
 
     # 需要处理只看待处理告警（与 pending_count / 铃铛同源）；
-    # 留意 = 其他持续告警（长期关注 / 稍后提醒）+ 失败服务，数量与列表一致
+    # 留意 = 其他持续告警（长期关注 / 稍后提醒）+ 失败服务，
+    # 计数取完整总数，列表只展示前若干条（超出部分由前端提示「另有 N 项」）
     todo = pending_items[:3]
-    watch = (watch_items + service_items)[:5]
-    watch_total = len(watch)
+    watch_all = watch_items + service_items
+    watch_total = len(watch_all)
+    watch = watch_all[:5]
     if pending_count > 0:
         level = "action"
         label = "%d 项需要处理" % pending_count
@@ -234,3 +240,23 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
         "boot_time": host.get("boot_time"),
         "uptime": host.get("uptime"),
     }
+
+
+def health_list_lines(todo, watch, pending_count, watch_count):
+    """一键体检摘要的待处理 / 留意行：列表截断时补「另有 N 项」与「等共 N 项」。"""
+    lines = []
+    if todo:
+        lines.append("需要处理：")
+        for it in todo:
+            lines.append("- %s" % (it.get("subject") or it.get("title") or it.get("rule_name") or "待处理"))
+        pending_more = max(0, int(pending_count or 0) - len(todo))
+        if pending_more:
+            lines.append("另有 %d 项需要处理，请在告警页查看全部。" % pending_more)
+    if watch:
+        names = "、".join(
+            (it.get("subject") or it.get("title") or it.get("rule_name") or "留意项") for it in watch)
+        if int(watch_count or 0) > len(watch):
+            lines.append("需留意：%s 等共 %d 项" % (names, int(watch_count)))
+        else:
+            lines.append("需留意：" + names)
+    return lines

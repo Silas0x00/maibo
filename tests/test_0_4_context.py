@@ -37,7 +37,8 @@ from maibo import VERSION  # noqa: E402
 from maibo import history as history_mod  # noqa: E402
 from maibo.config import (  # noqa: E402
     CONFIG_VERSION, DEFAULT_SETTINGS, Paths, SettingsStore,
-    sanitize_aliases, sanitize_entity_key, sanitize_settings, sanitize_watchlist,
+    sanitize_aliases, sanitize_entity_key, sanitize_ignored_services,
+    sanitize_settings, sanitize_watchlist,
 )
 from maibo.datastats import build_data_stats  # noqa: E402
 from maibo.docker_client import (  # noqa: E402
@@ -142,8 +143,9 @@ def test_config_v4():
           "CONFIG_VERSION 为 4")
     check(DEFAULT_SETTINGS["collect"]["process_history"] is True,
           "默认开启进程历史记录")
-    check(DEFAULT_SETTINGS["watchlist"] == [] and DEFAULT_SETTINGS["aliases"] == {},
-          "默认关注列表为空、别名为空对象")
+    check(DEFAULT_SETTINGS["watchlist"] == [] and DEFAULT_SETTINGS["aliases"] == {}
+          and DEFAULT_SETTINGS["ignored_services"] == [],
+          "默认关注列表为空、别名为空对象、已忽略失败服务为空")
 
     check(sanitize_entity_key(" service:nginx.service ") == "service:nginx.service",
           "对象标识允许 service 且去首尾空白")
@@ -156,6 +158,10 @@ def test_config_v4():
           "关注列表去空白并去重")
     check(sanitize_aliases({"disk:sda": " 主盘 ", "process:1": "  "}) == {"disk:sda": "主盘"},
           "别名去空白，空别名被丢弃")
+    check(sanitize_ignored_services([" exim4-base.service ", "exim4-base.service",
+                                     "nut-monitor.service"]) ==
+          ["exim4-base.service", "nut-monitor.service"],
+          "已忽略失败服务列表去空白并去重保序")
     check(sanitize_settings({"collect": {"process_history": False}})["collect"]["process_history"]
           is False, "process_history 开关可关闭")
 
@@ -174,6 +180,15 @@ def test_config_v4():
     expect_value_error(lambda: sanitize_aliases({"disk:sda": "a\nb"}), "别名不能包含换行")
     expect_value_error(lambda: sanitize_aliases({"disk:sda": "a\tb"}), "别名不能包含制表符")
     expect_value_error(lambda: sanitize_aliases({"disk:sda": "a\x01b"}), "别名不能包含控制字符")
+    expect_value_error(lambda: sanitize_ignored_services("exim4-base.service"),
+                       "忽略的服务列表必须是数组")
+    expect_value_error(lambda: sanitize_ignored_services(["bad unit"]),
+                       "服务名只能是 systemd 服务单元名")
+    expect_value_error(lambda: sanitize_ignored_services([12]), "服务名必须是文本")
+    expect_value_error(lambda: sanitize_ignored_services(["svc%d.service" % i for i in range(101)]),
+                       "忽略的服务最多 100 个")
+    check(sanitize_settings({"ignored_services": ["exim4-base.service"]})["ignored_services"]
+          == ["exim4-base.service"], "设置中 ignored_services 可写入")
     expect_value_error(lambda: sanitize_settings({"watchlist": "container:abc"}),
                        "设置中 watchlist 必须是数组")
     expect_value_error(lambda: sanitize_settings({"collect": {"process_history": "no"}}),
@@ -192,19 +207,23 @@ def test_config_v4():
         loaded = store.load()
         check(loaded["config_version"] == 4
               and loaded["collect"]["process_history"] is True
-              and loaded["watchlist"] == [] and loaded["aliases"] == {},
-              "旧版配置读取后补齐 config_version 4 / process_history / watchlist / aliases")
+              and loaded["watchlist"] == [] and loaded["aliases"] == {}
+              and loaded["ignored_services"] == [],
+              "旧版配置读取后补齐 config_version 4 / process_history / watchlist / aliases / ignored_services")
         check(loaded["refresh_interval"] == 5 and loaded["alert_profile"] == "standard"
               and loaded["collect"]["sensors"] is False,
               "旧配置原有字段保留不变")
         saved = store.update({"watchlist": ["container:c1"],
-                              "aliases": {"container:c1": "主站"}})
-        check(saved["watchlist"] == ["container:c1"] and saved["aliases"] == {"container:c1": "主站"},
-              "关注与别名写入配置")
+                              "aliases": {"container:c1": "主站"},
+                              "ignored_services": ["exim4-base.service"]})
+        check(saved["watchlist"] == ["container:c1"] and saved["aliases"] == {"container:c1": "主站"}
+              and saved["ignored_services"] == ["exim4-base.service"],
+              "关注、别名与已忽略失败服务写入配置")
         check(stat.S_IMODE(os.stat(cfg_path).st_mode) == 0o600, "配置文件保持 0600")
         again = SettingsStore(cfg_path).load()
-        check(again["watchlist"] == ["container:c1"] and again["aliases"] == {"container:c1": "主站"},
-              "重新读取配置保留关注与别名")
+        check(again["watchlist"] == ["container:c1"] and again["aliases"] == {"container:c1": "主站"}
+              and again["ignored_services"] == ["exim4-base.service"],
+              "重新读取配置保留关注、别名与已忽略失败服务")
 
 
 # ---------- [2] schema v4 ----------
@@ -1334,7 +1353,7 @@ def test_engine_context():
             # --- 一键体检 ---
             with patched(mon, snapshot=lambda: {"loading": True}):
                 loading = mon.healthcheck(now=123)
-            check(loading["loading"] is True and loading["version"] == "0.6.18"
+            check(loading["loading"] is True and loading["version"] == "0.6.22"
                   and loading["generated_at"] == 123, "快照加载中体检返回 loading")
 
             full_snap = {
@@ -1342,7 +1361,7 @@ def test_engine_context():
                 "judgment": {
                     "level": "notice", "label": "需要留意",
                     "statement": "CPU 负载偏高，2 项待处理。",
-                    "pending_count": 2, "watch_count": 6,
+                    "pending_count": 5, "watch_count": 6,
                     "todo": [
                         {"subject": "CPU 负载", "action_label": "查看 CPU", "page": "cpu"},
                         {"subject": "存储空间", "action_label": "查看存储", "page": "storage"},
@@ -1377,10 +1396,10 @@ def test_engine_context():
             with patched(mon, snapshot=lambda: full_snap):
                 hc = mon.healthcheck(now=456)
             check(hc["loading"] is False and hc["generated_at"] == 456
-                  and hc["version"] == "0.6.18" and hc["level"] == "notice"
+                  and hc["version"] == "0.6.22" and hc["level"] == "notice"
                   and hc["label"] == "需要留意"
                   and hc["statement"] == "CPU 负载偏高，2 项待处理。"
-                  and hc["pending_count"] == 2 and hc["watch_count"] == 6,
+                  and hc["pending_count"] == 5 and hc["watch_count"] == 6,
                   "体检报告汇总结论 / 待办 / 关注数量")
             check(len(hc["todo"]) == 3 and len(hc["watch"]) == 5,
                   "体检报告待办最多 3 条、留意最多 5 条")
@@ -1411,11 +1430,11 @@ def test_engine_context():
             check("容器：3 个运行中 / 共 5 个" in share
                   and "系统服务：120 个运行中，2 个失败" in share,
                   "体检摘要包含容器与服务概况")
-            check("需要处理：\n- CPU 负载\n- 存储空间\n- 温度" in share,
-                  "体检摘要列出待办（最多 3 条）")
-            check("需留意：内存、w0、w1、w2、w3" in share
+            check("需要处理：\n- CPU 负载\n- 存储空间\n- 温度\n另有 2 项需要处理，请在告警页查看全部。" in share,
+                  "体检摘要列出待办（最多 3 条）并在截断时提示另有 N 项")
+            check("需留意：内存、w0、w1、w2、w3 等共 6 项" in share
                   and "暂无法读取：硬盘健康、风扇转速" in share,
-                  "体检摘要列出留意与盲区")
+                  "体检摘要列出留意（截断补真实总数）与盲区")
             tail_line = "由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。"
             check(share.endswith(tail_line) and share.count(tail_line) == 1,
                   "体检摘要以不含主机信息声明结尾")
@@ -1546,7 +1565,7 @@ class _FakeCtxMon:
 
     def healthcheck(self):
         self.calls.append(("healthcheck",))
-        return {"loading": False, "label": "状态良好", "version": "0.6.18"}
+        return {"loading": False, "label": "状态良好", "version": "0.6.22"}
 
     def replay(self, period="24h"):
         self.calls.append(("replay", period))
@@ -1752,6 +1771,46 @@ def test_frontend_static():
     for cls in (".healthmodal", ".hm-note", ".bas-hours", ".cat-sum", ".dlogs", ".denv",
                 ".tag.is-watch"):
         check(cls in css, "CSS 含 %s" % cls)
+
+    # 0.6.19 P1/P2：关注与别名集中管理、数量一致、命令面板、清理缓存与空态用词
+    check('id="watchAliasBox"' in html and "function renderWatchAliasBox()" in js
+          and "data-alias-clear" in js and "WATCH_KIND_LABELS" in js
+          and "暂无关注对象与别名" in js and "进程按 PID 记录" in html
+          and ".wal-row {" in css and ".wal-acts {" in css,
+          "设置 → 通用提供关注与别名集中管理清单（可修改 / 清除别名与取消关注）")
+    check("function renderAnswerLists(j, todo, todoWrap, todoEl, watchWrap, watchEl)" in js
+          and "function renderAnswerBlind(j, blindEl)" in js
+          and 'id="answerTodoCount"' in html and 'id="answerWatchCount"' in html
+          and "ans-more-link" in js and 'data-answer-go="alerts"' in js
+          and ".ans-more-link {" in css and ".hm-more {" in css,
+          "系统结论待办 / 留意按真实总数显示并在截断时提示另有 N 项")
+    check("function invalidateBaselineCaches(includeProfile)" in js
+          and "invalidateBaselineCaches(false);" in js
+          and "invalidateBaselineCaches(true);" in js,
+          "清空告警 / 系统事件 / 历史采样后回看与时段规律缓存同步失效")
+    check("hint: entCaps.length ? ('仅显示' + entCaps.join('、') + '，输入关键字可查找全部') : ''" in js
+          and "group: '进程'" in js and "procItems.length > 8" in js
+          and "act: 'settings', pane: 'rules'" in js
+          and "act: 'settings', pane: 'notify'" in js
+          and "act: 'settings', pane: 'collect'" in js
+          and "act: 'settings', pane: 'data'" in js
+          and "openSettings(it.pane || 'general');" in js
+          and "g.hintEl.hidden = !!q || !has;" in js
+          and "hintEl.className = 'pmore';" in js and ".pmore {" in css,
+          "命令面板截断提示 / 设置分区直达 / 进程搜索")
+    check("共 ' + services.length + ' 个，当前显示前 60 个。" in js
+          and "当前没有正在运行的系统服务。" in js
+          and "暂无容器。" in js
+          and "未发现明显的容器配置问题。" in js
+          and "emptyRow('没有正在运行的系统服务。')" not in js
+          and ">没有容器。<" not in js and ">没有发现明显的容器配置问题。<" not in js,
+          "目录页截断提示与空态用词统一")
+    check('id="aboutTour"' not in html and 'id="readmeLink"' not in html
+          and "var aboutTour" not in js
+          and 'id="repoLink" href="https://github.com/Silas0x00/maibo"' in html
+          and 'id="docsLink"' in html
+          and 'id="firstRunTour"' in html and "var firstRunTour = byId('firstRunTour');" in js,
+          "首启卡提供使用引导入口；关于页移除旧使用引导与 README 链接，新增项目开源地址")
     check(".baseline { order: 5; }" in css,
           "回看在概览 flex 排序中固定排最后（order: 5）")
     check("evs.slice(-5).reverse()" in js and "bas-narr" not in js,
@@ -1767,6 +1826,66 @@ def test_frontend_static():
     check("if (it.disposition === 'watching') bits.push('长期关注');" in js
           and "if (it.snoozed || it.disposition === 'snoozed') bits.push('稍后提醒中');" in js,
           "答案层留意项显示长期关注 / 稍后提醒中标签")
+
+    # 2026-12-31 概览与回看体验修复：整卡可点 / 温度卡补位 / 值得关注并入失败服务 / 侧栏 8 行 / 回看异步更新
+    check('id="overview" data-cards="5"' in html
+          and 'id="cpu" data-go="cpu"' in html and 'id="temp" data-go="sensors"' in html
+          and 'data-go="gpu"' in html and 'data-go="npu"' in html
+          and ".card[data-go] { cursor: pointer; }" in css
+          and ".card[data-go]:hover .chev" in css
+          and "function syncOverviewGrid()" in js and "syncOverviewGrid();" in js
+          and '.grid[data-cards="5"] > .card.c-temp { grid-column: span 2; }' in css
+          and '.grid[data-cards="7"] > .card.c-temp {' in css
+          and '.grid[data-cards="7"] > .card.c-temp { grid-column: 1 / -1; }' in css
+          and "c-temp:last-child:nth-child(3n+1)" not in css,
+          "硬件卡整卡可点且无 NPU（6 张卡）时温度卡与其它卡同宽、不再独占一行留空位")
+    check('id="baselineBar"' in html and 'id="baselinePeriods"' in html
+          and 'id="baselineMetrics"' in html and 'id="baselineStatus"' in html
+          and 'id="baselineRetry"' in html
+          and "function syncBaselineControls()" in js
+          and "function setReplayPeriod(period)" in js
+          and "function setBaselineMetric(metric)" in js
+          and "state.replayCache[period] = { res: res, at: at };" in js
+          and "state.replay = null;" not in js[js.index("function setReplayPeriod(period)"):js.index("function setBaselineMetric(metric)")]
+          and '<div class="rseg bas-periods" role="group" aria-label="回放时间段">' not in js
+          and 'class="rseg bas-periods"' not in html and 'class="rseg bas-metrics"' not in html
+          and 'class="lens-seg mini bas-periods" id="baselinePeriods"' in html
+          and 'class="lens-seg mini bas-metrics" id="baselineMetrics"' in html
+          and "正在读取…" in js and ".bas-body.is-updating" in css
+          and "data-baseline-retry" in js,
+          "回看时间段 / 指标控件常驻，切换与刷新异步就地更新（保留旧数据 + 缓存 + 状态条），不再整块清空重载")
+    check("function worthServiceItems(ctx)" in js
+          and "function worthServiceRowHtml(it)" in js
+          and "worth.length < 4 && svcWorth.length" in js
+          and 'data-answer-svc="' in js and '<span class="tag">系统服务</span>' in js
+          and "source === 'service'" in js,
+          "概览「值得关注」并入系统结论中的失败服务，消除与「N 项留意」的冲突")
+    check("var top = items.slice(0, 10);" in js
+          and ".sort(function (a, b) { return b.v - a.v; }).slice(0, 10);" in js
+          and "var rows = items.slice(0, 10).map(function (it) {" in js
+          and "var top = items.slice(0, 5);" not in js
+          and ".slice(0, 8)" not in js,
+          "随时间变化侧栏排行上限由 5 行提升到 10 行")
+
+    # 0.6.21 概览 5 项修复：卡片图表底对齐 / 传感器翻译 / 存储空间明细 / 失败服务可忽略
+    check("display: flex; flex-direction: column;" in css
+          and ".card > .chart, .card > .tempband { margin-top: auto; }" in css
+          and "renderOverviewStorage(st, ovUsed, ovAvail, ovTot);" in js
+          and "function renderOverviewStorage(" in js
+          and "segbar is-vol" in js and "lg volrow" in js
+          and ".stackbar.is-vols {" in css and ".lg.volrow {" in css
+          and "capacityClass(v.pct)" in js and ".vol-usage" in css,
+          "概览硬件卡图表底边对齐，存储卡按数据存储空间展示分段容量条与每卷明细")
+    check("it.display_label || sensFallbackName(it.label || it.id || '传感器', it.kind)" in js
+          and "function sensFallbackName(" in js,
+          "概览传感器排行使用中文 display_label 并保留旧快照兜底翻译")
+    check('id="ignoredSvcBox"' in html and "function renderIgnoredSvcBox()" in js
+          and "function toggleServiceIgnored(unit)" in js
+          and "data-service-ignore" in js
+          and "ignored_services" in js and "ignored_services: []" in js
+          and "已忽略的失败服务" in html and "恢复显示" in js
+          and ".row-ign {" in css and ".ans-item-ign {" in css,
+          "失败服务可在值得关注 / 系统结论中忽略并在设置 → 通用恢复显示")
 
     # 0.4.0 概览重排：硬件图表置顶 + 标题旁「系统结论」按钮弹框 + 基线新卡片样式
     check('id="ovStatBtn"' in html and 'aria-controls="conclModal"' in html
@@ -1801,15 +1920,17 @@ def test_frontend_static():
     check("function baselineTimelineHtml(" in js and "var BASELINE_METRICS" in js
           and "function baselineNowCard(" in js,
           "回看使用时间轴与平时规律")
-    check("页面导航、时间范围、指标卡、系统结论与体检、传感、硬盘温度、开始使用" in html,
-          "设置 → 使用引导说明同步为系统结论与体检")
+    check("重新查看 9 步页内引导" in html
+          and "页面导航与搜索、时间范围、指标卡与详情抽屉、系统结论与体检、回看" in html
+          and "传感与硬盘温度、容器与服务、通知中心与外部通知、设置与开始使用" in html,
+          "设置 → 使用引导说明按语义分三行且不带句末标点")
 
-    check('id="aboutVersion">0.6.18<' in html, "关于版本显示 0.6.18")
-    check("ctx.snap.version || '0.6.18'" in js, "JS 版本回退值为 0.6.18")
-    check(any(line.strip() == "version                    = 0.6.18"
-              for line in manifest.splitlines()), "manifest 版本为 0.6.18")
-    check(any(line.startswith("changelog") and "0.6.18：" in line
-              for line in manifest.splitlines()), "manifest changelog 以 0.6.18：开头")
+    check('id="aboutVersion">0.6.22<' in html, "关于版本显示 0.6.22")
+    check("ctx.snap.version || '0.6.22'" in js, "JS 版本回退值为 0.6.22")
+    check(any(line.strip() == "version                    = 0.6.22"
+              for line in manifest.splitlines()), "manifest 版本为 0.6.22")
+    check(any(line.startswith("changelog") and "0.6.22：" in line
+              for line in manifest.splitlines()), "manifest changelog 以 0.6.22：开头")
 
     check("var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };"
           in js, "COLLECT_LABELS 原有常量行保留并补充 wake_hdd 提示")
@@ -1820,7 +1941,7 @@ def test_frontend_static():
           "新样式不使用 is-more 类名")
     check("只读" not in _clean_readonly(js) and "只读" not in _clean_readonly(html),
           "新增前端文案不含定位性的「只读」（仅保留只读挂载状态）")
-    check(VERSION == "0.6.18", "后端 VERSION 为 0.6.18")
+    check(VERSION == "0.6.22", "后端 VERSION 为 0.6.22")
 
 
 def main():

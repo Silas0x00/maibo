@@ -346,11 +346,25 @@ def test_frontend_static():
           "概览保留回看面板，页签为「历史回放 / 时段规律」")
     check("prefers-reduced-motion" in js and "focusBaselineEvent" in js,
           "时间轴定位尊重减少动效偏好")
+    p_seg = html.split('id="baselinePeriods"', 1)[1].split('</div>', 1)[0]
+    m_seg = html.split('id="baselineMetrics"', 1)[1].split('</div>', 1)[0]
+    check('class="lens-seg mini bas-periods" id="baselinePeriods"' in html
+          and 'class="lens-seg mini bas-metrics" id="baselineMetrics" data-active="cpu"' in html
+          and 'class="lens"' in p_seg and 'class="lens"' in m_seg
+          and 'class="rseg' not in p_seg and 'class="rseg' not in m_seg
+          and 'class="rseg bas-periods"' not in html and 'class="rseg bas-metrics"' not in html
+          and "baselinePeriodLens = initLens(byId('baselinePeriods')" in js
+          and "baselineMetricLens = initLens(byId('baselineMetrics')" in js
+          and "baselinePeriodLens, baselineMetricLens" in js
+          and "b.getAttribute('aria-pressed')" in js,
+          "回看时间段 / 指标分段统一为全站 .lens-seg.mini 胶囊与滑动指示块")
     # 0.6.10 通俗化改版：默认过去 24 小时、术语、交互与判定
-    check("'last_night', '夜间'" in js and "昨晚" not in js,
+    check('data-replay-period="last_night"' in html and ">夜间<" in html
+          and "昨晚" not in js and "昨晚" not in html,
           "回放区间保留「夜间」（跨天的 18:00–06:00 不用「昨晚」含糊表述）")
     check("replayPeriod: '24h'" in js and "state.replayPeriod || '24h'" in js
-          and "['24h', '过去 24 小时']" in js and "['7d', '过去 7 天']" in js,
+          and 'data-replay-period="24h"' in html and ">过去 24 小时<" in html
+          and 'data-replay-period="7d"' in html and ">过去 7 天<" in html,
           "回放默认改为过去 24 小时，选项写「过去 24 小时 / 过去 7 天」")
     check("一天内的常态" not in js and "一周常态" not in js
           and "常态区间" not in js and "常态中位数" not in js and "P25–P75" not in js,
@@ -416,8 +430,11 @@ def test_frontend_static():
           and "--bas-ink" not in js and "--bas-ink" not in css
           and "color: var(--ink); font-variant-numeric: tabular-nums;" in css
           and "bn-dot" in js and ".bn-dot" in css
-          and ".bas-metrics .rseg-btn.on {" in css,
-          "撤掉基线 ink 借用，画像当前值墨色 + 分类色点，指标切换对齐趋势页签分类色激活态")
+          and ".bas-metrics[data-active=\"cpu\"] { --lc: var(--cpu); }" in css
+          and ".bas-metrics .lens {" in css
+          and ".bas-metrics .seg.on { color: var(--ink); }" in css
+          and "[data-theme=\"dark\"] .bas-metrics .lens {" in css,
+          "撤掉基线 ink 借用，画像当前值墨色 + 分类色点，指标分段统一分类色指示块")
     check(".btl-peaklabel" in css and ".btl-peakline" in css
           and "border-left: 1px dashed" in css
           and "峰值 ' + esc(fmtPct0(peak.v)) + ' · ' + esc(basHm(peak.ts))" in js

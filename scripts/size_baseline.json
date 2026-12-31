@@ -16,7 +16,6 @@
     "frontend/src/network.js:renderNetBoxes": 134,
     "frontend/src/network.js:renderNetwork": 176,
     "frontend/src/overview-trend.js:renderOvTrend": 140,
-    "frontend/src/overview.js:renderAnswer": 152,
     "frontend/src/overview.js:renderNow": 166,
     "frontend/src/picker.js:renderHeatmap": 184,
     "frontend/src/replay.js:baselineTimelineHtml": 125,

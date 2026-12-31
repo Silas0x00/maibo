@@ -60,8 +60,8 @@
     {
       page: 'overview',
       targets: ['#mainNav', '.mobilebar'],
-      title: '页面导航：切换分区',
-      text: '顶栏（窄屏在底部）按「概览 → CPU / 内存 / 存储 / 网络 / GPU / NPU → 传感 → 容器与服务 → 告警」划分；右上角搜索可直达页面、磁盘、容器或操作。',
+      title: '页面导航与搜索',
+      text: '顶栏（窄屏在底部）按「概览 → CPU / 内存 / 存储 / 网络 / GPU / NPU → 传感 → 容器与服务 → 告警」划分；右上角搜索可直达页面、磁盘、容器、进程或操作。',
       list: [
         '概览查看全局与异常；细分页查看趋势、每核、每盘或每个容器。',
         '齿轮进入设置，月亮 / 太阳切换深浅色，铃铛显示「需要处理 N」计数徽标（红色闪烁表示有紧急告警）。'
@@ -80,18 +80,18 @@
     {
       page: 'overview',
       targets: ['#cpu', '#overview'],
-      title: '指标卡：当前值、分项与趋势',
-      text: '每张卡片都按「当前值 → 分项 → 趋势」排列：大数字是最新读数，下方是用户 / 系统、应用 / 缓存等拆分，最后是走势小图。',
+      title: '指标卡与详情抽屉',
+      text: '每张卡片按「当前值 → 分项 → 趋势」排列：大数字是最新读数，下方是用户 / 系统、应用 / 缓存等拆分，最后是走势小图。',
       list: [
-        '点击右上角箭头进入该分区的完整页面。',
-        '点击卡片或任意表格行，右侧会滑出详情面板，两侧可分别滚动。'
+        '点击卡片右上角箭头进入该分区的完整页面；概览卡片本身不打开抽屉。',
+        '带详情的数据行与卡片（如磁盘行、容器行、进程行与存储空间卡）点击后，右侧滑出详情面板，两侧可分别滚动。'
       ]
     },
     {
       page: 'overview',
       targets: ['#ovStatBtn'],
-      title: '系统结论与体检',
-      text: '首页优先查看图表；标题旁的状态按钮对应当前「系统结论」：有需要处理或需留意的事项会直接写明，点击可查看结论、依据、待处理事项、需留意、最近变化与一键体检。',
+      title: '系统结论与一键体检',
+      text: '首页优先查看图表；标题旁的状态按钮对应「系统结论」：有需要处理或需留意的事项会直接写明，点击可查看结论、依据、需要处理、留意、最近变化、最近恢复与盲区，并进入一键体检。',
       list: [
         '状态点绿 / 橙 / 红分别对应正常 / 留意 / 需要处理；一切正常时显示「一切正常」，有盲区时显示「暂无异常」。',
         '右上角铃铛是通知中心（告警消息与未读状态）；结论按钮看当前状态、待办与体检，两者分工不同。',
@@ -99,292 +99,61 @@
       ]
     },
     {
-      page: 'sensors',
-      targets: ['#sensMain .sens-top', '#sensMain'],
-      title: '传感：当前最高温',
-      text: '大数字是当前最高的温度传感器；下方分类卡汇总 CPU、GPU、主板等各类最高温，点击可显示或隐藏对应曲线。',
+      page: 'overview',
+      targets: ['#baselinePanel', '#baselineTabs'],
+      title: '回看：历史回放与时段规律',
+      text: '历史回放给出指定时段的结论、CPU 负载曲线、事件打点与整段汇总；时段规律按小时和星期对比当前状态与日常区间。',
       list: [
-        '「核心温度走势」可悬停或点击查看各时刻读数。',
-        '「显示曲线」下的胶囊点击可单独开关对应曲线；关闭时为空心圆点，数值变淡。'
+        '默认查看过去 24 小时，可切换到夜间、今日或过去 7 天；事件圆点可定位到下方事件行并打开对应告警。',
+        '时段规律使用中位数基线与日常波动范围；历史覆盖不足 7 天时不绘制每周规律。'
       ]
     },
     {
       page: 'sensors',
       targets: ['#diskTempGrid .drv-row', '#diskTempCard', '#sensMain'],
-      title: '硬盘温度：逐盘查看',
-      text: '左侧为磁盘名称、类型与所属存储空间；中间为该盘温度走势与留意阈值虚线；右侧为当前温度、均值 / 峰值与留意阈值。',
+      title: '传感与硬盘温度',
+      text: '大数字是当前最高的温度传感器；下方分类卡汇总 CPU、GPU、主板等各类最高温，硬盘温度卡逐盘显示走势、当前温度与留意阈值。',
       list: [
-        '线条和读数变红表示超过留意或告警阈值；可在右上角「预警设置」中调整阈值。',
-        '点击任意一行可打开该磁盘详情抽屉。'
+        '休眠或状态未知的机械硬盘默认跳过读取，显示「已休眠 / 未读取」，不计入最高温度与硬盘温度告警。',
+        '「核心温度走势」可悬停或点击查看各时刻读数；曲线开关胶囊可单独控制显隐。',
+        '点击任意磁盘行打开详情抽屉；温度阈值在 设置 → 告警规则 中调整。'
+      ]
+    },
+    {
+      page: 'containers',
+      targets: ['#boxTabs', '#boxTableCard'],
+      title: '容器与服务：明细、目录与端口',
+      text: '容器与服务页分「容器 / 服务 / 端口 / 目录」四个页签；目录按 Compose 项目分组并给出配置体检，端口标出监听地址与归属。',
+      list: [
+        '点击容器或服务行打开详情抽屉；容器日志与配置详情仅管理员可查看。',
+        '目录页签显示配置体检、容器引擎占用与系统服务资源。',
+        '端口气泡与端口行可打开端口详情。'
+      ]
+    },
+    {
+      page: 'overview',
+      targets: ['#bellBtn', '#openSettings'],
+      title: '通知中心与外部通知',
+      text: '右上角铃铛打开通知中心，显示未读与待处理消息；外部通知默认关闭，只有管理员在 设置 → 通知 配置并开启后，Maibo 才会向对应渠道发送告警。',
+      list: [
+        '铃铛是通知中心，系统结论按钮看当前状态、待办与体检。',
+        '外部通知支持飞书一键授权、邮件与通用 Webhook；凭据只保存在本机。',
+        '发送记录可在 设置 → 通知 → 最近发送 中查看。'
       ]
     },
     {
       page: 'overview',
       targets: ['#openSettings'],
-      title: '开始使用',
-      text: '可在设置中调整刷新频率、采集开关、告警规则与数据清理；如需重新查看本引导，请到 设置 → 通用 → 使用引导 点击「开始引导」。',
+      title: '设置与开始使用',
+      text: '可在设置中调整刷新频率、采集开关、告警规则、通知与数据清理 / 导出；如需重新查看本引导，请到 设置 → 通用 → 使用引导 点击「开始引导」。',
       list: [
         '按 ⌘K（Windows 为 Ctrl K）打开搜索，快速跳转页面、容器、磁盘或操作。',
-        '权限边界：不需要账号、不申请 root；硬盘 SMART 的 ATA 透传与 NVMe 管理命令需要系统级权限，普通应用账号无法读取，因此无法读取时显示「— · 需要系统权限」；风扇转速由飞牛系统内部管理，因此通常显示「—」。'
+        '权限边界：不需要账号、不申请 root；硬盘 SMART 等需要系统权限的项目无法读取时会写明原因；风扇转速由飞牛平台内部管理，因此通常显示「—」。'
       ]
     }
   ];
 
-  // 参数说明字典：标题 + 定义（what）+「为什么重要」（why）+「怎么看」（how）
-  var INFO = {
-    observed_runtime: {
-      title: '本次开机与累计观测',
-      what: '「本次开机」是 NAS 从这次开机到现在的时长；「累计观测」是 Maibo 连续运行时记录到的时间。',
-      why: '用于判断机器是否意外重启，以及 Maibo 已记录运行数据的时间。累计观测不等于机器总通电时间。',
-      how: '本次开机时长突然变小，说明机器重启过。累计观测只在采样连续（间隔不超过 5 秒）时累加，停机不计入；在 设置 → 采集 中关闭「记录历史与聚合」后不再更新。'
-    },
-    load_avg: {
-      title: '系统负载',
-      what: '过去 1 / 5 / 15 分钟内，正在运行或等待 I/O 的进程平均数。',
-      why: '持续高于逻辑核数，说明 CPU 或磁盘可能成为瓶颈。',
-      how: '与逻辑核数对比：8 核机器负载长期高于 8 才需关注，短时升高属正常。'
-    },
-    cpu_cores: {
-      title: '每内核使用率',
-      what: '每个逻辑核（含超线程）在采样周期内忙碌时间的占比。',
-      why: '单核满载会拖慢仅能单线程运行的服务，即使总利用率不高。',
-      how: '悬停或点击柱体查看核号、使用率、频率与调频策略；占用最高的核心高亮。同一物理核的两个线程在悬停时会一并标出。存在性能核 / 能效核差异时，柱体用两种颜色区分并在上方给出图例。'
-    },
-    cpu_governor: {
-      title: '调频策略',
-      what: 'Linux 内核为 CPU 频率调节选择的策略，按每个逻辑核读取，约 60 秒更新一次。',
-      why: '策略决定频率如何随负载变化；多数设备所有核心使用同一策略。',
-      how: '各核一致时只显示一次；不一致时按核号分组列出。节能（powersave）在 AMD 平台通常仍随负载动态调频，不代表锁在最低频率。点击单个柱体可查看该核详情。'
-    },
-    mem_psi: {
-      title: '内存压力',
-      what: '最近 10 秒里，任务因内存不足而等待的时间占比。',
-      why: '比仅看「可用内存」更早发现卡顿风险；缓存占用多不等于内存紧张。',
-      how: '有系统数据时：低于 10 为正常，10 到 30 之间略紧，30 及以上紧张。系统没有这项数据时，会按可用内存估算并在卡片上标注。'
-    },
-    gpu_util: {
-      title: 'GPU 利用率',
-      what: 'GPU 在采样周期内的忙碌占比，由驱动上报；部分平台按空闲驻留或频率变化估算。',
-      why: '判断 GPU 是否成为瓶颈，以及空闲时的电源状态。',
-      how: '读数下方会标出读数来源，例如「驱动直报」「空闲驻留差分估算」。估算值仅作参考；无法读取时显示「—」。'
-    },
-    npu_util: {
-      title: 'NPU 利用率',
-      what: 'NPU 在采样周期内的忙碌占比，由驱动上报或按累计忙碌时间换算。',
-      why: '判断 NPU 是否在工作，以及模型推理负载是否集中。',
-      how: '读数下方会标出「驱动直报」或「累计忙碌时间差分」；无法读取时显示「—」。'
-    },
-    net_totals: {
-      title: '流量统计范围',
-      what: '「今日」从本地时间零点算起；「过去 7 / 30 天」按小时数据汇总；「自开机以来」是本次开机后的累计。',
-      why: '分清时间范围，避免把开机以来的总量当成今日流量。',
-      how: 'Maibo 需持续运行才能累积完整的日、周、月数据，刚启动时显示「历史积累中」属正常。多网卡时，总数仅统计主接口或独立网卡，bond 成员口不重复计入，每张网卡另外显示自身速率与累计。'
-    },
-    trend: {
-      title: '容量趋势',
-      what: '根据近 48 小时的已用容量变化，估算每天的增量，并推算多久写满。',
-      why: '提前安排清理或扩容，避免写满影响服务与 RAID 重建。',
-      how: '至少累积约 10 分钟数据才开始估算；增量为负表示正在释放空间；估算仅作趋势参考。'
-    },
-    pool: {
-      title: '存储空间与阵列',
-      what: '每张卡片对应一个存储空间或系统盘，从上到下依次是容量占用、状态、所在磁盘与重建进度。',
-      why: '阵列级别不等于容错能力：仅 1 块硬盘的存储空间没有镜像保护，阵列降级后再损坏一块硬盘，整个存储空间可能丢失。',
-      how: '先查看卡片标题旁的状态与「剩余容错」，再查看进度与所在磁盘的温度和状态；点击磁盘可查看详情。容量达到 85% 需留意，达到 95% 会告警（默认阈值，可在设置中调整）。概览的存储容量与存储页容量卡口径一致，均按数据存储空间合计、不含系统盘；系统盘在存储页单独列出。'
-    },
-    storage_mode: {
-      title: '存储显示模式',
-      what: '「专业」显示容量趋势、阵列重建明细、每块磁盘的读写与繁忙度、SMART 与容器应用读写；「简约」只保留容量、温度、状态与风险。',
-      why: '日常巡检使用简约即可；排查故障或评估磁盘健康时切换到专业。',
-      how: '切换只影响当前浏览器里的存储页与磁盘详情显示，不改变采集与告警；设置里的「存储页显示」与这里同步。'
-    },
-    raid_ft: {
-      title: '级别与实际容错',
-      what: 'RAID 级别只是布局名称；实际容错是当前还能承受的整盘故障数量。只有 1 块硬盘的存储空间按「单盘」呈现，不显示级别。',
-      why: '单盘存储空间或已降级的阵列容错为 0，再损坏一块硬盘可能导致整个存储空间丢失。',
-      how: '需结合级别与「可容忍 N 块盘故障」判断；剩余容错为 0 时应先备份。界面中的「阵列槽位」仅指阵列内部的成员编号，硬盘背板的物理槽位请在飞牛存储管理中查看。'
-    },
-    throughput: {
-      title: '读写速度',
-      what: '上方「磁盘读写」卡片是全部磁盘在采样周期内读写速度的总和；下方物理磁盘表列出每块盘当前的读取、写入与繁忙度。',
-      why: '判断存储当前是否繁忙、是否存在异常的大量读写。',
-      how: '查看当前值、峰值与趋势；单盘长期满载或队列变长时，结合物理磁盘表的繁忙度与应用读写排查。'
-    },
-    app_io: {
-      title: '应用磁盘读写',
-      what: '列出正在运行的容器应用当前读写磁盘的速度（相邻两次采样差分），以及自容器启动以来累计写入的字节数；末行的「系统与其它进程（估算）」是全部物理盘读写减去容器合计的差额。',
-      why: '找出正在大量写入的应用，配合磁盘繁忙度判断是哪个应用在占用存储；系统服务等非容器进程的读写只能给出一个合计估算，定位不到具体服务。',
-      how: '按写入与读取速度之和从高到低排列；逐进程 / 逐服务的读写需要系统权限，当前版本不读取，因此系统侧只给「系统与其它进程（估算）」这一行（差额口径，含系统服务、平台进程与未统计进程，与上方「磁盘读写」卡总量可能因统计窗口与设备口径略有出入）。首次采样后的前几秒速度显示「—」，容器引擎没有返回块设备统计时也会显示「—」。'
-    },
-    busy: {
-      title: '繁忙度',
-      what: '采样周期内，磁盘有读写请求的时间占比。',
-      why: '接近 100% 表示磁盘几乎一直在处理请求，可能成为瓶颈。',
-      how: '日常波动属正常；持续接近 100% 且响应变慢时需关注。'
-    },
-    today_io: {
-      title: '今日读写量',
-      what: '从本地时间零点起，累计读写的数据量。',
-      why: '看一天的写入规模，配合「磁盘写入量」告警判断是否有异常刷盘。',
-      how: '需 Maibo 持续运行才能累积；刚安装或刚过零点时数值偏小属正常。'
-    },
-    disk_temp: {
-      title: '硬盘温度',
-      what: '来自系统温度传感器的硬盘温度，不是 SMART 温度。',
-      why: '高温会加速老化，机械硬盘、SATA 固态与 NVMe 的安全范围不同。',
-      how: '默认机械硬盘 ≥ 45°C、NVMe 固态 ≥ 70°C、SATA 固态 ≥ 60°C 标为「留意」；机械硬盘 ≥ 55°C、NVMe ≥ 80°C、SATA 固态 ≥ 70°C 触发告警；超温读数会在概览、存储、传感与详情中同步标红（可在设置 → 告警规则中调整）。'
-    },
-    smart_health: {
-      title: 'SMART 健康',
-      what: '硬盘通过 SMART 自检报告的整体健康状态。',
-      why: '显示「异常」说明硬盘已经报告严重故障，需要立刻备份并准备更换。',
-      how: '显示「良好」表示通过；显示「异常」需立即检查；无法读取时显示「—」及原因，通常为缺少系统权限。'
-    },
-    power_on: {
-      title: '通电时长',
-      what: '硬盘累计通电的小时数。',
-      why: '结合购买时间与保修，判断硬盘使用时长与老化程度。',
-      how: '数值只增不减；新盘数值异常偏高，或与使用时间明显不符时需留意。'
-    },
-    life: {
-      title: '寿命剩余',
-      what: 'NVMe 硬盘按已用寿命换算出的剩余寿命（100% − 已用百分比）。',
-      why: 'SSD 和 NVMe 的闪存写入次数有限，寿命过低时应安排更换。',
-      how: '100% 表示新盘；低于 10% 建议准备更换。SATA 硬盘通常无法读取该项，会显示「—」。'
-    },
-    reallocated: {
-      title: '重映射扇区',
-      what: '已经用备用区域替换掉的坏扇区数量。',
-      why: '大于 0 说明盘面出现过坏道；持续增长是盘体老化的危险信号。',
-      how: '0 为正常；大于 0 或持续增长时，应备份并考虑更换。'
-    },
-    pending: {
-      title: '待映射扇区',
-      what: '等待被重新映射的扇区数量。',
-      why: '往往是坏道的早期信号，读取这些扇区时可能出错。',
-      how: '0 为正常；大于 0 时建议立即备份，并观察是否继续增加。'
-    },
-    offline_unc: {
-      title: '离线不可修正',
-      what: '离线扫描也无法修正的扇区数量。',
-      why: '表示盘面已出现确认无法修复的坏道。',
-      how: '0 为正常；大于 0 表示已有不可修复的坏块，应优先备份并更换硬盘。'
-    },
-    reported_unc: {
-      title: '报告不可修正',
-      what: '硬盘报告的不可修正错误次数。',
-      why: '用来辅助判断盘体的读写错误和完整性风险。',
-      how: '0 为正常；大于 0 时需结合「待映射扇区」与「离线不可修正」判断，并尽快备份。'
-    },
-    crc: {
-      title: 'CRC 错误',
-      what: 'SATA 接口传输数据时的校验错误次数。',
-      why: '多数是数据线、背板或供电接触不良引起的，不代表盘面有坏道。',
-      how: '偶尔增加时先检查线缆与接口；若同时出现重映射或待映射扇区，再排查盘体。'
-    },
-    media_errors: {
-      title: '介质错误',
-      what: 'NVMe 硬盘报告的数据完整性错误次数。',
-      why: '相当于 NVMe 的坏块或不可恢复的读写错误信号。',
-      how: '0 为正常；大于 0 时应备份并检查硬盘健康。'
-    },
-    critical_warning: {
-      title: '严重警告',
-      what: 'NVMe 硬盘的风险标记，非 0 表示同时存在多项风险。',
-      why: '可能包含温度、可靠性、写保护模式或备用电源等严重告警。',
-      how: '0 为正常；非 0 时优先备份，并查看硬盘健康的详细信息。'
-    },
-    available_spare: {
-      title: '可用备用块',
-      what: 'NVMe 硬盘剩余的备用闪存块比例。',
-      why: '备用块耗尽后写入会失败，是闪存寿命的重要指标。',
-      how: '通常接近 100%；持续下降或低于 10% 时需准备更换。'
-    },
-    host_rw: {
-      title: '主机读写量',
-      what: 'NVMe 硬盘累计的主机读取量和写入量。',
-      why: '用于判断写放大和磨损速度，结合寿命还能估算可用时间。',
-      how: '数值随使用增长；写入量远大于实际新增数据时，需关注写放大。'
-    },
-    unsafe_shutdowns: {
-      title: '不安全断电',
-      what: 'NVMe 硬盘记录的非正常断电次数。',
-      why: '过高说明供电不稳或没有 UPS，可能导致数据损坏。',
-      how: '偶发一次影响有限；持续增长时检查电源与 UPS。'
-    },
-    power_cycles: {
-      title: '通电次数',
-      what: 'NVMe 硬盘记录的上电次数。',
-      why: '辅助判断设备的使用频率和开关机习惯。',
-      how: '与通电时长结合查看即可，无绝对阈值。'
-    },
-    link: {
-      title: '链路速率',
-      what: '硬盘和主机之间协商的接口速率（SATA 或 PCIe 链路）。',
-      why: '无法达到标称速率或速率骤降，常见原因为线缆、接口或背板接触不良。',
-      how: '与硬盘标称接口速率对比；明显偏低时检查线缆与插槽。'
-    },
-    member_errors: {
-      title: '成员错误',
-      what: 'RAID 阵列记录的这块成员盘的读写错误数。',
-      why: '非 0 或持续增长，可能表示硬盘或链路故障；继续增长会影响阵列稳定性。',
-      how: '0 为正常；大于 0 时应先备份，再结合 SMART 与线缆检查。'
-    },
-    sync: {
-      title: '阵列同步 / 重建',
-      what: 'RAID 正在进行的同步、重建、迁移或一致性检查的进度、速度与预计剩余时间。',
-      why: '重建期间阵列容错下降，是风险最高的时段。',
-      how: '关注进度是否推进、速度是否过低、预计剩余时间是否变长；差异数非 0 提示一致性风险。'
-    },
-    inode: {
-      title: 'inode 使用率',
-      what: '文件系统用来记录文件位置和属性的索引节点（inode）已被占用的比例。',
-      why: '小文件数量过多时，即使容量未满，inode 耗尽后也无法新建文件。',
-      how: '接近 100% 时清理小文件；部分文件系统无此项数据，无法读取时显示「—」。'
-    },
-    fan_rpm: {
-      title: '风扇转速',
-      what: '系统风扇传感器的转速，单位是 RPM（转/分钟）。',
-      why: '判断散热是否正常、风扇是否停转；温度偏高时可结合转速检查风道。',
-      how: '飞牛 fnOS 把风扇转速放在平台内部管理，系统接口不提供读数，所以通常显示「—」。Maibo 不读取平台内部接口；如果系统提供了读数，会显示 RPM。'
-    },
-    mem_types: {
-      title: '内存构成',
-      what: '把系统内存归为应用、缓存、共享、内核 Slab 和空闲五类，五项合计等于总内存。',
-      why: '各类别可回收性不同：缓存在内存紧张时可释放，共享内存与内核 Slab 不可随意回收。',
-      how: '悬停或点击构成条与图例可查看每一类说明。应用 = 已用 − 共享 − 不可回收 Slab；缓存 = 系统缓存 + 可回收 Slab，且不超过可用内存；空闲 = 可用内存 − 可回收缓存。'
-    },
-    mem_type_app: {
-      title: '内存构成 · 应用',
-      what: '已用内存扣除共享内存和不可回收的内核 Slab 后剩下的部分，主要是进程和页表占用。',
-      why: '最直接反映容器和进程的内存需求；持续上升可能是内存泄漏或新增了负载。',
-      how: '应用 = 已用 − 共享 − 不可回收 Slab，结果不低于 0。'
-    },
-    mem_type_cache: {
-      title: '内存构成 · 缓存',
-      what: '系统缓存与可回收 Slab 的合计，最多不超过可用内存。',
-      why: '内存紧张时缓存会被自动释放，不算真正被占满。',
-      how: '缓存占用高但可用内存充足属正常；是否真正紧张需结合内存压力判断。'
-    },
-    mem_type_shared: {
-      title: '内存构成 · 共享',
-      what: '共享内存、tmpfs 和匿名共享映射占用的内存。',
-      why: '这部分不能像页缓存一样随时丢弃，持续增长会挤压可用内存。',
-      how: '结合容器和 tmpfs 的占用情况排查。'
-    },
-    mem_type_slab: {
-      title: '内存构成 · 内核 Slab',
-      what: '内核对象和内核缓存占用的、不可回收的那部分 Slab 内存。',
-      why: '内核模块或异常负载可能让它持续增长。',
-      how: '可回收的 Slab 已经算在缓存里。'
-    },
-    mem_type_idle: {
-      title: '内存构成 · 空闲',
-      what: '可用内存扣除可回收缓存后剩余的部分，约等于无需回收缓存即可直接分配的内存。',
-      why: '比单纯看系统空闲内存更准确，代表现在就能直接使用的内存。',
-      how: '空闲 = 可用内存 − 可回收缓存，结果不低于 0。'
-    }
-  };
+  // 指标说明词典（INFO）见分片 info-dict.js
   var state = {
     snapshot: null,
     history: null,
@@ -503,6 +272,8 @@
     replayError: '',
     replayPeriod: '24h',
     replayShowAll: false,
+    replayCache: {},
+    replayPending: '',
     profile: null,
     profileAt: 0,
     profileLoading: false,
@@ -529,6 +300,7 @@
   var notifySaveRollback = false;
   var notifySaveWaiters = [];
   var notifySaveRev = 0;
+  var notifyStateTimer = 0;
   var heatToken = 0;
   var snapshotTimer = null;
   var flashTimer = null;
@@ -585,6 +357,7 @@
   var confirmAction = null;
   var rulesSaving = false;
   var rulesSaveTimer = 0;
+  var rulesStateTimer = 0;
   var rulesSaveQueued = false;
   var VIEW_KEY = 'maibo-ov-viewed';
   var firstRunEl = null;
@@ -594,6 +367,8 @@
   var healthEl = null;
   var conclEl = null;
   var baselineLens = null;
+  var baselinePeriodLens = null;
+  var baselineMetricLens = null;
   var shareToken = 0;
   var shareFiles = { status: null, page: null };
   var shareMetaText = '';
@@ -896,7 +671,8 @@
   function infoBtn(key, label) {
     var item = INFO[key];
     var labelTxt = label || ((item && item.title) || '参数') + '说明';
-    return '<button type="button" class="infoi" data-info="' + esc(key) + '" aria-label="' + esc(labelTxt) + '">i</button>';
+    return '<button type="button" class="infoi" data-info="' + esc(key) + '" aria-label="' + esc(labelTxt) +
+      '" aria-describedby="infoPop" aria-expanded="false">i</button>';
   }
   function emptyRow(msg) {
     return '<div style="padding:14px 8px;font-size:12px;color:var(--ink-3);line-height:1.5">' + esc(msg) + '</div>';
@@ -960,7 +736,11 @@
       var snap = state.snapshot;
       var items = [];
       if (kind === 'container') items = (snap.containers && snap.containers.items) || [];
-      else if (kind === 'process') items = (snap.processes && snap.processes.items) || [];
+      else if (kind === 'process') {
+        items = ((snap.processes && snap.processes.items) || [])
+          .concat((snap.processes && snap.processes.top_cpu) || [])
+          .concat((snap.processes && snap.processes.top_mem) || []);
+      }
       else if (kind === 'service') {
         items = ((snap.services && snap.services.items) || []).concat(
           (snap.services && snap.services.failed_items) || []);
@@ -996,6 +776,8 @@
     }
     if (state.currentPage === 'containers') loadCatalog(true);
     if (drawerOpen && lastDrawerData) renderDrawer(lastDrawerData);
+    if (typeof renderWatchAliasBox === 'function') renderWatchAliasBox();
+    if (typeof renderIgnoredSvcBox === 'function') renderIgnoredSvcBox();
   }
   function saveEntityAlias(kind, id, value) {
     if (state.admin === false) { showFlash('仅管理员可以修改关注与别名'); return; }
@@ -1049,6 +831,29 @@
     }
     putSettings({ watchlist: list }).then(function () {
       showFlash(added ? '已加入关注' : '已取消关注');
+      afterEntityPrefsChanged();
+    }).catch(function (err) {
+      showFlash((err && err.message) || '保存失败');
+    });
+  }
+
+  function toggleServiceIgnored(unit) {
+    if (state.admin === false) { showFlash('仅管理员可以忽略失败服务'); return; }
+    var u = String(unit || '');
+    if (!u) return;
+    var s = currentSettings();
+    var list = ((s && s.ignored_services) || []).slice();
+    var idx = list.indexOf(u);
+    var added = false;
+    if (idx === -1) {
+      if (list.length >= 100) { showFlash('忽略的服务最多 100 个'); return; }
+      list.push(u);
+      added = true;
+    } else {
+      list.splice(idx, 1);
+    }
+    putSettings({ ignored_services: list }).then(function () {
+      showFlash(added ? '已忽略该失败服务，可在设置 → 通用中恢复' : '已恢复显示该失败服务');
       afterEntityPrefsChanged();
     }).catch(function (err) {
       showFlash((err && err.message) || '保存失败');
@@ -1170,6 +975,303 @@
     if (target && target.focus) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } }
   }
 
+  // 参数说明字典：标题 + 定义（what）+「参考意义」（why）+「判读方式」（how）
+  var INFO = {
+    observed_runtime: {
+      title: '本次开机与累计观测',
+      what: '「本次开机」是 NAS 从这次开机到现在的时长；「累计观测」是 Maibo 连续运行时记录到的时间。',
+      why: '用于判断机器是否意外重启，以及 Maibo 已记录运行数据的时间。累计观测不等于机器总通电时间。',
+      how: '本次开机时长突然变小，说明机器重启过。累计观测只在采样连续（间隔不超过 5 秒）时累加，停机不计入；在 设置 → 采集 中关闭「记录历史与聚合」后不再更新。'
+    },
+    load_avg: {
+      title: '系统负载',
+      what: '过去 1 / 5 / 15 分钟内，正在运行或等待 I/O 的进程平均数。',
+      why: '持续高于逻辑核数，说明 CPU 或磁盘可能成为瓶颈。',
+      how: '与逻辑核数对比：8 核机器负载长期高于 8 才需关注，短时升高属正常。'
+    },
+    cpu_cores: {
+      title: '每内核使用率',
+      what: '每个逻辑核（含超线程）在采样周期内忙碌时间的占比。',
+      why: '单核满载会拖慢仅能单线程运行的服务，即使总利用率不高。',
+      how: '悬停或点击柱体查看核号、使用率、频率与调频策略；占用最高的核心高亮。同一物理核的两个线程在悬停时会一并标出。存在性能核 / 能效核差异时，柱体用两种颜色区分并在上方给出图例。'
+    },
+    cpu_governor: {
+      title: '调频策略',
+      what: 'Linux 内核调节 CPU 频率所采用的策略，按每个逻辑核读取，约 60 秒更新一次。',
+      why: '策略决定频率如何随负载变化；多数设备各核使用同一策略。',
+      how: '各核一致时只显示一次，不一致时按核号分组列出。节能策略的行为取决于驱动：amd-pstate 与 intel_pstate 下通常仍随负载调频，acpi-cpufreq 下固定在最低频率。点击柱体可查看该核频率与策略。'
+    },
+    mem_psi: {
+      title: '内存压力',
+      what: '最近 10 秒内，至少有一个任务因等待内存而停顿的时间占比。',
+      why: '可在可用内存仍充足时提前发现内存压力；缓存占用高不等于内存紧张。',
+      how: '系统提供压力数据时：低于 10% 为正常，10%–30% 为略紧，30% 及以上为紧张。未提供时按可用内存估算（低于 20% 为略紧、低于 10% 为紧张），并在卡片上标注。'
+    },
+    mem_available: {
+      title: '可用内存',
+      what: '系统当前可分配给新任务的内存，包含空闲内存与可回收的缓存。',
+      why: '直接反映还能拿出多少内存；比只看已用内存更接近真实余量。',
+      how: '可用内存低于总内存的 5% 并持续 5 分钟会触发「内存不足」告警（默认阈值，可在设置中调整）；是否紧张可结合「内存压力」判断。'
+    },
+    swap: {
+      title: '交换空间',
+      what: '磁盘上用作内存补充的交换空间（Swap）的已用容量与总容量。',
+      why: '内存不足时系统会把不常用的内存页换出到交换空间；频繁使用会降低响应速度。',
+      how: '少量使用属正常；持续增长或接近用满时，说明内存可能不足。未配置交换空间时显示「未配置交换空间」。'
+    },
+    gpu_util: {
+      title: 'GPU 利用率',
+      what: 'GPU 在采样周期内的忙碌占比，由驱动上报；部分平台按空闲驻留或频率变化估算。',
+      why: '用于判断 GPU 负载高低，以及是否存在算力瓶颈。',
+      how: '读数下方会标出读数来源，例如「驱动直报」「空闲驻留差分估算」「频率占比估算」。估算值仅作参考；无法读取时显示「—」。'
+    },
+    npu_util: {
+      title: 'NPU 利用率',
+      what: 'NPU 在采样周期内的忙碌占比，由驱动上报或按累计忙碌时间换算。',
+      why: '判断 NPU 是否在工作，以及模型推理负载是否集中。',
+      how: '读数下方会标出「驱动直报」或「累计忙碌时间差分」；无法读取时显示「—」。'
+    },
+    accel_metrics: {
+      title: 'GPU / NPU 设备读数',
+      what: 'GPU 或 NPU 的显存（内存）占用、温度与频率，读取自系统设备信息与驱动。',
+      why: '用于判断显存是否接近上限、散热是否正常，以及设备是否因温度或功耗限制降低频率。',
+      how: '驱动或平台未提供的字段显示「—」；不同设备可读取的项目不同，以页面上的来源说明为准。'
+    },
+    net_totals: {
+      title: '流量统计范围',
+      what: '「今日」从本地时间零点算起；「过去 7 天」与「近 30 天」按小时数据汇总；「自开机以来」为本次开机后的累计。',
+      why: '分清时间范围，避免把开机以来的累计当作今日流量。',
+      how: 'Maibo 需持续运行才能累积完整数据，新装或数据不足时显示「历史积累中」属正常。多网卡时，总数仅统计聚合主接口与独立网卡，成员接口不重复计入；每张网卡另列自身速率与累计。'
+    },
+    net_ifaces: {
+      title: '每张网卡',
+      what: '列出每张网络接口的当前下载 / 上传速率与自开机以来的累计流量。',
+      why: '用于确认哪张网卡在收发数据，以及聚合网卡与成员接口的关系。',
+      how: '聚合网卡的成员接口不重复计入总数；点击任意网卡可查看详情。接口未连接或已关闭时显示对应状态。'
+    },
+    net_ports: {
+      title: '已开放的端口',
+      what: '系统当前正在监听的 TCP / UDP 端口及其归属。',
+      why: '用于核对哪些服务对外开放，或排查端口被哪个容器、进程占用。',
+      how: '端口归属来自系统连接表与容器端口映射；常见用途仅为解释，不代表占用者。点击任意端口行可查看监听地址与详情。'
+    },
+    trend: {
+      title: '容量趋势',
+      what: '根据近 48 小时的已用容量变化，估算每天的增量，并推算多久写满。',
+      why: '提前安排清理或扩容，避免写满影响服务与 RAID 重建。',
+      how: '至少累积约 10 分钟数据才开始估算；增量为负表示正在释放空间；估算仅作趋势参考。'
+    },
+    pool: {
+      title: '存储空间与阵列',
+      what: '每张卡片对应一个存储空间或系统盘，显示容量占用、阵列状态与重建进度、成员磁盘；专业模式另显示 inode 使用率。',
+      why: '阵列级别不等于容错能力：只有 1 块硬盘的存储空间不具备冗余，已降级的阵列再发生 1 块硬盘故障，可能导致整个存储空间丢失。',
+      how: '先查看状态与容错徽标，再查看重建进度及成员磁盘的温度和状态。容量达到 85% 需留意、95% 会告警（默认阈值，可在设置中调整）。概览的存储容量与存储页容量卡口径一致，均按数据存储空间合计、不含系统盘；系统盘在存储页单独列出。'
+    },
+    storage_mode: {
+      title: '存储显示模式',
+      what: '「专业」额外显示容量趋势、inode 使用率、RAID 风险速查，以及每块磁盘的繁忙度、健康列、通电时长、序列号、固件、链路速率与成员错误；「简约」隐藏上述专业项。读写速度、应用磁盘读写与存储拓扑在两种模式下均显示。',
+      why: '日常巡检可使用简约；排查故障或评估磁盘健康时切换到专业。',
+      how: '只影响当前浏览器的存储页与磁盘详情显示，不改变采集与告警；与 设置 → 通用 →「存储页显示」保持同步。'
+    },
+    storage_topo: {
+      title: '存储拓扑',
+      what: '按存储空间 ← 阵列 ← 成员磁盘的层级展示映射关系。',
+      why: '用于快速确认某个存储空间由哪些硬盘组成，以及阵列成员状态。',
+      how: '只读挂载、阵列一致性差异等会在对应节点标注；成员编号是阵列内部编号，不代表机箱背板的物理槽位。'
+    },
+    container_totals: {
+      title: '容器合计资源',
+      what: '容器合计 CPU 为所有运行中容器在采样周期内的 CPU 使用率之和；合计内存为运行中容器的内存占用之和。',
+      why: '用于判断容器的整体资源开销；「仅容器」表示不包含系统服务与宿主机其他进程。',
+      how: 'CPU 按单核 100% 口径计，N 核机器的上限为 N × 100%。单个容器的占用可在容器列表中查看。'
+    },
+    raid_ft: {
+      title: '级别与实际容错',
+      what: 'RAID 级别只是布局名称；实际容错是当前还能承受的整盘故障数量。只有 1 块硬盘的存储空间按「单盘」呈现，不显示级别。',
+      why: '单盘存储空间或已降级的阵列容错为 0，再损坏一块硬盘可能导致整个存储空间丢失。',
+      how: '需结合级别与「可容忍 N 块盘故障」判断；剩余容错为 0 时应先备份。界面中的「阵列槽位」仅指阵列内部的成员编号，硬盘背板的物理槽位请在飞牛存储管理中查看。'
+    },
+    throughput: {
+      title: '读写速度',
+      what: '上方「磁盘读写」卡片是全部磁盘在采样周期内读写速度的总和；下方物理磁盘表列出每块盘当前的读取与写入速度。',
+      why: '判断存储当前是否繁忙、是否存在异常的大量读写。',
+      how: '查看当前值、峰值与趋势；繁忙度为专业模式列，可结合应用磁盘读写与磁盘状态排查。'
+    },
+    app_io: {
+      title: '应用磁盘读写',
+      what: '列出运行中容器应用当前的磁盘读写速度与自容器启动以来的累计写入量；末行「系统与其它进程（估算）」为全部物理磁盘读写减去容器合计的差额。',
+      why: '用于识别写入量较大的容器应用；非容器进程的读写无法归属到具体服务，仅能给出合计估算。',
+      how: '按读写速度之和从高到低排序，最多显示 6 个；其余容器可在容器与服务页查看。首次采样前几秒速度显示「—」；容器引擎未提供统计时会显示说明。差额含系统服务、平台进程与未统计进程，可能与「磁盘读写」总量略有出入。'
+    },
+    busy: {
+      title: '繁忙度',
+      what: '采样周期内，磁盘有读写请求的时间占比。',
+      why: '接近 100% 表示磁盘几乎一直在处理请求，可能成为瓶颈。',
+      how: '日常波动属正常；持续接近 100% 且响应变慢时需关注。'
+    },
+    today_io: {
+      title: '今日读写量',
+      what: '从本地时间零点起，累计读写的数据量。',
+      why: '看一天的写入规模，配合「磁盘写入量」告警判断是否有异常刷盘。',
+      how: '需 Maibo 持续运行才能累积；刚安装或刚过零点时数值偏小属正常。'
+    },
+    disk_temp: {
+      title: '硬盘温度',
+      what: '来自系统温度传感器的硬盘温度，不是 SMART 温度。休眠或状态未知的机械硬盘默认跳过读取，显示「已休眠」或「未读取」，不计入最高温度与硬盘温度告警。',
+      why: '高温会加速老化；机械硬盘、SATA 固态与 NVMe 的安全范围不同。',
+      how: '默认留意阈值：机械硬盘 45°C、SATA 固态 60°C、NVMe 70°C；告警阈值分别为 55°C、70°C、80°C。达到留意阈值及以上的读数在概览、存储、传感与详情中标红；达到阈值并持续默认 5 分钟后触发（可在 设置 → 告警规则 中调整）。'
+    },
+    smart_health: {
+      title: 'SMART 健康',
+      what: '硬盘通过 SMART 自检报告的整体健康状态。',
+      why: '显示「异常」表示自检未通过或已上报严重故障，需要立即备份并准备更换。',
+      how: '显示「良好」表示通过；显示「异常」需立即检查；无法读取时显示「—」及原因，通常为缺少系统权限。默认跳过休眠或状态未知的机械硬盘，显示「已休眠」或「未读取」；开启「允许唤醒休眠硬盘」后才会读取并可能唤醒。'
+    },
+    power_on: {
+      title: '通电时长',
+      what: '硬盘累计通电的小时数。',
+      why: '结合购买时间与保修，判断硬盘使用时长与老化程度。',
+      how: '数值只增不减；新盘数值异常偏高，或与使用时间明显不符时需留意。'
+    },
+    life: {
+      title: '寿命剩余',
+      what: 'NVMe 硬盘按已用寿命换算出的剩余寿命（100% − 已用百分比）。',
+      why: 'SSD 和 NVMe 的闪存写入次数有限，寿命过低时应安排更换。',
+      how: '100% 表示新盘；低于 10% 建议准备更换。SATA 硬盘通常无法读取该项，会显示「—」。'
+    },
+    reallocated: {
+      title: '重映射扇区',
+      what: '已经用备用区域替换掉的坏扇区数量。',
+      why: '大于 0 说明盘面出现过坏道；持续增长是盘体老化的危险信号。',
+      how: '0 为正常；大于 0 或持续增长时，应备份并考虑更换。'
+    },
+    pending: {
+      title: '待映射扇区',
+      what: '等待被重新映射的扇区数量。',
+      why: '往往是坏道的早期信号，读取这些扇区时可能出错。',
+      how: '0 为正常；大于 0 时建议立即备份，并观察是否继续增加。'
+    },
+    offline_unc: {
+      title: '离线不可修正',
+      what: '离线扫描也无法修正的扇区数量。',
+      why: '表示盘面已出现确认无法修复的坏道。',
+      how: '0 为正常；大于 0 表示已有不可修复的坏块，应优先备份并更换硬盘。'
+    },
+    reported_unc: {
+      title: '报告不可修正',
+      what: '硬盘报告的不可修正错误次数。',
+      why: '用来辅助判断盘体的读写错误和完整性风险。',
+      how: '0 为正常；大于 0 时需结合「待映射扇区」与「离线不可修正」判断，并尽快备份。'
+    },
+    crc: {
+      title: 'CRC 错误',
+      what: 'SATA 接口传输数据时的校验错误次数。',
+      why: '多数是数据线、背板或供电接触不良引起的，不代表盘面有坏道。',
+      how: '偶尔增加时先检查线缆与接口；若同时出现重映射或待映射扇区，再排查盘体。'
+    },
+    media_errors: {
+      title: '介质错误',
+      what: 'NVMe 硬盘报告的数据完整性错误次数。',
+      why: '相当于 NVMe 的坏块或不可恢复的读写错误信号。',
+      how: '0 为正常；大于 0 时应备份并检查硬盘健康。'
+    },
+    critical_warning: {
+      title: '严重警告',
+      what: 'NVMe 硬盘的严重警告标记，以位标记记录多项严重状态；非 0 表示至少有一项成立。',
+      why: '可能涉及温度、可靠性、写保护模式或备用电源等严重状态。',
+      how: '0 为正常；非 0 时优先备份，并查看硬盘健康的详细信息。'
+    },
+    available_spare: {
+      title: '可用备用块',
+      what: 'NVMe 硬盘剩余的备用闪存块比例。',
+      why: '备用块耗尽后写入会失败，是闪存寿命的重要指标。',
+      how: '通常接近 100%；持续下降或低于 10% 时需准备更换。'
+    },
+    host_rw: {
+      title: '主机读写量',
+      what: 'NVMe 硬盘累计的主机读取量和写入量。',
+      why: '用于判断写放大和磨损速度，可结合寿命剩余评估磨损程度。',
+      how: '数值随使用增长；写入量远大于实际新增数据时，需关注写放大。'
+    },
+    unsafe_shutdowns: {
+      title: '不安全断电',
+      what: 'NVMe 硬盘记录的非正常断电次数。',
+      why: '过高说明供电不稳或没有 UPS，可能导致数据损坏。',
+      how: '偶发一次影响有限；持续增长时检查电源与 UPS。'
+    },
+    power_cycles: {
+      title: '通电次数',
+      what: 'NVMe 硬盘记录的上电次数。',
+      why: '辅助判断设备的使用频率和开关机习惯。',
+      how: '与通电时长结合查看即可，无绝对阈值。'
+    },
+    link: {
+      title: '链路速率',
+      what: '硬盘和主机之间协商的接口速率（SATA 或 PCIe 链路）。',
+      why: '无法达到标称速率或速率骤降，常见原因为线缆、接口或背板接触不良。',
+      how: '与硬盘标称接口速率对比；明显偏低时检查线缆与插槽。'
+    },
+    member_errors: {
+      title: '成员错误',
+      what: 'RAID 阵列记录的这块成员盘的读写错误数。',
+      why: '非 0 或持续增长，可能表示硬盘或链路故障；继续增长会影响阵列稳定性。',
+      how: '0 为正常；大于 0 时应先备份，再结合 SMART 与线缆检查。'
+    },
+    sync: {
+      title: '阵列同步 / 重建',
+      what: 'RAID 正在进行的同步、重建、迁移或一致性检查的进度、速度与预计剩余时间。',
+      why: '重建期间阵列容错下降，是风险最高的时段。',
+      how: '关注进度是否推进、速度是否过低、预计剩余时间是否变长；差异数非 0 提示一致性风险。'
+    },
+    inode: {
+      title: 'inode 使用率',
+      what: '文件系统用来记录文件位置和属性的索引节点（inode）已被占用的比例。',
+      why: '小文件数量过多时，即使容量未满，inode 耗尽后也无法新建文件。',
+      how: '接近 100% 时清理小文件；部分文件系统无此项数据，无法读取时显示「—」。'
+    },
+    fan_rpm: {
+      title: '风扇转速',
+      what: '系统风扇传感器的转速，单位为 RPM（转/分钟）。',
+      why: '判断散热是否正常、风扇是否停转；温度偏高时可结合转速检查风道。',
+      how: '风扇转速由飞牛 fnOS 平台内部管理，未向应用提供读数，因此通常显示「—」；平台提供读数时会显示 RPM。'
+    },
+    mem_types: {
+      title: '内存构成',
+      what: '把系统内存归为应用、缓存、共享、内核 Slab 和空闲五类，五项合计等于总内存。',
+      why: '各类别可回收性不同：缓存在内存紧张时可释放，共享内存与内核 Slab 不可随意回收。',
+      how: '悬停或点击构成条与图例可查看每一类说明。应用 = 已用 − 共享 − 不可回收 Slab；缓存 = 缓冲区 + 系统缓存 + 可回收 Slab，且不超过可用内存；空闲 = 可用内存 − 可回收缓存。'
+    },
+    mem_type_app: {
+      title: '内存构成 · 应用',
+      what: '已用内存扣除共享内存和不可回收的内核 Slab 后剩下的部分，主要是进程和页表占用。',
+      why: '最直接反映容器和进程的内存需求；持续上升可能是内存泄漏或新增了负载。',
+      how: '应用 = 已用 − 共享 − 不可回收 Slab，结果不低于 0。'
+    },
+    mem_type_cache: {
+      title: '内存构成 · 缓存',
+      what: '缓冲区、系统缓存与可回收 Slab 的合计，最多不超过可用内存。',
+      why: '内存紧张时缓存会被系统回收，占用高不等于内存不足。',
+      how: '可用内存充足时缓存偏高属正常；是否紧张以内存压力为准。'
+    },
+    mem_type_shared: {
+      title: '内存构成 · 共享',
+      what: '共享内存、tmpfs 和匿名共享映射占用的内存。',
+      why: '这部分不能像页缓存一样随时丢弃，持续增长会挤压可用内存。',
+      how: '结合容器和 tmpfs 的占用情况排查。'
+    },
+    mem_type_slab: {
+      title: '内存构成 · 内核 Slab',
+      what: '内核对象和内核缓存占用的、不可回收的那部分 Slab 内存。',
+      why: '内核模块或异常负载可能让它持续增长。',
+      how: '可回收的 Slab 已经算在缓存里。'
+    },
+    mem_type_idle: {
+      title: '内存构成 · 空闲',
+      what: '可用内存扣除可回收缓存后剩余的部分，约等于无需回收缓存即可直接分配的内存。',
+      why: '比单纯看系统空闲内存更准确，代表现在就能直接使用的内存。',
+      how: '空闲 = 可用内存 − 可回收缓存，结果不低于 0。'
+    }
+  };
   // ---------- 轻量 DOM 写入守卫（轮询只写真的变了的节点） ----------
 
   function setTextEl(el, text) {
@@ -2188,8 +2290,17 @@
 
   function infoRowsHtml(item) {
     return '<p class="ip-def">' + esc(item.what) + '</p>' +
-      '<div class="ip-row"><em>为什么重要</em><span>' + esc(item.why) + '</span></div>' +
-      '<div class="ip-row"><em>怎么看</em><span>' + esc(item.how) + '</span></div>';
+      '<div class="ip-row"><em>参考意义</em><span>' + esc(item.why) + '</span></div>' +
+      '<div class="ip-row"><em>判读方式</em><span>' + esc(item.how) + '</span></div>';
+  }
+
+  function setPopTriggerExpanded(t, on) {
+    if (!t || !t.setAttribute) return;
+    if ((t.hasAttribute && (t.hasAttribute('data-info') || t.hasAttribute('data-memcat') ||
+        t.hasAttribute('data-poolseg'))) || (t.classList && t.classList.contains('corecell'))) {
+      t.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (!t.hasAttribute('aria-describedby')) t.setAttribute('aria-describedby', 'infoPop');
+    }
   }
 
   function memContentFor(t) {
@@ -2330,9 +2441,13 @@
       popTitleEl.textContent = content.title;
       popBodyEl.innerHTML = content.html;
       popEl.dataset.kind = content.kind;
+      if (popBodyEl.scrollTop) popBodyEl.scrollTop = 0;
     }
+    if (popTrigger && popTrigger !== t) setPopTriggerExpanded(popTrigger, false);
     popTrigger = t;
     if (pinned != null) popPinned = !!pinned;
+    popEl.dataset.pinned = popPinned ? 'true' : 'false';
+    setPopTriggerExpanded(t, true);
     if (!wasOn) {
       positionPop(t);
       popEl.classList.add('on');
@@ -2350,6 +2465,8 @@
     if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = null; }
     popEl.classList.remove('on');
     popEl.setAttribute('aria-hidden', 'true');
+    popEl.dataset.pinned = 'false';
+    if (popTrigger) setPopTriggerExpanded(popTrigger, false);
     popTrigger = null;
     highlightMemCat(null);
     highlightPoolSeg(null);
@@ -2377,6 +2494,10 @@
   }
 
   function initInfoPopover() {
+    $$('.infoi[data-info]').forEach(function (b) {
+      if (!b.hasAttribute('aria-describedby')) b.setAttribute('aria-describedby', 'infoPop');
+      if (!b.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', 'false');
+    });
     document.addEventListener('mouseover', function (e) {
       var c = e.target && e.target.closest ? e.target.closest('.corecell') : null;
       if (c) highlightCoreSiblings(c);
@@ -2407,7 +2528,10 @@
       if (!t || popPinned) return;
       schedulePopClose(t);
     });
-    window.addEventListener('scroll', function () { closePop(true); }, true);
+    window.addEventListener('scroll', function (e) {
+      if (popEl && e && e.target && (e.target === popEl || popEl.contains(e.target))) return;
+      closePop(true);
+    }, true);
     window.addEventListener('resize', function () { closePop(true); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && popEl && popEl.classList.contains('on')) closePop(true);
@@ -3847,261 +3971,37 @@
     setText(pre + 'Dev', items.length + ' 个');
   }
 
-  // ---------- 首屏答案层（服务端 judgment 单一真源，前端只渲染） ----------
-
-  function answerDescBits(it) {
-    var bits = [];
-    if (it.detail) bits.push(it.detail);
-    if (it.peak != null && it.threshold != null) {
-      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit) + ' / 阈值 ' + fmtRuleVal(it.threshold, it.unit));
-    } else if (it.peak != null) {
-      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit));
-    }
-    if (it.duration_seconds) bits.push('持续 ' + fmtDurationShort(it.duration_seconds));
-    if (it.disposition === 'watching') bits.push('长期关注');
-    if (it.snoozed || it.disposition === 'snoozed') bits.push('稍后提醒中');
-    return bits;
-  }
-  function answerItemTitle(it) {
-    var name = it.rule_name || it.title || '告警';
-    var t = it.source === 'service' ? name : (name + (it.subject ? ' · ' + it.subject : ''));
-    return t;
-  }
-  function answerItemHtml(it, isWatch) {
-    var soul = '';
-    if (it.source === 'service' && it.id) soul = ' data-answer-svc="' + esc(it.id) + '"';
-    else if (it.id != null) soul = ' data-entity="' + esc(ent('alert', it.id)) + '"';
-    var bits = answerDescBits(it);
-    var act = '';
-    if (!isWatch) {
-      var page = it.page || 'alerts';
-      var tab = it.source === 'service' ? ' data-answer-tab="services"' : '';
-      act = '<button type="button" class="ans-item-act" data-answer-go="' + esc(page) + '"' + tab +
-        ' aria-label="' + esc((it.action_label || '查看') + '：' + answerItemTitle(it)) + '">' +
-        esc(it.action_label || '查看') + ' →</button>';
-    }
-    return '<div class="ans-item' + (isWatch ? ' is-watch' : '') + '" role="button" tabindex="0"' + soul + '>' +
-      sevDot(it.severity) +
-      '<span class="ans-item-main"><span class="ans-item-title">' + esc(answerItemTitle(it)) + '</span>' +
-      (bits.length ? '<span class="ans-item-desc">' + esc(bits.join(' · ')) + '</span>' : '') +
-      '</span>' + act + '</div>';
-  }
-  function answerReasonRow(it) {
-    var fact = [];
-    if (it.detail) fact.push(esc(it.detail));
-    if (it.peak != null && it.threshold != null) {
-      fact.push('峰值 ' + esc(fmtRuleVal(it.peak, it.unit)) + ' / 阈值 ' + esc(fmtRuleVal(it.threshold, it.unit)));
-    }
-    if (it.duration_seconds) fact.push('持续 ' + esc(fmtDurationShort(it.duration_seconds)));
-    if (it.disposition === 'snoozed') fact.push('稍后提醒中');
-    if (it.record_only) fact.push('仅记录');
-    return '<div class="ans-reason">' + sevDot(it.severity) +
-      '<b>' + esc(it.rule_name || '告警') + '</b>' +
-      (it.subject ? '<span class="ar-sep">·</span><span>' + esc(it.subject) + '</span>' : '') +
-      (fact.length ? '<span class="ar-fact">' + fact.join(' · ') + '</span>' : '') + '</div>';
-  }
-  function answerRecentRow(ev, now) {
-    var type = ev.type || '';
-    var title = ev.title || ev.type_label || '变化';
-    var time = ev.created_at ? timeAgo(ev.created_at, now) : '';
-    var cls = 'ans-recent-row';
-    var inner = '<span class="ar-type">' + esc(ev.type_label || '变化') + '</span>' +
-      '<span class="ar-title">' + esc(title) + '</span>' +
-      '<span class="ar-time">' + esc(time) + '</span>';
-    if (type.indexOf('alert_') === 0 && ev.source_id != null && ev.source_id !== '') {
-      return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('alert', ev.source_id)) + '">' + inner + '</button>';
-    }
-    if (type.indexOf('array_') === 0) {
-      return '<button type="button" class="' + cls + '" data-answer-go="storage" data-answer-anchor="storagePools">' + inner + '</button>';
-    }
-    return '<div class="' + cls + '">' + inner + '</div>';
+  // 系统结论里的失败服务（仅 source=service）也属于「值得关注」，
+  // 避免上方显示 N 项留意、下方却说暂无值得关注
+  function worthServiceItems(ctx) {
+    var j = ctx.judgment || {};
+    return (j.watch || []).filter(function (it) {
+      return it && it.source === 'service' && it.id;
+    });
   }
 
-  function updateStatusButton(j) {
-    var btn = byId('ovStatBtn');
-    if (!btn) return;
-    var lvl = (j && j.level) || '';
-    if (btn.dataset.level !== lvl) btn.dataset.level = lvl;
-    var label = (j && j.label) || '';
-    var txt = byId('ovStatTxt');
-    var labelTxt = label || '系统结论';
-    if (txt && txt.textContent !== labelTxt) { if (txt) txt.textContent = label || '系统结论'; }
-    var tip = label ? ('系统结论：' + label) : '系统结论';
-    if (btn.title !== tip) btn.title = tip;
-    setAttrIf(btn, 'aria-label', tip + '（打开查看依据与一键体检）');
+  function worthServiceRowHtml(it) {
+    var unit = it.subject || it.id || '';
+    var title = it.title || it.rule_name || '系统服务异常';
+    var desc = it.detail || unit;
+    var locked = state.admin === false;
+    var ign = '<button type="button" class="row-ign" data-service-ignore="' + esc(String(it.id)) + '"' +
+      (locked ? ' disabled title="仅管理员可以忽略失败服务"'
+        : ' title="不再在系统结论与值得关注中显示（可在设置 → 通用中恢复）"') +
+      ' aria-label="忽略系统服务异常：' + esc(unit) + '">忽略</button>';
+    return '<div class="row" role="button" tabindex="0" data-answer-svc="' + esc(String(it.id)) + '"' +
+      ' aria-label="' + esc(title + (desc ? ' ' + desc : '') + '，查看服务详情') + '">' +
+      '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></span>' +
+      '<span class="rt"><span class="rtitle">' + esc(title) + '</span>' +
+      (desc ? '<span class="rdesc">' + esc(desc) + '</span>' : '') + '</span>' +
+      '<span class="rside"><span class="tag">系统服务</span>' + ign + '</span></div>';
   }
 
-  function answerMetaHtml(now, j) {
-    var metaBits = [];
-    metaBits.push(state.ovLastView
-      ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
-      : '首次查看');
-    var mon = Number(j.monitored_seconds) || 0;
-    if (j.first_sample_ts) {
-      metaBits.push('已监测 ' + fmtUptimeLong(mon));
-      if (mon < 86400) {
-        metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
-      }
-    }
-    if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
-    return metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
-  }
-
-  function renderAnswer(ctx) {
-    var panel = byId('answerPanel');
-    if (!panel) return;
-    var j = ctx.judgment;
-    var labelEl = byId('answerLabel');
-    var stmtEl = byId('answerStmt');
-    var metaEl = byId('answerMeta');
-    var reasonsEl = byId('answerReasons');
-    var blindEl = byId('answerBlind');
-    var todoWrap = byId('answerTodoWrap');
-    var todoEl = byId('answerTodo');
-    var watchWrap = byId('answerWatchWrap');
-    var watchEl = byId('answerWatch');
-    var recentWrap = byId('answerRecentWrap');
-    var recentEl = byId('answerRecent');
-    var footEl = byId('answerFoot');
-    var reasonsBtn = byId('answerReasonsBtn');
-    if (!j) {
-      if (panel.dataset.level !== '') panel.dataset.level = '';
-      if (labelEl) setTextEl(labelEl, '正在读取本机数据…');
-      if (stmtEl) setTextEl(stmtEl, '—');
-      if (metaEl) setTextEl(metaEl, '');
-      if (reasonsBtn) setHidden(reasonsBtn, true);
-      if (blindEl) setHidden(blindEl, true);
-      if (todoWrap) setHidden(todoWrap, true);
-      if (watchWrap) setHidden(watchWrap, true);
-      if (recentWrap) setHidden(recentWrap, true);
-      if (footEl) setHidden(footEl, true);
-      updateStatusButton(null);
-      return;
-    }
-    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
-    var level = j.level || 'ok';
-    var prevLevel = panel.dataset.level || '';
-    if (prevLevel !== level) panel.dataset.level = level;
-    // 仅级别变化时让读屏播报：同一级别内的计数刷新不打断用户
-    if (labelEl) {
-      if (prevLevel && prevLevel !== level) {
-        labelEl.setAttribute('aria-live', 'polite');
-        setTimeout(function () {
-          if (labelEl && panel.dataset.level === level) labelEl.setAttribute('aria-live', 'off');
-        }, 1200);
-      } else if (prevLevel === level && labelEl.getAttribute('aria-live') !== 'off') {
-        labelEl.setAttribute('aria-live', 'off');
-      }
-      if (labelEl.textContent !== String(j.label || '—')) labelEl.textContent = String(j.label || '—');
-    }
-    if (stmtEl) {
-      var stmt = j.statement || '—';
-      if (stmtEl.textContent !== stmt) stmtEl.textContent = stmt;
-    }
-    // 时间锚点：上次查看 + 已监测 + 本次开机 + 首启 24h 历史积累
-    if (metaEl) {
-      var metaHtml = answerMetaHtml(now, j);
-      if (metaEl._ansMeta !== metaHtml) {
-        metaEl.innerHTML = metaHtml;
-        metaEl._ansMeta = metaHtml;
-      }
-    }
-    // 依据
-    var reasons = j.reasons || [];
-    if (reasonsBtn) {
-      setHidden(reasonsBtn, !reasons.length);
-      var exp = state.answerOpen && reasons.length ? 'true' : 'false';
-      if (reasonsBtn.getAttribute('aria-expanded') !== exp) {
-        reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
-      }
-    }
-    if (reasonsEl) {
-      if (reasons.length && state.answerOpen) {
-        var reasonHtml = reasons.map(answerReasonRow).join('') +
-          '<div class="ans-reason-meta">来自 ' + esc(currentRules().length) + ' 条内置规则的实时判断；' +
-          '“需要处理”与铃铛计数同源。状态级别只在正常 / 留意 / 需要处理之间变化时播报。</div>';
-        if (reasonsEl._ansHtml !== reasonHtml) {
-          reasonsEl.innerHTML = reasonHtml;
-          reasonsEl._ansHtml = reasonHtml;
-        }
-        setHidden(reasonsEl, false);
-      } else {
-        setHidden(reasonsEl, true);
-      }
-    }
-    // 盲区（只列相关项）
-    var spots = j.blind_spots || [];
-    if (blindEl) {
-      if (spots.length) {
-        var blindHtml = '<b>暂无法读取</b>' + spots.map(function (b) {
-          return '<span class="ab-item" title="' + esc(b.reason || '') + '">' + esc(b.label || b.key) + '</span>';
-        }).join('');
-        if (blindEl._ansBlind !== blindHtml) {
-          blindEl.innerHTML = blindHtml;
-          blindEl._ansBlind = blindHtml;
-        }
-        setHidden(blindEl, false);
-      } else {
-        setHidden(blindEl, true);
-      }
-    }
-    // 需要你做什么（≤3）
-    var todo = j.todo || [];
-    if (todoWrap && todoEl) {
-      if (todo.length) {
-        var todoHtml = todo.slice(0, 3).map(function (it) { return answerItemHtml(it, false); }).join('');
-        if (todoEl._ansHtml !== todoHtml) {
-          todoEl.innerHTML = todoHtml;
-          todoEl._ansHtml = todoHtml;
-        }
-        setHidden(todoWrap, false);
-      } else {
-        setHidden(todoWrap, true);
-      }
-    }
-    // 留意（去掉已在待办里的）
-    var seenKey = {};
-    todo.forEach(function (it) { if (it && it.key) seenKey[it.key] = true; });
-    var watch = (j.watch || []).filter(function (it) {
-      return it && !seenKey[it.key];
-    }).slice(0, 5);
-    if (watchWrap && watchEl) {
-      if (watch.length) {
-        var watchHtml = watch.map(function (it) { return answerItemHtml(it, true); }).join('');
-        if (watchEl._ansHtml !== watchHtml) {
-          watchEl.innerHTML = watchHtml;
-          watchEl._ansHtml = watchHtml;
-        }
-        setHidden(watchWrap, false);
-      } else {
-        setHidden(watchWrap, true);
-      }
-    }
-    // 最近变化（≤5）
-    var recent = j.recent_changes || [];
-    if (recentWrap && recentEl) {
-      var recentHtml = recent.length
-        ? recent.slice(0, 5).map(function (ev) { return answerRecentRow(ev, now); }).join('')
-        : '<div class="ans-empty">近期没有记录到变化（告警触发 / 恢复、系统重启与阵列状态变化会出现在这里）。</div>';
-      if (recentEl._ansHtml !== recentHtml) {
-        recentEl.innerHTML = recentHtml;
-        recentEl._ansHtml = recentHtml;
-      }
-      setHidden(recentWrap, false);
-    }
-    // 底部「查看全部告警」入口（原「值得关注」面板的查看全部入口并入答案层）
-    if (footEl) {
-      var allTotal = Number((ctx.summary && ctx.summary.total) || 0);
-      setText('answerAllTxt', '查看全部告警' + (allTotal > 0 ? '（' + allTotal + ' 条）' : ''));
-      setHidden(footEl, false);
-    }
-    updateStatusButton(j);
-  }
-
-  // 概览「值得关注」：持续中与近 24 小时的告警事件（最多 4 条，含已恢复；仅记录不进）
+  // 概览「值得关注」：持续中与近 24 小时的告警事件 + 系统结论里的失败服务（最多 4 条）
   function renderWorth(ctx) {
     var s = ctx.summary || {};
     var worth = ctx.worth || [];
+    var svcWorth = worthServiceItems(ctx);
     var allBtn = byId('worthAll');
     if (allBtn) {
       setHTMLCachedEl(allBtn, '查看全部' + ((s.total || 0) > 0 ? ' ' + (s.total || 0) + ' 条' : '') +
@@ -4109,7 +4009,7 @@
     }
     var rows = byId('worthRows');
     if (!rows) return;
-    if (!worth.length) {
+    if (!worth.length && !svcWorth.length) {
       setHTMLCached('worthRows', '<div class="row" style="cursor:default">' +
         '<span class="chip c-gray"><svg class="ic" aria-hidden="true"><use href="#i-rings"/></svg></span>' +
         '<span class="rt"><span class="rtitle">暂无值得关注的事件</span>' +
@@ -4130,6 +4030,9 @@
         '<span class="tag">' + esc(alertKindLabel(ev)) + '</span>' +
         '<span class="time">' + esc(timeAgo(ev.started_at, now)) + '</span></span></div>';
     }).join('');
+    if (worth.length < 4 && svcWorth.length) {
+      worthHtml += svcWorth.slice(0, 4 - worth.length).map(worthServiceRowHtml).join('');
+    }
     setHTMLCached('worthRows', worthHtml);
   }
 
@@ -4191,6 +4094,64 @@
       cpuTemp, st.today_temp_min, st.today_temp_max);
   }
 
+  // 概览存储容量条：优先按各数据存储空间展示（总量占比分段 + 每卷已用 / 总量 / 占比），
+  // 无卷数据时回退聚合已用 / 可用
+  function renderOverviewStorage(st, ovUsed, ovAvail, ovTot) {
+    var stackbar = byId('stackbar');
+    var legend = byId('stackLegend');
+    if (!stackbar || !legend) return;
+    var vols = (st.volumes || []).filter(function (v) { return v && v.kind !== 'system'; });
+    if (vols.length) {
+      var segHtml = '', lgHtml = '', labels = [];
+      vols.forEach(function (v) {
+        var key = v.id || v.mount || v.label || '';
+        var label = v.label || v.mount || '存储空间';
+        var pct = v.pct != null && !isNaN(v.pct) ? clamp(v.pct, 0, 100) : 0;
+        var cls = capacityClass(v.pct);
+        var g = Math.max(1, Math.round((Number(v.total) || 1) / GB));
+        var pctTxt = fmtPct1(v.pct);
+        var usedTxt = fmtBytes(v.used);
+        var totalTxt = fmtBytes(v.total);
+        labels.push(label + ' ' + pctTxt);
+        segHtml += '<span class="segbar is-vol' + (cls ? ' is-' + cls : '') + '" data-key="' + esc(key) + '"' +
+          ' style="flex:' + g + ' 1 0" title="' +
+          esc(label + ' 已用 ' + usedTxt + ' / 共 ' + totalTxt + ' · ' + pctTxt) + '">' +
+          '<i style="width:' + pct.toFixed(1) + '%"></i></span>';
+        lgHtml += '<span class="lg volrow" data-key="' + esc(key) + '" title="' +
+          esc(label + '（' + (v.mount || '—') + '）已用 ' + usedTxt + ' / 共 ' + totalTxt +
+            ' · 可用 ' + fmtBytes(v.avail)) + '">' +
+          '<i></i><span class="vol-name">' + esc(label) + '</span>' +
+          '<span class="vol-usage">' + esc(usedTxt + ' / ' + totalTxt) + '</span>' +
+          '<b class="vol-pct' + (cls ? ' ' + cls : '') + '">' + esc(pctTxt) + '</b></span>';
+      });
+      stackbar.classList.add('is-vols');
+      legend.classList.add('is-vols');
+      setHTMLCachedEl(stackbar, segHtml);
+      setHTMLCachedEl(legend, lgHtml);
+      setAttrIf(stackbar, 'aria-label', '存储空间容量：' + labels.join('，'));
+      return;
+    }
+    stackbar.classList.remove('is-vols');
+    legend.classList.remove('is-vols');
+    var usedFlex = '0 1 0', freeFlex = '1 1 0';
+    if (ovTot > 0 && ovUsed != null) {
+      var u = Math.max(0, Number(ovUsed) || 0);
+      var f = Math.max(0, Number(ovAvail) || 0);
+      var sum = u + f || 1;
+      usedFlex = ((u / sum) * 100).toFixed(2) + ' 1 0';
+      freeFlex = ((f / sum) * 100).toFixed(2) + ' 1 0';
+    }
+    setHTMLCachedEl(stackbar,
+      '<span class="segbar" data-key="used" style="flex:' + usedFlex + '"></span>' +
+      '<span class="segbar" data-key="free" style="flex:' + freeFlex + '"></span>');
+    setHTMLCachedEl(legend,
+      '<span class="lg" data-key="used"><i></i>已用 ' + esc(fmtBytes(num0(ovUsed))) + '</span>' +
+      '<span class="lg" data-key="free"><i></i>可用 ' + esc(fmtBytes(num0(ovAvail))) + '</span>');
+    if (ovTot > 0 && ovUsed != null) {
+      setAttrIf(stackbar, 'aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
+    }
+  }
+
   function renderOverview(ctx) {
     renderWorth(ctx);
     renderAnswer(ctx);
@@ -4229,33 +4190,7 @@
     setText('ovDiskWrite', fmtRate(num0(st.write_mbps)));
     setText('ovDiskTodayWrite', fmtBytes(num0(st.today_write_bytes)));
     setText('ovDiskAvail', fmtBytes(num0(ovAvail)));
-    var stackbar = byId('stackbar');
-    if (stackbar) {
-      var segs = $$('.segbar', stackbar);
-      var segUsed = segs[0], segFree = segs[1];
-      var lgs = $$('#stackLegend .lg');
-      var lgUsed = lgs[0], lgFree = lgs[1];
-      if (segUsed) {
-        setStyleIf(segUsed, '--sc', 'var(--disk)');
-        if (lgUsed) setStyleIf(lgUsed, '--sc', 'var(--disk)');
-      }
-      if (ovTot > 0 && ovUsed != null) {
-        var u = Math.max(0, Number(ovUsed) || 0);
-        var f = Math.max(0, Number(ovAvail) || 0);
-        var sum = u + f || 1;
-        if (segUsed) setStyleIf(segUsed, 'flex', ((u / sum) * 100).toFixed(2) + ' 1 0');
-        if (segFree) setStyleIf(segFree, 'flex', ((f / sum) * 100).toFixed(2) + ' 1 0');
-        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(ovUsed)));
-        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(ovAvail)));
-        setAttrIf(stackbar, 'aria-label', '存储容量：已用 ' + fmtBytes(ovUsed) + '，可用 ' + fmtBytes(ovAvail));
-      } else {
-        // 已用为 0 时不画橙色段，避免容量条显示「用了一半」和图例「已用 0 B」打架
-        if (segUsed) setStyleIf(segUsed, 'flex', '0 1 0');
-        if (segFree) setStyleIf(segFree, 'flex', '1 1 0');
-        if (lgUsed) setHTMLCachedEl(lgUsed, '<i></i>已用 ' + esc(fmtBytes(num0(ovUsed))));
-        if (lgFree) setHTMLCachedEl(lgFree, '<i></i>可用 ' + esc(fmtBytes(num0(ovAvail))));
-      }
-    }
+    renderOverviewStorage(st, ovUsed, ovAvail, ovTot);
 
     // 网络
     setText('ovNetNum', fmtRateNum(num0(net.rx_mbps)));
@@ -4274,6 +4209,17 @@
     // GPU / NPU 概览卡（有硬件才显示）
     renderAccelOverview('gpu', ctx);
     renderAccelOverview('npu', ctx);
+    syncOverviewGrid();
+  }
+
+  // 温度卡补位按当前可见卡片数（5 / 6 / 7）决定，不按 DOM 子元素序号
+  function syncOverviewGrid() {
+    var grid = byId('overview');
+    if (!grid) return;
+    var n = 0;
+    $$('.card', grid).forEach(function (c) { if (!c.hidden) n++; });
+    var val = String(n);
+    if (grid.dataset.cards !== val) grid.dataset.cards = val;
   }
 
   function ruleVisual(rule) {
@@ -4426,7 +4372,7 @@
   // 此刻面板：原地更新（结构只建一次，之后只写真的变了的属性 / 文本 / 弧段）
   function nowMemRowHtml(d, i) {
     return '<div class="nl-row nl-mem" data-memcat="' + d.id + '" data-memlabel="' + esc(d.label) + '"' +
-      ' data-memval="' + esc(d.valTxt) + '" data-mempct="' + esc(d.pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button"' +
+      ' data-memval="' + esc(d.valTxt) + '" data-mempct="' + esc(d.pctTxt) + '" data-seg="' + i + '" tabindex="0" role="button" aria-describedby="infoPop" aria-expanded="false"' +
       ' aria-label="' + esc(d.aria) + '">' +
       '<i class="nl-dot" style="background:' + d.color + '"></i>' +
       '<span class="nl-name">' + esc(d.label) + '</span>' +
@@ -4864,7 +4810,7 @@
     function procRows(list, key, fmtVal) {
       var items = groupProcs(list, key).filter(function (g) { return g.v > 0; });
       items.sort(function (a, b) { return b.v - a.v; });
-      var top = items.slice(0, 5);
+      var top = items.slice(0, 10);
       var max = top.length ? top[0].v : 0;
       return top.map(function (g) {
         return {
@@ -4886,7 +4832,7 @@
       var items = ifs.map(function (i) {
         var v = (Number(i.rx_mbps) || 0) + (Number(i.tx_mbps) || 0);
         return { name: i.name, v: v, rx: i.rx_mbps, tx: i.tx_mbps, entity: ent('iface', i.name) };
-      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
+      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 10);
       var max = items.length ? items[0].v : 0;
       var rows = items.map(function (r) {
         return {
@@ -4901,7 +4847,7 @@
       var items = disks.map(function (d) {
         var v = (Number(d.read_mbps) || 0) + (Number(d.write_mbps) || 0);
         return { name: d.name, v: v, r: d.read_mbps, w: d.write_mbps, entity: ent('disk', d.name) };
-      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 5);
+      }).sort(function (a, b) { return b.v - a.v; }).slice(0, 10);
       var max = items.length ? items[0].v : 0;
       var rows = items.map(function (r) {
         return {
@@ -4914,8 +4860,8 @@
     if (metric === 'temp') {
       var items = (sensors.items || []).filter(function (it) { return it && it.temp_c != null && !isNaN(it.temp_c); });
       items.sort(function (a, b) { return Number(b.temp_c) - Number(a.temp_c); });
-      var rows = items.slice(0, 5).map(function (it) {
-        var label = it.label || it.id || '传感器';
+      var rows = items.slice(0, 10).map(function (it) {
+        var label = it.display_label || sensFallbackName(it.label || it.id || '传感器', it.kind);
         return {
           name: label, val: fmtTemp(it.temp_c), frac: clamp((Number(it.temp_c) - 20) / 70, 0, 1),
           aria: label + ' ' + fmtTemp(it.temp_c)
@@ -5211,7 +5157,7 @@
     var html = '';
     if (govText) {
       html += '<span class="coregov" title="' + esc(govTitle) + '"><span class="coregov-t">' + esc(govText) + '</span>' +
-        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明">i</button></span>';
+        '<button type="button" class="infoi" data-info="cpu_governor" aria-label="调频策略说明" aria-describedby="infoPop" aria-expanded="false">i</button></span>';
     }
     if (hasType) {
       html += '<span class="corelegend" aria-label="核心类型图例">' +
@@ -5256,7 +5202,7 @@
           (c.physical_core != null ? ' data-physical-core="' + esc(c.physical_core) + '"' : '') +
           (c.core_type ? ' data-core-type="' + esc(c.core_type) + '"' : '') +
           ' data-sib="' + esc((c.siblings || []).join(',')) + '"' +
-          ' style="--i:' + Math.min(idx, 15) + '" aria-label="' + esc(bits.join(' · ')) + '">' +
+          ' style="--i:' + Math.min(idx, 15) + '" aria-describedby="infoPop" aria-expanded="false" aria-label="' + esc(bits.join(' · ')) + '">' +
           '<span class="coreval">—</span>' +
           '<span class="coreplot" aria-hidden="true"><i></i></span>' +
           '<span class="coreid">' + (n > 8 ? esc(c.id) : '核 ' + esc(c.id)) + '</span>' +
@@ -5842,7 +5788,7 @@
       var pctTxt = memPctText(c);
       return ' data-memcat="' + c.id + '" data-memlabel="' + esc(c.label) + '"' +
         ' data-memval="' + esc(valTxt) + '" data-mempct="' + esc(pctTxt) + '"' +
-        ' tabindex="0" role="button" aria-label="' + esc(c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明') + '"';
+        ' tabindex="0" role="button" aria-describedby="infoPop" aria-expanded="false" aria-label="' + esc(c.label + ' ' + valTxt + ' ' + pctTxt + '，查看说明') + '"';
     }
     if (stack) {
       if (total > 0) {
@@ -6303,7 +6249,7 @@
           ' data-poolseg-avail="' + esc(fmtBytes(v.avail)) + '"' +
           ' data-poolseg-total="' + esc(totalTxt) + '"' +
           ' data-poolseg-pct="' + esc(pctTxt) + '"' +
-          ' role="button" tabindex="0" aria-label="' +
+          ' role="button" tabindex="0" aria-describedby="infoPop" aria-expanded="false" aria-label="' +
           esc(label + ' 已用 ' + pctTxt + ' · ' + usedTxt + ' / ' + totalTxt + '，查看占比与可用空间') + '"' +
           ' style="flex:' + g + ' 1 0"><i style="width:' + p.toFixed(1) + '%"></i></span>';
       }).join('');
@@ -8973,7 +8919,7 @@
           }).join('');
         }
         if (!svcs.length && !failedSvc.length) {
-          sh += emptyRow('没有正在运行的系统服务。');
+          sh += emptyRow('当前没有正在运行的系统服务。');
         } else if (svcs.length) {
           var sShown = svcs.slice(0, boxLimit('services'));
           sh += sShown.map(function (s) {
@@ -9091,7 +9037,7 @@
     var containers = g.containers || [];
     return '<div class="cat-proj">' +
       '<div class="cat-proj-head"><b>' + esc(g.label || '独立容器') + '</b><span>' + esc(heads.join(' · ')) + '</span></div>' +
-      (containers.length ? containers.map(catalogContainerRowHtml).join('') : '<div class="cat-empty">没有容器。</div>') +
+      (containers.length ? containers.map(catalogContainerRowHtml).join('') : '<div class="cat-empty">暂无容器。</div>') +
       '</div>';
   }
 
@@ -9141,7 +9087,7 @@
     html += '<div class="cat-sec"><div class="cat-sec-head"><b>配置体检</b><span>' +
       Number(sum.warn || 0) + ' 项留意 · ' + Number(sum.info || 0) + ' 项建议</span></div>';
     if (!findings.length) {
-      html += '<div class="cat-empty">没有发现明显的容器配置问题。</div>';
+      html += '<div class="cat-empty">未发现明显的容器配置问题。</div>';
     } else {
       html += '<div class="cat-finds">' + findings.slice(0, 20).map(catalogFindingHtml).join('') + '</div>';
       if (findings.length > 20) html += '<p class="cat-note">仅显示前 20 项，共 ' + findings.length + ' 项。</p>';
@@ -9159,7 +9105,7 @@
       html += '<div class="cat-sec"><div class="cat-sec-head"><b>系统服务与资源</b><span>' +
         services.length + ' 个 · 资源按服务进程组汇总</span></div>' +
         '<div class="cat-proj">' + services.slice(0, 60).map(catalogServiceRowHtml).join('') + '</div></div>';
-      if (services.length > 60) html += '<p class="cat-note">仅显示前 60 个服务，共 ' + services.length + ' 个。</p>';
+      if (services.length > 60) html += '<p class="cat-note">共 ' + services.length + ' 个，当前显示前 60 个。</p>';
     }
     return html;
   }
@@ -9469,7 +9415,6 @@
     });
     if (errors > 0) dirty = true;
     state.rulesDirty = dirty;
-    setRuleButtonsDisabled(state.admin === false || rulesSaving);
     return { dirty: dirty, errors: errors };
   }
 
@@ -9479,7 +9424,7 @@
     if (st.errors > 0) setRulesState('请先修正标红的输入', true);
     else {
       var el = byId('rulesState');
-      if (el && el.classList.contains('is-err')) setRulesState('修改后自动保存并立即生效', false);
+      if (el && el.classList.contains('is-err')) setRulesState('', false);
     }
   }
 
@@ -9558,14 +9503,16 @@
   function setRulesState(msg, isErr) {
     var el = byId('rulesState');
     if (!el) return;
+    if (rulesStateTimer) { clearTimeout(rulesStateTimer); rulesStateTimer = 0; }
     el.textContent = msg || '';
     el.classList.toggle('is-err', !!isErr);
-  }
-
-  function setRuleButtonsDisabled(disabled) {
-    var force = !!disabled;
-    var reset = byId('rulesReset');
-    if (reset) reset.disabled = force;
+    el.hidden = !msg;
+    if (msg && !isErr && msg !== '正在保存…') {
+      rulesStateTimer = setTimeout(function () {
+        rulesStateTimer = 0;
+        if (el.textContent === msg) { el.textContent = ''; el.hidden = true; }
+      }, 2400);
+    }
   }
 
   function collectRuleOverrides() {
@@ -9700,7 +9647,7 @@
             '<span class="rerr"></span></label>';
         }).join('') + '</div>';
       } else {
-        html += '<p class="rc-hint">该规则没有可调阈值，只能启用或停用。</p>';
+        html += '<p class="rc-hint">该规则没有可调阈值，只能启用或停用</p>';
       }
       html += '<div class="rc-foot">' +
         '<span class="rc-defaults">' + esc(ruleDefaultsText(r)) + '</span>' +
@@ -9711,7 +9658,6 @@
     });
     host.innerHTML = html;
     refreshAllRuleCards();
-    setRuleButtonsDisabled(!admin || rulesSaving);
     if (!admin) setRulesState('需要管理员权限才能修改规则', true);
     maybeFocusRuleCard();
   }
@@ -9775,7 +9721,6 @@
     rulesSaving = true;
     rulesSaveQueued = false;
     setRulesState('正在保存…', false);
-    setRuleButtonsDisabled(true);
     api('api/rules', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -9786,7 +9731,6 @@
       if (state.alerts) state.alerts.rules = state.rules;
       if (state.settings) state.settings.rule_overrides = (res && res.rule_overrides) || overrides;
       renderRules(state.rules || FALLBACK_RULES);
-      setRuleButtonsDisabled(state.admin === false);
       nudgeSnapshot();
       if (rulesSaveQueued) {
         rulesSaveQueued = false;
@@ -9803,48 +9747,7 @@
       rulesSaving = false;
       rulesSaveQueued = false;
       if (err && err.status === 403) state.admin = false;
-      setRuleButtonsDisabled(state.admin === false);
       setRulesState((err && err.message) || '保存失败', true);
-    });
-  }
-
-  function resetRules() {
-    if (rulesSaving) return;
-    if (state.admin === false) { setRulesState('需要管理员权限才能修改规则', true); return; }
-    if (rulesSaveTimer) { clearTimeout(rulesSaveTimer); rulesSaveTimer = 0; }
-    openDialog({
-      title: '恢复默认告警规则',
-      html: '<p>将全部告警规则的阈值、持续时间、严重程度、提醒方式与启用状态恢复为默认值，当前自定义内容会被清除。</p>',
-      confirmLabel: '恢复默认',
-      danger: false,
-      onConfirm: function () {
-        rulesSaving = true;
-        rulesSaveQueued = false;
-        setRulesState('正在恢复默认…', false);
-        setRuleButtonsDisabled(true);
-        api('api/rules', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reset: true })
-        }).then(function (res) {
-          rulesSaving = false;
-          state.rulesDirty = false;
-          if (res && res.rules && res.rules.length) state.rules = res.rules;
-          if (state.alerts) state.alerts.rules = state.rules;
-          if (state.settings) state.settings.rule_overrides = {};
-          renderRules(state.rules || FALLBACK_RULES);
-          renderRuleEditor(true);
-          setRulesState('已恢复默认规则', false);
-          showFlash('告警规则已恢复默认');
-          nudgeSnapshot();
-        }).catch(function (err) {
-          rulesSaving = false;
-          rulesSaveQueued = false;
-          if (err && err.status === 403) state.admin = false;
-          setRuleButtonsDisabled(state.admin === false);
-          setRulesState((err && err.message) || '恢复默认失败', true);
-        });
-      }
     });
   }
 
@@ -11746,7 +11649,291 @@
     });
   }
 
-  // ---------- 概览：「系统结论」弹框（首屏结论收进弹框，首页优先展示图表） ----------
+  // ---------- 概览：「系统结论」弹框与首屏答案层（首屏结论收进弹框，首页优先展示图表） ----------
+
+  // ---------- 首屏答案层（服务端 judgment 单一真源，前端只渲染） ----------
+
+  function answerDescBits(it) {
+    var bits = [];
+    if (it.detail) bits.push(it.detail);
+    if (it.peak != null && it.threshold != null) {
+      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit) + ' / 阈值 ' + fmtRuleVal(it.threshold, it.unit));
+    } else if (it.peak != null) {
+      bits.push('峰值 ' + fmtRuleVal(it.peak, it.unit));
+    }
+    if (it.duration_seconds) bits.push('持续 ' + fmtDurationShort(it.duration_seconds));
+    if (it.disposition === 'watching') bits.push('长期关注');
+    if (it.snoozed || it.disposition === 'snoozed') bits.push('稍后提醒中');
+    return bits;
+  }
+  function answerItemTitle(it) {
+    var name = it.rule_name || it.title || '告警';
+    return name + (it.subject ? ' · ' + it.subject : '');
+  }
+  function answerItemHtml(it, isWatch) {
+    var soul = '';
+    if (it.source === 'service' && it.id) soul = ' data-answer-svc="' + esc(it.id) + '"';
+    else if (it.id != null) soul = ' data-entity="' + esc(ent('alert', it.id)) + '"';
+    var bits = answerDescBits(it);
+    var act = '';
+    if (it.source === 'service' && it.id) {
+      var locked = state.admin === false;
+      act = '<button type="button" class="ans-item-act ans-item-ign" data-service-ignore="' + esc(String(it.id)) + '"' +
+        (locked ? ' disabled title="仅管理员可以忽略失败服务"'
+          : ' title="不再在系统结论与值得关注中显示（可在设置 → 通用中恢复）"') +
+        ' aria-label="忽略系统服务异常：' + esc(answerItemTitle(it)) + '">忽略</button>';
+    } else if (!isWatch) {
+      var page = it.page || 'alerts';
+      var tab = it.source === 'service' ? ' data-answer-tab="services"' : '';
+      act = '<button type="button" class="ans-item-act" data-answer-go="' + esc(page) + '"' + tab +
+        ' aria-label="' + esc((it.action_label || '查看') + '：' + answerItemTitle(it)) + '">' +
+        esc(it.action_label || '查看') + ' →</button>';
+    }
+    return '<div class="ans-item' + (isWatch ? ' is-watch' : '') + '" role="button" tabindex="0"' + soul + '>' +
+      sevDot(it.severity) +
+      '<span class="ans-item-main"><span class="ans-item-title">' + esc(answerItemTitle(it)) + '</span>' +
+      (bits.length ? '<span class="ans-item-desc">' + esc(bits.join(' · ')) + '</span>' : '') +
+      '</span>' + act + '</div>';
+  }
+  function answerReasonRow(it) {
+    var fact = [];
+    if (it.detail) fact.push(esc(it.detail));
+    if (it.peak != null && it.threshold != null) {
+      fact.push('峰值 ' + esc(fmtRuleVal(it.peak, it.unit)) + ' / 阈值 ' + esc(fmtRuleVal(it.threshold, it.unit)));
+    }
+    if (it.duration_seconds) fact.push('持续 ' + esc(fmtDurationShort(it.duration_seconds)));
+    if (it.disposition === 'snoozed') fact.push('稍后提醒中');
+    if (it.record_only) fact.push('仅记录');
+    return '<div class="ans-reason">' + sevDot(it.severity) +
+      '<b>' + esc(it.rule_name || '告警') + '</b>' +
+      (it.subject ? '<span class="ar-sep">·</span><span>' + esc(it.subject) + '</span>' : '') +
+      (fact.length ? '<span class="ar-fact">' + fact.join(' · ') + '</span>' : '') + '</div>';
+  }
+  function answerRecentRow(ev, now) {
+    var type = ev.type || '';
+    var title = ev.title || ev.type_label || '变化';
+    var time = ev.created_at ? timeAgo(ev.created_at, now) : '';
+    var cls = 'ans-recent-row';
+    var inner = '<span class="ar-type">' + esc(ev.type_label || '变化') + '</span>' +
+      '<span class="ar-title">' + esc(title) + '</span>' +
+      '<span class="ar-time">' + esc(time) + '</span>';
+    if (type.indexOf('alert_') === 0 && ev.source_id != null && ev.source_id !== '') {
+      return '<button type="button" class="' + cls + '" data-entity="' + esc(ent('alert', ev.source_id)) + '">' + inner + '</button>';
+    }
+    if (type.indexOf('array_') === 0) {
+      return '<button type="button" class="' + cls + '" data-answer-go="storage" data-answer-anchor="storagePools">' + inner + '</button>';
+    }
+    return '<div class="' + cls + '">' + inner + '</div>';
+  }
+
+  function updateStatusButton(j) {
+    var btn = byId('ovStatBtn');
+    if (!btn) return;
+    var lvl = (j && j.level) || '';
+    if (btn.dataset.level !== lvl) btn.dataset.level = lvl;
+    var label = (j && j.label) || '';
+    var txt = byId('ovStatTxt');
+    var labelTxt = label || '系统结论';
+    if (txt && txt.textContent !== labelTxt) { if (txt) txt.textContent = label || '系统结论'; }
+    var tip = label ? ('系统结论：' + label) : '系统结论';
+    if (btn.title !== tip) btn.title = tip;
+    setAttrIf(btn, 'aria-label', tip + '（打开查看依据与一键体检）');
+  }
+
+  function answerMetaHtml(now, j) {
+    var metaBits = [];
+    metaBits.push(state.ovLastView
+      ? ('上次查看 ' + timeAgo(state.ovLastView / 1000, now))
+      : '首次查看');
+    var mon = Number(j.monitored_seconds) || 0;
+    if (j.first_sample_ts) {
+      metaBits.push('已监测 ' + fmtUptimeLong(mon));
+      if (mon < 86400) {
+        metaBits.push('历史仍在积累（还需约 ' + fmtUptimeLong(Math.max(0, 86400 - mon)) + '）');
+      }
+    }
+    if (j.uptime != null) metaBits.push('本次开机 ' + fmtUptimeLong(j.uptime));
+    return metaBits.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+  }
+
+  // 答案层盲区胶囊（只列相关项）
+  function renderAnswerBlind(j, blindEl) {
+    if (!blindEl) return;
+    var spots = j.blind_spots || [];
+    if (spots.length) {
+      var blindHtml = '<b>暂无法读取</b>' + spots.map(function (b) {
+        return '<span class="ab-item" title="' + esc(b.reason || '') + '">' + esc(b.label || b.key) + '</span>';
+      }).join('');
+      if (blindEl._ansBlind !== blindHtml) {
+        blindEl.innerHTML = blindHtml;
+        blindEl._ansBlind = blindHtml;
+      }
+      setHidden(blindEl, false);
+    } else {
+      setHidden(blindEl, true);
+    }
+  }
+
+  // 答案层「需要你做什么 / 留意」列表：列表最多 3 / 5 条，标题与「另有 N 项」按真实总数
+  function renderAnswerLists(j, todo, todoWrap, todoEl, watchWrap, watchEl) {
+    var todoTotal = Number(j.pending_count);
+    if (!(todoTotal >= 0) || todoTotal < todo.length) todoTotal = todo.length;
+    var todoCountEl = byId('answerTodoCount');
+    if (todoCountEl) setTextEl(todoCountEl, todoTotal ? todoTotal + ' 项' : '');
+    if (todoWrap && todoEl) {
+      var todoMore = Math.max(0, todoTotal - Math.min(todo.length, 3));
+      if (todo.length || todoTotal) {
+        var todoHtml = todo.slice(0, 3).map(function (it) { return answerItemHtml(it, false); }).join('');
+        if (todoMore > 0) {
+          todoHtml += '<button type="button" class="ans-more-link" data-answer-go="alerts">另有 ' +
+            todoMore + ' 项，查看全部告警</button>';
+        }
+        if (todoEl._ansHtml !== todoHtml) {
+          todoEl.innerHTML = todoHtml;
+          todoEl._ansHtml = todoHtml;
+        }
+        setHidden(todoWrap, false);
+      } else {
+        setHidden(todoWrap, true);
+      }
+    }
+    var seenKey = {};
+    todo.forEach(function (it) { if (it && it.key) seenKey[it.key] = true; });
+    var watchAll = (j.watch || []).filter(function (it) {
+      return it && !seenKey[it.key];
+    });
+    var watch = watchAll.slice(0, 5);
+    var watchTotal = Number(j.watch_count);
+    if (!(watchTotal >= 0) || watchTotal < watch.length) watchTotal = watch.length;
+    var watchCountEl = byId('answerWatchCount');
+    if (watchCountEl) setTextEl(watchCountEl, watchTotal ? watchTotal + ' 项' : '');
+    if (watchWrap && watchEl) {
+      var watchMore = Math.max(0, watchTotal - watch.length);
+      if (watch.length || watchMore > 0) {
+        var watchHtml = watch.map(function (it) { return answerItemHtml(it, true); }).join('');
+        if (watchMore > 0) {
+          watchHtml += '<button type="button" class="ans-more-link" data-answer-go="alerts">另有 ' +
+            watchMore + ' 项，查看全部告警</button>';
+        }
+        if (watchEl._ansHtml !== watchHtml) {
+          watchEl.innerHTML = watchHtml;
+          watchEl._ansHtml = watchHtml;
+        }
+        setHidden(watchWrap, false);
+      } else {
+        setHidden(watchWrap, true);
+      }
+    }
+  }
+
+  function renderAnswer(ctx) {
+    var panel = byId('answerPanel');
+    if (!panel) return;
+    var j = ctx.judgment;
+    var labelEl = byId('answerLabel');
+    var stmtEl = byId('answerStmt');
+    var metaEl = byId('answerMeta');
+    var reasonsEl = byId('answerReasons');
+    var blindEl = byId('answerBlind');
+    var todoWrap = byId('answerTodoWrap');
+    var todoEl = byId('answerTodo');
+    var watchWrap = byId('answerWatchWrap');
+    var watchEl = byId('answerWatch');
+    var recentWrap = byId('answerRecentWrap');
+    var recentEl = byId('answerRecent');
+    var footEl = byId('answerFoot');
+    var reasonsBtn = byId('answerReasonsBtn');
+    if (!j) {
+      if (panel.dataset.level !== '') panel.dataset.level = '';
+      if (labelEl) setTextEl(labelEl, '正在读取本机数据…');
+      if (stmtEl) setTextEl(stmtEl, '—');
+      if (metaEl) setTextEl(metaEl, '');
+      if (reasonsBtn) setHidden(reasonsBtn, true);
+      if (blindEl) setHidden(blindEl, true);
+      if (todoWrap) setHidden(todoWrap, true);
+      if (watchWrap) setHidden(watchWrap, true);
+      if (recentWrap) setHidden(recentWrap, true);
+      if (footEl) setHidden(footEl, true);
+      updateStatusButton(null);
+      return;
+    }
+    var now = ctx.snap.ts || Math.floor(Date.now() / 1000);
+    var level = j.level || 'ok';
+    var prevLevel = panel.dataset.level || '';
+    if (prevLevel !== level) panel.dataset.level = level;
+    // 仅级别变化时让读屏播报：同一级别内的计数刷新不打断用户
+    if (labelEl) {
+      if (prevLevel && prevLevel !== level) {
+        labelEl.setAttribute('aria-live', 'polite');
+        setTimeout(function () {
+          if (labelEl && panel.dataset.level === level) labelEl.setAttribute('aria-live', 'off');
+        }, 1200);
+      } else if (prevLevel === level && labelEl.getAttribute('aria-live') !== 'off') {
+        labelEl.setAttribute('aria-live', 'off');
+      }
+      if (labelEl.textContent !== String(j.label || '—')) labelEl.textContent = String(j.label || '—');
+    }
+    if (stmtEl) {
+      var stmt = j.statement || '—';
+      if (stmtEl.textContent !== stmt) stmtEl.textContent = stmt;
+    }
+    // 时间锚点：上次查看 + 已监测 + 本次开机 + 首启 24h 历史积累
+    if (metaEl) {
+      var metaHtml = answerMetaHtml(now, j);
+      if (metaEl._ansMeta !== metaHtml) {
+        metaEl.innerHTML = metaHtml;
+        metaEl._ansMeta = metaHtml;
+      }
+    }
+    // 依据
+    var reasons = j.reasons || [];
+    if (reasonsBtn) {
+      setHidden(reasonsBtn, !reasons.length);
+      var exp = state.answerOpen && reasons.length ? 'true' : 'false';
+      if (reasonsBtn.getAttribute('aria-expanded') !== exp) {
+        reasonsBtn.setAttribute('aria-expanded', state.answerOpen && reasons.length ? 'true' : 'false');
+      }
+    }
+    if (reasonsEl) {
+      if (reasons.length && state.answerOpen) {
+        var reasonHtml = reasons.map(answerReasonRow).join('') +
+          '<div class="ans-reason-meta">来自 ' + esc(currentRules().length) + ' 条内置规则的实时判断；' +
+          '“需要处理”与铃铛计数同源。状态级别只在正常 / 留意 / 需要处理之间变化时播报。</div>';
+        if (reasonsEl._ansHtml !== reasonHtml) {
+          reasonsEl.innerHTML = reasonHtml;
+          reasonsEl._ansHtml = reasonHtml;
+        }
+        setHidden(reasonsEl, false);
+      } else {
+        setHidden(reasonsEl, true);
+      }
+    }
+    // 盲区（只列相关项）
+    renderAnswerBlind(j, blindEl);
+    // 需要你做什么 / 留意（列表条数有上限，标题与提示按真实总数）
+    var todo = j.todo || [];
+    renderAnswerLists(j, todo, todoWrap, todoEl, watchWrap, watchEl);
+    // 最近变化（≤5）
+    var recent = j.recent_changes || [];
+    if (recentWrap && recentEl) {
+      var recentHtml = recent.length
+        ? recent.slice(0, 5).map(function (ev) { return answerRecentRow(ev, now); }).join('')
+        : '<div class="ans-empty">近期没有记录到变化（告警触发 / 升级 / 恢复、系统重启、阵列状态变化与容器事件会出现在这里）。</div>';
+      if (recentEl._ansHtml !== recentHtml) {
+        recentEl.innerHTML = recentHtml;
+        recentEl._ansHtml = recentHtml;
+      }
+      setHidden(recentWrap, false);
+    }
+    // 底部「查看全部告警」入口（原「值得关注」面板的查看全部入口并入答案层）
+    if (footEl) {
+      var allTotal = Number((ctx.summary && ctx.summary.total) || 0);
+      setText('answerAllTxt', '查看全部告警' + (allTotal > 0 ? '（' + allTotal + ' 条）' : ''));
+      setHidden(footEl, false);
+    }
+    updateStatusButton(j);
+  }
+
 
   function openConclModal() {
     conclEl = conclEl || byId('conclModal');
@@ -11891,13 +12078,23 @@
     }).join('') + '</div>';
     html += '<div class="hm-cols">';
     var todo = h.todo || [];
-    html += '<div class="hm-col"><h3>需要处理 <span>' + todo.length + '</span></h3>' +
+    var todoTotal = h.pending_count != null ? Number(h.pending_count) || 0 : todo.length;
+    if (todoTotal < todo.length) todoTotal = todo.length;
+    var todoMore = Math.max(0, todoTotal - todo.length);
+    html += '<div class="hm-col"><h3>需要处理 <span>' + todoTotal + '</span></h3>' +
       (todo.length ? todo.map(function (it) { return healthItemHtml(it, false); }).join('')
-        : '<div class="hm-empty">暂时没有需要立刻处理的事项。</div>') + '</div>';
+        : '<div class="hm-empty">暂时没有需要立刻处理的事项。</div>') +
+      (todoMore > 0 ? '<button type="button" class="hm-more" data-health-go="alerts">另有 ' + todoMore +
+        ' 项，查看全部告警</button>' : '') + '</div>';
     var watch = h.watch || [];
-    html += '<div class="hm-col"><h3>需留意 <span>' + watch.length + '</span></h3>' +
+    var watchTotal = h.watch_count != null ? Number(h.watch_count) || 0 : watch.length;
+    if (watchTotal < watch.length) watchTotal = watch.length;
+    var watchMore = Math.max(0, watchTotal - watch.length);
+    html += '<div class="hm-col"><h3>需留意 <span>' + watchTotal + '</span></h3>' +
       (watch.length ? watch.map(function (it) { return healthItemHtml(it, true); }).join('')
-        : '<div class="hm-empty">没有需要持续留意的项目。</div>') + '</div>';
+        : '<div class="hm-empty">没有需要持续留意的项目。</div>') +
+      (watchMore > 0 ? '<button type="button" class="hm-more" data-health-go="alerts">另有 ' + watchMore +
+        ' 项，查看全部告警</button>' : '') + '</div>';
     html += '</div>';
     var blind = h.blind_spots || [];
     if (blind.length) {
@@ -11929,6 +12126,9 @@
     { key: 'net', label: '流量', unit: 'bytes', color: 'var(--net)' },
     { key: 'disk', label: '磁盘', unit: 'bytes', color: 'var(--disk)' }
   ];
+
+  var replayFailAt = 0;
+  var profileFailAt = 0;
 
   function basHm(ts) {
     if (ts == null || isNaN(ts)) return '';
@@ -11973,40 +12173,117 @@
     return range + '：负载走势与系统事件';
   }
 
+  // 回看工具条（时间段 / 指标）常驻在 #baselineBody 之外，
+  // 数据刷新与切换只在原内容上异步替换，不重建控件、不先清空成加载占位
+  function syncBaselineControls() {
+    var bar = byId('baselineBar');
+    if (!bar) return;
+    var isProfile = state.baselineTab === 'profile';
+    var periods = byId('baselinePeriods');
+    var metrics = byId('baselineMetrics');
+    setHidden(periods, isProfile);
+    setHidden(metrics, !isProfile);
+    if (periods) {
+      var pOn = null;
+      $$('[data-replay-period]', periods).forEach(function (b) {
+        var on = b.dataset.replayPeriod === (state.replayPeriod || '24h');
+        if (on) pOn = b;
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        var pressed = on ? 'true' : 'false';
+        if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+      });
+      if (baselinePeriodLens && pOn) baselinePeriodLens.set(pOn, false);
+    }
+    if (metrics) {
+      var mOn = null;
+      var metricKey = state.baselineMetric || 'cpu';
+      $$('[data-baseline-metric]', metrics).forEach(function (b) {
+        var on = b.dataset.baselineMetric === metricKey;
+        if (on) mOn = b;
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        var pressed = on ? 'true' : 'false';
+        if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+      });
+      if (metrics.dataset.active !== metricKey) metrics.dataset.active = metricKey;
+      if (baselineMetricLens && mOn) baselineMetricLens.set(mOn, false);
+    }
+    // 页签刚由隐藏切换为显示时按钮还没有几何，下一帧按实际宽度重放指示块
+    if (periods || metrics) {
+      requestAnimationFrame(function () {
+        if (baselinePeriodLens) baselinePeriodLens.refresh();
+        if (baselineMetricLens) baselineMetricLens.refresh();
+      });
+    }
+    var loading = isProfile ? !!state.profileLoading : !!state.replayLoading;
+    var err = (isProfile ? state.profileError : state.replayError) || '';
+    var hasData = isProfile ? !!state.profile : !!state.replay;
+    var status = byId('baselineStatus');
+    var retry = byId('baselineRetry');
+    var statusTxt = '';
+    if (loading && hasData) statusTxt = '正在读取…';
+    else if (err && hasData) statusTxt = '更新失败：' + err;
+    if (status) {
+      if (status.textContent !== statusTxt) status.textContent = statusTxt;
+      setHidden(status, !statusTxt);
+    }
+    if (retry) setHidden(retry, !(err && hasData));
+    var body = byId('baselineBody');
+    if (body) body.classList.toggle('is-updating', !!(loading && hasData));
+  }
+
   function ensureBaselineData(force) {
     if (state.currentPage !== 'overview') return;
     var now = Date.now();
     if (state.baselineTab === 'replay') {
+      if (!force && state.replayError && (now - replayFailAt) < 30000) return;
       if (force || !state.replay || state.replay.period !== state.replayPeriod ||
           (now - state.replayAt) > 60000) {
         loadReplay(state.replayPeriod, force);
       }
-    } else if (force || !state.profile || (now - state.profileAt) > 120000) {
-      loadProfile(force);
+    } else {
+      if (!force && state.profileError && (now - profileFailAt) < 30000) return;
+      if (force || !state.profile || (now - state.profileAt) > 120000) {
+        loadProfile(force);
+      }
     }
   }
 
   function loadReplay(period, force) {
     period = period || state.replayPeriod || '24h';
-    if (!force && state.replay && state.replay.period === period && (Date.now() - state.replayAt) < 60000) {
-      renderBaseline();
+    var hit = state.replayCache[period];
+    if (!force && hit && (Date.now() - hit.at) < 60000) {
+      if (state.replay !== hit.res || state.replayAt !== hit.at) {
+        state.replay = hit.res;
+        state.replayAt = hit.at;
+        state.replayError = '';
+        renderBaseline();
+      }
+      syncBaselineControls();
       return;
     }
-    if (!force && state.replayLoading) return;
+    if (!force && state.replayLoading && state.replayPending === period) return;
     state.replayLoading = true;
+    state.replayPending = period;
     state.replayError = '';
+    syncBaselineControls();
     var token = ++replayToken;
     api('api/replay?period=' + encodeURIComponent(period)).then(function (res) {
       if (token !== replayToken) return;
+      var at = Date.now();
       state.replayLoading = false;
+      state.replayPending = '';
+      state.replayCache[period] = { res: res, at: at };
       state.replay = res;
-      state.replayAt = Date.now();
+      state.replayAt = at;
       state.replayError = '';
+      replayFailAt = 0;
       renderBaseline();
     }).catch(function (err) {
       if (token !== replayToken) return;
       state.replayLoading = false;
+      state.replayPending = '';
       state.replayError = (err && err.message) || '请求失败';
+      replayFailAt = Date.now();
       renderBaseline();
     });
   }
@@ -12019,6 +12296,7 @@
     if (!force && state.profileLoading) return;
     state.profileLoading = true;
     state.profileError = '';
+    syncBaselineControls();
     var token = ++profileToken;
     api('api/profile').then(function (res) {
       if (token !== profileToken) return;
@@ -12026,11 +12304,13 @@
       state.profile = res;
       state.profileAt = Date.now();
       state.profileError = '';
+      profileFailAt = 0;
       renderBaseline();
     }).catch(function (err) {
       if (token !== profileToken) return;
       state.profileLoading = false;
       state.profileError = (err && err.message) || '请求失败';
+      profileFailAt = Date.now();
       renderBaseline();
     });
   }
@@ -12039,6 +12319,26 @@
     state.baselineTab = tab === 'profile' ? 'profile' : 'replay';
     renderBaseline();
     ensureBaselineData(false);
+  }
+
+  function setReplayPeriod(period) {
+    if (!period || period === state.replayPeriod) return;
+    state.replayPeriod = period;
+    state.replayShowAll = false;
+    state.replayError = '';
+    var hit = state.replayCache[period];
+    if (hit) {
+      state.replay = hit.res;
+      state.replayAt = hit.at;
+    }
+    renderBaseline();
+    loadReplay(period, false);
+  }
+
+  function setBaselineMetric(metric) {
+    if (!metric || metric === state.baselineMetric) return;
+    state.baselineMetric = metric;
+    renderBaseline();
   }
 
   // ---------- 事件回放：结论 + 时间轴 + 指标条 + 可点事件 ----------
@@ -12267,30 +12567,21 @@
   }
 
   function baselineReplayHtml() {
-    var periods = [['last_night', '夜间'], ['today', '今天'], ['24h', '过去 24 小时'], ['7d', '过去 7 天']];
-    var cur = state.replayPeriod || '24h';
     var r = state.replay;
-    var html = '<div class="bas-bar">' +
-      '<div class="rseg bas-periods" role="group" aria-label="回放时间段">' +
-      periods.map(function (p) {
-        var on = p[0] === cur;
-        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-replay-period="' + p[0] +
-          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
-      }).join('') + '</div></div>';
     if (state.replayError && !r) {
-      return html + '<div class="data-err"><span>读取失败：' + esc(state.replayError) + '</span>' +
+      return '<div class="data-err"><span>读取失败：' + esc(state.replayError) + '</span>' +
         '<button type="button" class="sbtn" data-replay-retry="1">重新读取</button></div>';
     }
-    if (!r) return html + '<div class="gh-empty">正在加载历史回放…</div>';
+    if (!r) return '<div class="gh-empty">正在加载历史回放…</div>';
     var span = Math.max(1, Number(r.end) - Number(r.start));
     var evs = r.events || [];
     var hasData = !!(r.stats && r.stats.available) || !!(r.timeline && r.timeline.length) || evs.length > 0;
     // 这段时间什么都没有时只给一个空态，不再叠一个「结论 —」和重复的说明
     if (!hasData) {
-      return html + '<div class="bas-empty">这段时间还没有历史采样与事件记录；机器再运行一段时间后，' +
+      return '<div class="bas-empty">这段时间还没有历史采样与事件记录；机器再运行一段时间后，' +
         '这里会显示当时的负载曲线与发生过的系统事件。</div>';
     }
-    html += baselineVerdictHtml(r);
+    var html = baselineVerdictHtml(r);
     html += baselineTimelineHtml(r);
     html += '<div class="bas-sec-head"><b>这段时间的汇总</b><span>整段平均 · 最高 · 总量</span></div>';
     html += baselineMetricStrip(r.stats || {});
@@ -12559,12 +12850,6 @@
     var metricKey = state.baselineMetric || 'cpu';
     var metric = BASELINE_METRICS[0];
     BASELINE_METRICS.forEach(function (m) { if (m.key === metricKey) metric = m; });
-    html += '<div class="rseg bas-metrics" role="group" aria-label="指标选择">' +
-      BASELINE_METRICS.map(function (m) {
-        var on = m.key === metricKey;
-        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-baseline-metric="' + m.key +
-          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '" style="--nc:' + m.color + '">' + esc(m.label) + '</button>';
-      }).join('') + '</div>';
     var hasHourly = (p.hourly || []).some(function (h) { return h[metric.key] && h[metric.key].med != null; });
     var colorVar = ' style="--bas-c:' + metric.color + '"';
     html += '<div class="bas-pgrid">';
@@ -12677,6 +12962,7 @@
   function renderBaseline() {
     var body = byId('baselineBody');
     if (!body) return;
+    syncBaselineControls();
     var sub = byId('baselineSub');
     if (sub) setTextEl(sub, baselineStateTitle());
     // 数据 / 视图未变时不重算整块 HTML（轮询每 2 秒都会走到这里）
@@ -12723,7 +13009,7 @@
     return {
       refresh_interval: 2,
       collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
-      watchlist: [], aliases: {}
+      watchlist: [], aliases: {}, ignored_services: []
     };
   }
 
@@ -12737,6 +13023,87 @@
         '<span class="dd-check" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>' +
         '</button>';
     }).join('') + '</div>';
+  }
+
+  var WATCH_KIND_LABELS = { disk: '磁盘', container: '容器', service: '服务', process: '进程' };
+
+  function watchAliasDisplayName(kind, id) {
+    var name = entityCurrentName(kind, id);
+    if (kind === 'process' && (!name || name === id)) return 'PID ' + id;
+    return name || id;
+  }
+
+  function renderWatchAliasBox() {
+    var host = byId('watchAliasBox');
+    if (!host) return;
+    var s = currentSettings();
+    var watch = (s && s.watchlist) || [];
+    var aliasMap = (s && s.aliases) || {};
+    var keys = [];
+    function addKey(k) { if (k && keys.indexOf(k) === -1) keys.push(k); }
+    watch.forEach(addKey);
+    Object.keys(aliasMap).forEach(function (k) { if (aliasMap[k]) addKey(k); });
+    var locked = state.admin === false;
+    var lockAttr = locked ? ' disabled title="仅管理员可以修改关注与别名"' : '';
+    var html = '';
+    if (!keys.length) {
+      html = '<div class="wal-empty">暂无关注对象与别名，可在容器、服务、磁盘或进程详情抽屉中设置</div>';
+    } else {
+      html = '<div class="wlist">' + keys.map(function (key) {
+        var p = parseEntityKey(key);
+        var kind = p ? p.kind : '';
+        var id = p ? p.id : key;
+        var kindLabel = WATCH_KIND_LABELS[kind] || kind || '对象';
+        var alias = aliasMap[key] || '';
+        var watched = watch.indexOf(key) !== -1;
+        var curName = watchAliasDisplayName(kind, id);
+        var title = alias || curName;
+        var subBits = [kindLabel];
+        if (alias && curName && curName !== alias) subBits.push('原名 ' + curName);
+        var tags = (watched ? '<span class="tag is-watch">关注</span>' : '') +
+          (alias ? '<span class="tag">别名</span>' : '');
+        var acts = '<button type="button" class="sbtn" data-alias-edit="' + esc(key) + '"' + lockAttr + '>' +
+          (alias ? '修改别名' : '设置别名') + '</button>';
+        if (alias) {
+          acts += '<button type="button" class="sbtn" data-alias-clear="' + esc(key) + '"' + lockAttr + '>清除别名</button>';
+        }
+        acts += '<button type="button" class="sbtn" data-watch-toggle="' + esc(key) + '"' + lockAttr + '>' +
+          (watched ? '取消关注' : '关注') + '</button>';
+        return '<div class="wal-row">' +
+          '<div class="wal-main"><b>' + esc(title) + '<span class="wal-tags">' + tags + '</span></b>' +
+          '<span>' + esc(subBits.join(' · ')) + '</span></div>' +
+          '<div class="wal-acts">' + acts + '</div></div>';
+      }).join('') + '</div>';
+    }
+    if (host._html !== html) {
+      host._html = html;
+      host.innerHTML = html;
+    }
+  }
+
+  function renderIgnoredSvcBox() {
+    var host = byId('ignoredSvcBox');
+    if (!host) return;
+    var s = currentSettings();
+    var list = (s && s.ignored_services) || [];
+    var locked = state.admin === false;
+    var lockAttr = locked ? ' disabled title="仅管理员可以恢复失败服务显示"' : '';
+    var html;
+    if (!list.length) {
+      html = '<div class="wal-empty">暂无已忽略的失败服务，可在系统结论或概览「值得关注」中忽略失败服务</div>';
+    } else {
+      html = '<div class="wlist">' + list.map(function (unit) {
+        return '<div class="wal-row">' +
+          '<div class="wal-main"><b>' + esc(unit) + '<span class="wal-tags"><span class="tag">已忽略</span></span></b>' +
+          '<span>系统服务 · 不再出现在系统结论与概览「值得关注」中，服务页仍显示真实状态</span></div>' +
+          '<div class="wal-acts"><button type="button" class="sbtn" data-service-ignore="' + esc(unit) + '"' +
+          lockAttr + '>恢复显示</button></div></div>';
+      }).join('') + '</div>';
+    }
+    if (host._html !== html) {
+      host._html = html;
+      host.innerHTML = html;
+    }
   }
 
   function renderSettingsState() {
@@ -12787,6 +13154,8 @@
       });
     }
     renderRuleEditor();
+    renderWatchAliasBox();
+    renderIgnoredSvcBox();
     if (state.settingsPane === 'notify' && state.notify) renderNotify();
   }
 
@@ -12874,8 +13243,9 @@
         '<div class="dsum-file"><span>运行日志（' + Number(totals.log_files || 0) + ' 个文件）</span><b>' +
           esc(fmtBytes(totals.log_bytes || 0)) + '</b></div>' +
       '</div>' +
-      '<p class="dsum-sub">主库 ' + esc(fmtBytes(totals.db_bytes || 0)) + ' · WAL ' +
-        esc(fmtBytes(totals.wal_bytes || 0)) + ' · 只统计应用自己的数据库与日志，不含 NAS 上的其它数据。</p>' +
+      '<p class="dsum-sub ssline"><span>主库 ' + esc(fmtBytes(totals.db_bytes || 0)) + ' · WAL ' +
+        esc(fmtBytes(totals.wal_bytes || 0)) + '</span>' +
+        '<span>只统计应用自己的数据库与日志，不含 NAS 上的其它数据</span></p>' +
       '</div>';
     (ds.groups || []).forEach(function (g) {
       var sum = fmtRowCount(g.rows) + ' 条';
@@ -12898,9 +13268,10 @@
       html += '</div>';
     });
     if (ds.dbstat === false) {
-      html += '<p class="datanote">当前运行环境不支持按表统计大小，因此只显示条数与时间跨度，不估算。</p>';
+      html += '<p class="datanote">当前运行环境不支持按表统计大小，因此只显示条数与时间跨度，不估算</p>';
     } else {
-      html += '<p class="datanote">表大小按 SQLite 页统计（含索引），与数据库文件总大小略有差异；条数为当前保留期内记录。</p>';
+      html += '<p class="datanote ssline"><span>表大小按 SQLite 页统计（含索引），与数据库文件总大小略有差异</span>' +
+        '<span>条数为当前保留期内记录</span></p>';
     }
     if (host._html !== html) {
       host._html = html;
@@ -12917,7 +13288,7 @@
       if (!ev) return '';
       var note = '当前有 ' + fmtRowCount(ev.rows) + ' 条告警记录';
       if (g && g.bytes != null) note += '（分类合计 ' + fmtBytes(g.bytes) + '）';
-      return note + '。';
+      return note;
     }
     if (scope === 'history') {
       var gh = dataStatsGroup('history');
@@ -12928,25 +13299,25 @@
       });
       var note2 = '当前有 ' + fmtRowCount(rows) + ' 条历史与聚合记录';
       if (gh.bytes != null) note2 += '（分类合计 ' + fmtBytes(gh.bytes) + '）';
-      return note2 + '。';
+      return note2;
     }
     if (scope === 'events') {
       var se = dataStatsTable('events', 'system_events');
       if (!se) return '';
-      return '当前有 ' + fmtRowCount(se.rows) + ' 条系统事件。';
+      return '当前有 ' + fmtRowCount(se.rows) + ' 条系统事件';
     }
     if (scope === 'notify') {
       var nl = dataStatsTable('notify', 'notify_log');
       var nj = dataStatsTable('notify', 'notify_jobs');
       if (!nl && !nj) return '';
       return '当前有 ' + fmtRowCount(nl ? nl.rows : 0) + ' 条通知发送记录与 ' +
-        fmtRowCount(nj ? nj.rows : 0) + ' 条通知任务。';
+        fmtRowCount(nj ? nj.rows : 0) + ' 条通知任务';
     }
     return '';
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.18');
+    setText('aboutVersion', ctx.snap.version || '0.6.22');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -13020,16 +13391,21 @@
   function openPermInfo() {
     openDialog({
       title: '权限说明：可读取项与需系统权限项',
-      html: '<p>Maibo 以普通应用账号运行，读取系统提供的信息，不申请 root 提权。</p>' +
+      html: '<p>Maibo 以普通应用账号运行，读取系统提供的信息，不申请 root 提权</p>' +
         '<ul>' +
-        '<li><b>硬盘 SMART（健康 / 寿命 / 通电时长 / 坏道计数）</b>：读取硬盘 SMART 需要系统级权限——SATA 的 ATA 透传与 NVMe 管理命令都被 Linux 内核限制为特权操作。Maibo 以普通应用账号运行，不申请 root，也不通过 sudo / setuid 提权，因此当前无法读取；存储页与磁盘详情里对应项显示「— · 需要系统权限」，不会猜测或补 0；温度来自系统温度传感器，读写与繁忙度来自系统磁盘统计，仍然可用。</li>' +
-        '<li><b>当前查看方式</b>：可在飞牛 fnOS 自带的存储管理中查看硬盘健康与通电信息（具体入口以你的系统版本为准）；本页继续显示阵列、成员状态、每块磁盘的读写、温度与繁忙度。</li>' +
-        '<li><b>关于授权</b>：飞牛应用规范要求长期服务以普通应用账号运行（root 服务不能上架应用中心），界面里也没有单独开启它的开关；Maibo 以普通应用账号运行、不提权。若平台以后提供可选的授权方式，会在本说明和存储页写明，并需要你确认后才会申请。</li>' +
-        '<li><b>应用磁盘读写</b>：通过系统分配的容器组查询容器引擎，存储页可显示运行中容器的读写速度；逐进程 / 逐服务的磁盘读写需要系统权限，本版本不读取，因此系统侧只给出「系统与其它进程（估算）」这一行（按磁盘总量减去容器合计），不能定位到具体服务。</li>' +
-        '<li><b>风扇转速</b>：飞牛 fnOS 把风扇转速放在平台内部管理，系统接口里没有；应用不读取平台内部管理接口，所以显示「—」。</li>' +
-        '<li><b>受影响的功能</b>：「硬盘健康」告警在 SMART 无法读取时不触发、不误报，其余监控不受影响。</li>' +
+        '<li><b>硬盘 SMART（健康 / 寿命 / 通电时长 / 坏道计数）</b>：读取硬盘 SMART 需要系统级权限，SATA 的 ATA 透传与 NVMe 管理命令都被系统内核限制为特权操作<br>' +
+        'Maibo 以普通应用账号运行，不申请 root，也不通过 sudo / setuid 提权，因此当前无法读取；存储页与磁盘详情里对应项显示「— · 需要系统权限」，不会猜测或补 0<br>' +
+        '温度来自系统温度传感器，读写与繁忙度来自系统磁盘统计，仍然可用</li>' +
+        '<li><b>当前查看方式</b>：可在飞牛 fnOS 自带的存储管理中查看硬盘健康与通电信息（具体入口以你的系统版本为准）<br>' +
+        '本页继续显示阵列、成员状态、每块磁盘的读写、温度与繁忙度</li>' +
+        '<li><b>关于授权</b>：飞牛应用规范要求长期服务以普通应用账号运行（root 服务不能上架应用中心），界面里也没有单独开启它的开关<br>' +
+        'Maibo 以普通应用账号运行、不提权；若平台以后提供可选的授权方式，会在本说明和存储页写明，并需要你确认后才会申请</li>' +
+        '<li><b>应用磁盘读写</b>：通过系统分配的容器组查询容器引擎，存储页可显示运行中容器的读写速度<br>' +
+        '逐进程 / 逐服务的磁盘读写需要系统权限，本版本不读取，因此系统侧只给出「系统与其它进程（估算）」这一行（按磁盘总量减去容器合计），不能定位到具体服务</li>' +
+        '<li><b>风扇转速</b>：飞牛 fnOS 把风扇转速放在平台内部管理，系统接口里没有；应用不读取平台内部管理接口，所以显示「—」</li>' +
+        '<li><b>受影响的功能</b>：「硬盘健康」告警在 SMART 无法读取时不触发、不误报，其余监控不受影响</li>' +
         '</ul>' +
-        '<p class="dl-note">不申请 root 权限的原因：飞牛应用规范要求长期服务以普通应用账号运行，长期以 root 运行的服务无法上架应用中心；提高权限也会扩大可读取范围。因此当前不申请提权，无法读取的项如实显示「—」。</p>',
+        '<p class="dl-note">不申请 root 权限的原因：飞牛应用规范要求长期服务以普通应用账号运行，长期以 root 运行的服务无法上架应用中心；提高权限也会扩大可读取范围<br>因此当前不申请提权，无法读取的项如实显示「—」</p>',
       confirmLabel: '关闭',
       cancelLabel: null,
       onConfirm: null
@@ -13039,37 +13415,37 @@
   var CLEAR_CONFIRM = {
     alerts: {
       title: '清空告警记录', confirm: '清空告警记录', danger: true,
-      html: '<p>将删除本机全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒。</p>' +
-        '<p>不影响历史采样与实时读数；执行后无法恢复。</p>'
+      html: '<p>将删除本机全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒</p>' +
+        '<p>不影响历史采样与实时读数；执行后无法恢复</p>'
     },
     history: {
       title: '清空历史采样', confirm: '清空历史采样', danger: true,
-      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史、进程历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零，进程历史曲线从头开始。</p>' +
-        '<p>实时读数不受影响；执行后无法恢复。</p>'
+      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史、进程历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零，进程历史曲线从头开始</p>' +
+        '<p>实时读数不受影响；执行后无法恢复</p>'
     },
     events: {
       title: '清空系统事件', confirm: '清空系统事件', danger: true,
-      html: '<p>将删除告警触发 / 恢复、系统重启与阵列状态变化的事件记录，「最近变化」会一并清空。</p>' +
-        '<p>不影响告警记录与历史采样；执行后无法恢复。</p>'
+      html: '<p>将删除告警触发 / 升级 / 恢复、系统重启、阵列状态变化与容器事件（启动 / 停止 / 重启 / 内存耗尽 / 健康状态变化）的记录，「最近变化」会一并清空</p>' +
+        '<p>不影响告警记录与历史采样；执行后无法恢复</p>'
     },
     notify: {
       title: '清空通知记录', confirm: '清空通知记录', danger: true,
-      html: '<p>将删除本机全部通知发送记录与待发送 / 已完成的通知任务（待发送任务被删除后不会再推送）。</p>' +
-        '<p>不影响告警记录、系统事件与已保存的渠道设置；执行后无法恢复。</p>'
+      html: '<p>将删除本机全部通知发送记录与待发送 / 已完成的通知任务（待发送任务被删除后不会再推送）</p>' +
+        '<p>不影响告警记录、系统事件与已保存的渠道设置；执行后无法恢复</p>'
     },
     reads: {
       title: '全部标为未读', confirm: '标为未读', danger: false,
-      html: '<p>让通知中心与告警记录重新显示为未读状态，便于再次查看。</p>'
+      html: '<p>让通知中心与告警记录重新显示为未读状态，便于再次查看</p>'
     },
     local: {
       title: '重置本机显示偏好', confirm: '重置偏好', danger: false,
-      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载。</p>' +
-        '<p>不影响服务端设置、告警记录与历史采样。</p>'
+      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
+        '<p>不影响服务端设置、告警记录与历史采样</p>'
     },
     defaults: {
       title: '恢复默认设置', confirm: '恢复默认', danger: false,
-      html: '<p>刷新频率恢复为每 2 秒，提醒模式回到安静，采集项全部开启，关注列表与别名清空，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值。</p>' +
-        '<p>告警记录与历史采样不会被删除。</p>'
+      html: '<p>刷新频率恢复为每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭），关注列表与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值</p>' +
+        '<p>告警记录与历史采样不会被删除</p>'
     }
   };
 
@@ -13116,6 +13492,27 @@
     }
   }
 
+  // 清理告警 / 系统事件 / 历史采样后，回看（与时段规律）缓存一并失效；
+  // 概览可见时立即重读，避免清空后仍显示旧曲线与旧事件
+  function invalidateBaselineCaches(includeProfile) {
+    state.replay = null;
+    state.replayAt = 0;
+    state.replayError = '';
+    state.replayLoading = false;
+    state.replayCache = {};
+    state.replayPending = '';
+    if (includeProfile) {
+      state.profile = null;
+      state.profileAt = 0;
+      state.profileError = '';
+      state.profileLoading = false;
+    }
+    if (state.currentPage === 'overview') {
+      renderBaseline();
+      ensureBaselineData(true);
+    }
+  }
+
   function performDataClear(scope) {
     if (state.admin === false) {
       showFlash('需要管理员权限才能清理数据');
@@ -13157,6 +13554,7 @@
         state.alertsLoading = false;
         maybeLoadAlerts(true);
         if (state.currentPage === 'alerts') loadHeatmap(null, true);
+        invalidateBaselineCaches(false);
         nudgeSnapshot();
         showFlash('告警记录已清空');
       } else if (scope === 'history') {
@@ -13167,10 +13565,12 @@
         drawMicroCharts(false);
         drawHeroCharts();
         loadHistory(state.historyRange);
+        invalidateBaselineCaches(true);
         nudgeSnapshot();
         showFlash('历史采样已清空，趋势图重新开始积累');
       } else if (scope === 'events') {
         if (state.snapshot && state.snapshot.judgment) state.snapshot.judgment.recent_changes = [];
+        invalidateBaselineCaches(false);
         nudgeSnapshot();
         showFlash('系统事件已清空');
       } else if (scope === 'notify') {
@@ -13235,6 +13635,7 @@
         collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
         watchlist: [],
         aliases: {},
+        ignored_services: [],
         rule_overrides: {}
       })
     }).then(function (res) {
@@ -13401,14 +13802,22 @@
   function setNotifyState(text, isErr) {
     var el = byId('notifyState');
     if (!el) return;
+    if (notifyStateTimer) { clearTimeout(notifyStateTimer); notifyStateTimer = 0; }
     el.textContent = text || '';
     el.classList.toggle('is-err', !!isErr);
+    el.hidden = !text;
+    if (text && !isErr && text !== '正在保存…') {
+      notifyStateTimer = setTimeout(function () {
+        notifyStateTimer = 0;
+        if (el.textContent === text) { el.textContent = ''; el.hidden = true; }
+      }, 2400);
+    }
   }
 
   function markNotifyDirty() {
     state.notifyDirty = true;
     notifySaveRev++;
-    setNotifyState('修改后自动保存', false);
+    setNotifyState('', false);
   }
 
   function notifyFlushWaiters(ok, err) {
@@ -13582,8 +13991,8 @@
       var items = lg.items || [];
       if (!items.length) {
         html += '<div class="gh-empty">' + (filtered
-          ? '没有符合筛选条件的发送记录。 <button type="button" class="link" data-notify-log-clear-filter="1">清除筛选</button>'
-          : '暂无发送记录。') + '</div>';
+          ? '没有符合筛选条件的发送记录 <button type="button" class="link" data-notify-log-clear-filter="1">清除筛选</button>'
+          : '暂无发送记录') + '</div>';
       } else {
         items.forEach(function (it) {
           var chLabel = it.channel_label || notifyChannelLabel(it.channel);
@@ -13649,7 +14058,7 @@
       return;
     }
     if (!state.notify.admin) {
-      html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道。</div>';
+      html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道</div>';
       if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
       return;
     }
@@ -13692,11 +14101,11 @@
     }
     html += '<div class="nblock">' +
       '<div class="nrow rseg-row">' +
-        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）；仅记录模式的告警不会推送。</span></div>' +
+        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>仅记录模式的告警不会推送</span></div>' +
         '<div class="rseg" id="notifySev" role="radiogroup" aria-label="推送级别">' + sevBtns + '</div>' +
       '</div>' +
       '<div class="nrow">' +
-        '<div class="st"><b>恢复时通知</b><span>告警恢复时也向已开启的渠道发送一条恢复通知。</span></div>' +
+        '<div class="st"><b>恢复时通知</b><span>告警恢复时也向已开启的渠道发送一条恢复通知</span></div>' +
         sw('data-notify-recovered="1"', d.recovered !== false, '恢复时通知') +
       '</div>' +
       '</div>';
@@ -13722,8 +14131,9 @@
           '<a class="sbtn fauth-open" href="' + esc(authUrl) + '" target="_blank" rel="noopener noreferrer" data-feishu-auth-open="1">打开飞书授权页</a>' +
           '<button type="button" class="sbtn" data-feishu-auth-cancel="1">取消</button>' +
         '</div>' +
-        '<span class="fauth-hint">推荐在电脑直接打开；NAS 上不方便打开时，复制上面的链接发到手机或另一台电脑打开，在飞书里确认后会自动完成绑定，无需手动填写 App ID / Secret。链接约 ' +
-        mins + ' 分钟内有效' + (fa.error ? ' · ' + esc(fa.error) : '') + '。</span>' +
+        '<span class="fauth-hint ssline"><span>推荐在电脑直接打开；NAS 上不方便打开时，复制上面的链接发到手机或另一台电脑打开</span>' +
+        '<span>在飞书里确认后自动完成绑定，无需手动填写 App ID / Secret</span>' +
+        '<span>链接约 ' + mins + ' 分钟内有效' + (fa.error ? ' · ' + esc(fa.error) : '') + '</span></span>' +
         '</div>';
     } else if (feAuthFailed) {
       feAuthHtml = '<div class="fauth is-err" role="alert">' +
@@ -13734,12 +14144,13 @@
     if (feConnected) {
       feIntro = '<div class="fauth is-ok"><span class="pill ok"><i></i>已授权</span>' +
         '<span>已通过飞书一键授权连接' + (fe.brand === 'lark' ? '（Lark 国际版）' : '') +
-        '，通知会发送到授权账号的飞书私聊。</span>' +
+        '，通知会发送到授权账号的飞书私聊</span>' +
         '<button type="button" class="sbtn" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>重新授权</button>' +
         '</div>';
     } else if (!feAuthActive && !feAuthFailed) {
       feIntro = '<div class="fauth-intro">' +
-        '<span>点击生成飞书授权链接，在飞书确认后自动创建应用机器人并连接；可复制链接到手机或另一台设备打开，无需填写 App ID / Secret。</span>' +
+        '<span class="ssline"><span>点击生成飞书授权链接，在飞书确认后自动创建应用机器人并连接</span>' +
+        '<span>可复制链接到手机或另一台设备打开，无需填写 App ID / Secret</span></span>' +
         '<button type="button" class="sbtn primary" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>' +
         (state.feishuBusy ? '正在生成链接…' : '一键授权飞书') + '</button></div>';
     }
@@ -13752,8 +14163,9 @@
     html += '<div class="ncard' + (d.channels.feishu.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
         '<div class="ncard-title"><b>飞书机器人</b><span>' +
-        (feConnected ? '已通过飞书一键授权连接，通知发送到授权账号的飞书私聊；也可以用群机器人 Webhook 发送到群聊。'
-          : '通过飞书一键授权连接，通知发送到你的飞书私聊；也可以用群机器人 Webhook 发送到群聊。') + '</span></div>' +
+        (feConnected ? '已通过飞书一键授权连接，通知发送到授权账号的飞书私聊'
+          : '通过飞书一键授权连接，通知发送到你的飞书私聊') +
+        '</span><span>也可以用群机器人 Webhook 发送到群聊</span></div>' +
         pill(!!fe.configured) +
         sw('data-notify-enabled="feishu"', !!d.channels.feishu.enabled, '启用飞书机器人') +
       '</div>' +
@@ -13762,9 +14174,9 @@
       '<details class="nadv"' + (fe.webhook_url_set ? ' open' : '') + '>' +
         '<summary>群机器人 Webhook（备选）</summary>' +
         '<ol class="nguide">' +
-          '<li>在飞书群聊右上角打开「设置 → 群机器人 → 添加机器人」，选择「自定义机器人」并加入群聊。</li>' +
-          '<li>复制生成的 Webhook 地址；如果开启了签名校验，同时复制签名密钥（用关键词校验时，关键词可填「脉搏」或「Maibo」）。</li>' +
-          '<li>粘贴到下方并保存，点「发送测试」确认群里收到消息。</li>' +
+          '<li>在飞书群聊右上角打开「设置 → 群机器人 → 添加机器人」，选择「自定义机器人」并加入群聊</li>' +
+          '<li>复制生成的 Webhook 地址；如果开启了签名校验，同时复制签名密钥（用关键词校验时，关键词可填「脉搏」或「Maibo」）</li>' +
+          '<li>粘贴到下方并保存，点「发送测试」确认群里收到消息</li>' +
         '</ol>' +
         '<div class="nfields">' +
           field('Webhook 地址', inputBox('url', 'secrets.feishu.webhook_url', d.secrets.feishu.webhook_url,
@@ -13774,7 +14186,7 @@
             (fe.secret_set ? '已保存，留空保持不变' : '未设置签名校验'), 'autocomplete="new-password"'), true) +
         '</div>' +
       '</details>' +
-      '<div class="nfoot"><span class="nhint">已一键授权时通过飞书私聊发送到授权账号；清除凭据后改用群机器人 Webhook 发送到群聊。保存后地址与密钥不再回显。</span>' +
+      '<div class="nfoot"><span class="nhint ssline"><span>已一键授权时通过飞书私聊发送到授权账号；清除凭据后改用群机器人 Webhook 发送到群聊</span><span>保存后地址与密钥不再回显</span></span>' +
         '<button type="button" class="sbtn" data-notify-test="feishu"' + (fe.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="feishu"' + ((fe.webhook_url_set || fe.secret_set || fe.app_set) ? '' : ' disabled') + '>清除凭据</button>' +
       '</div>' +
@@ -13794,7 +14206,7 @@
       '<svg class="ic dd-chev" aria-hidden="true"><use href="#i-chev"/></svg></button></div>';
     html += '<div class="ncard' + (d.channels.email.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
-        '<div class="ncard-title"><b>邮件</b><span>通过 SMTP 发送到指定收件人；邮件带 HTML 排版与纯文本版本，不加载外部图片。先选常用邮箱自动填入服务器，或选「其他邮箱」手动填写。</span></div>' +
+        '<div class="ncard-title"><b>邮件</b><span>通过 SMTP 发送到指定收件人；邮件带 HTML 排版与纯文本版本，不加载外部图片</span><span>先选常用邮箱自动填入服务器，或选「其他邮箱」手动填写</span></div>' +
         pill(!!em.configured) +
         sw('data-notify-enabled="email"', !!d.channels.email.enabled, '启用邮件通知') +
       '</div>' +
@@ -13809,9 +14221,9 @@
           (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="off" spellcheck="false"')) +
         field('SMTP 密码 / 授权码（可选）', inputBox('password', 'secrets.email.password', d.secrets.email.password,
           (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="new-password"')) +
-        '<p class="nnote">选择常用邮箱只会填入服务器、端口与加密方式，可按需修改；QQ / 163 / 126 等通常填写授权码而不是登录密码，Gmail / iCloud 需应用专用密码。</p>' +
+        '<p class="nnote ssline"><span>选择常用邮箱只会填入服务器、端口与加密方式，可按需修改</span><span>QQ / 163 / 126 等通常填写授权码而不是登录密码，Gmail / iCloud 需应用专用密码</span></p>' +
       '</div>' +
-      '<div class="nfoot"><span class="nhint">SSL/TLS 通常为 465 端口，STARTTLS 通常为 587；账号与密码需同时填写或同时留空。</span>' +
+      '<div class="nfoot"><span class="nhint ssline"><span>SSL/TLS 通常为 465 端口，STARTTLS 通常为 587</span><span>账号与密码需同时填写或同时留空</span></span>' +
         '<button type="button" class="sbtn" data-notify-test="email"' + (em.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="email"' + (em.auth_set ? '' : ' disabled') + '>清除账号密码</button>' +
       '</div>' +
@@ -13819,7 +14231,7 @@
     // 通用 Webhook
     html += '<div class="ncard' + (d.channels.webhook.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
-        '<div class="ncard-title"><b>通用 Webhook</b><span>向指定地址 POST JSON；使用通用 JSON 事件格式，不绑定具体平台，可加 HMAC-SHA256 签名（X-Maibo-Signature）。</span></div>' +
+        '<div class="ncard-title"><b>通用 Webhook</b><span>向指定地址 POST JSON；使用通用 JSON 事件格式，不绑定具体平台</span><span>可加 HMAC-SHA256 签名（X-Maibo-Signature）</span></div>' +
         pill(!!wh.configured) +
         sw('data-notify-enabled="webhook"', !!d.channels.webhook.enabled, '启用通用 Webhook') +
       '</div>' +
@@ -13832,16 +14244,16 @@
       '<details class="nadv"' + (wh.url_set ? ' open' : '') + '>' +
         '<summary>接入说明与请求示例</summary>' +
         '<ol class="nguide">' +
-          '<li>接收端提供一个可访问的地址并接受 <code>POST</code> 请求（建议使用 HTTPS）。</li>' +
-          '<li>返回任意 <code>2xx</code> 即视为成功；失败或超时（8 秒）最多尝试 3 次，间隔 1 分钟和 5 分钟。</li>' +
-          '<li>填写签名密钥后，每个请求带 <code>X-Maibo-Signature: sha256=&lt;HMAC-SHA256(密钥, 原始请求体)&gt;</code>，接收端可用同一密钥按原始请求体计算比对。</li>' +
-          '<li>请求头还带 <code>X-Maibo-Event</code>（如 <code>alert_trigger</code> / <code>alert_recover</code> / <code>test</code>）；保存后点「发送测试」可立即验证。</li>' +
-          '<li>请求体为通用 JSON 事件；如果目标平台需要专属消息格式（例如企业微信 Markdown），在接收端自行转换即可。</li>' +
+          '<li>接收端提供一个可访问的地址并接受 <code>POST</code> 请求（建议使用 HTTPS）</li>' +
+          '<li>返回任意 <code>2xx</code> 即视为成功；失败或超时（8 秒）最多尝试 3 次，间隔 1 分钟和 5 分钟</li>' +
+          '<li>填写签名密钥后，每个请求带 <code>X-Maibo-Signature: sha256=&lt;HMAC-SHA256(密钥, 原始请求体)&gt;</code>，接收端可用同一密钥按原始请求体计算比对</li>' +
+          '<li>请求头还带 <code>X-Maibo-Event</code>（如 <code>alert_trigger</code> / <code>alert_recover</code> / <code>test</code>）；保存后点「发送测试」可立即验证</li>' +
+          '<li>请求体为通用 JSON 事件；如果目标平台需要专属消息格式（例如企业微信 Markdown），在接收端自行转换即可</li>' +
         '</ol>' +
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.18",\n' +
+        '  "version": "0.6.22",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +
@@ -13858,7 +14270,7 @@
         '}' +
         '</pre>' +
       '</details>' +
-      '<div class="nfoot"><span class="nhint">请求体包含来源、版本、事件类型与中文标签、严重程度、标题、对象、详情与纯文本摘要。</span>' +
+      '<div class="nfoot"><span class="nhint">请求体包含来源、版本、事件类型与中文标签、严重程度、标题、对象、详情与纯文本摘要</span>' +
         '<button type="button" class="sbtn" data-notify-test="webhook"' + (wh.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="webhook"' + ((wh.url_set || wh.secret_set) ? '' : ' disabled') + '>清除凭据</button>' +
       '</div>' +
@@ -13871,13 +14283,9 @@
       '<button type="button" class="sbtn" data-notify-log-refresh="1">刷新</button></div>' +
       '<div class="nlog-filters" id="notifyLogFilters"></div>' +
       '<div id="notifyLog" class="nlog"></div>' +
-      '<p class="datanote">发送记录保留近 1 年、最多 1000 条，每页 20 条；已完成任务保留 30 天；发送失败最多尝试 ' +
-      Number(n.max_attempts || 3) + ' 次（退避 60 秒 / 5 分钟）。告警详情中也可查看该条告警的外发记录。</p>' +
+      '<p class="datanote ssline"><span>发送记录保留近 1 年、最多 1000 条，每页 20 条；已完成任务保留 30 天</span>' +
+      '<span>发送失败最多尝试 ' + Number(n.max_attempts || 3) + ' 次（退避 60 秒 / 5 分钟）；告警详情中也可查看该条告警的外发记录</span></p>' +
       '</div></details>';
-    html += '<div class="notify-actions">' +
-      '<span class="rulehint" id="notifyState" role="status" aria-live="polite">' +
-      (state.notifySaving ? '正在保存…' : '修改后自动保存') + '</span>' +
-      '</div>';
     if (!force && host._built && host._html === html) {
       renderNotifyLog();
       return;
@@ -13973,7 +14381,7 @@
       }
       if (rev !== notifySaveRev) {
         // 保存期间继续输入：保留草稿，等失焦 / 回车再保存，不打断输入
-        setNotifyState('修改后自动保存', false);
+        setNotifyState('', false);
         return;
       }
       state.notifyDirty = false;
@@ -14174,8 +14582,8 @@
       title: isEmail ? '清除邮箱账号密码' : ('清除' + label + '凭据'),
       html: '<p>将删除本机保存的' + (isEmail ? ' SMTP 账号与密码'
         : (isFeishu ? '飞书一键授权凭据与 Webhook 地址、签名密钥' : '凭据（地址与签名密钥）')) +
-        '，并自动关闭「' + esc(label) + '」渠道。</p>' +
-        '<p>已发送的通知记录不受影响；清除后无法恢复。</p>',
+        '，并自动关闭「' + esc(label) + '」渠道</p>' +
+        '<p>已发送的通知记录不受影响；清除后无法恢复</p>',
       confirmLabel: isEmail ? '清除账号密码' : '清除凭据',
       danger: true,
       onConfirm: function () {
@@ -14431,30 +14839,31 @@
       ? '当前为「安静」模式（默认）：磁盘写入与网络流量默认仅记录，其余规则主动提醒。'
       : '当前为「标准」模式：所有规则默认主动提醒，逐条修改以规则设置为准。';
     if (recRules.length) whenText += '当前仅记录、不提醒：' + recRules.join('、') + '。';
-    whenText += '可在 设置 → 通用 切换提醒模式，或在告警规则中逐条修改。';
+    whenText += '可在 设置 → 通用 切换提醒模式，或在 设置 → 告警规则 中逐条修改。';
     var blind = j.blind_spots || [];
     var blindHtml = blind.length
       ? '<ul>' + blind.map(function (b) {
         return '<li>' + esc(b.label || b.key) + (b.reason ? '：' + esc(b.reason) : '') + '</li>';
       }).join('') + '</ul>'
-      : '<p>当前接入的项目均可读取；如后续出现无法读取的项目（例如硬盘 SMART 需要系统权限），会在此列出，不会显示为「一切正常」。</p>';
+      : '<p>当前已接入的项目均可正常读取。后续若出现无法读取的项目（如硬盘 SMART 需要系统权限），会在此列出。</p>';
     var verdictHtml = j.label
       ? '<div class="fr-verdict" data-level="' + esc(j.level || 'ok') + '"><i aria-hidden="true"></i><span>' +
         esc(j.label) + ' · ' + esc(j.statement || '') + '</span></div>'
-      : '<p>体检结论会在采集完成后显示。</p>';
+      : '<p>系统结论会在采集完成后显示。</p>';
     var histText;
     if (!j.first_sample_ts) {
-      histText = '历史采样尚未开始：开始后约 10 分钟可估算容量趋势，48 小时后具备完整的两天趋势；7 天 / 30 天趋势需持续运行后累积。';
+      histText = '历史采样尚未开始：开始采样约 10 分钟后可估算容量趋势；运行满 24 小时后 1 小时 / 24 小时趋势完整；7 天与 30 天范围需继续运行累积。';
     } else if ((Number(j.monitored_seconds) || 0) < 86400) {
-      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；24 小时后 1 小时 / 24 小时趋势与今日统计完整，更长时间范围需继续累积。';
+      histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；24 小时后 1 小时 / 24 小时趋势与今日统计完整；7 天与 30 天范围需继续运行累积。';
     } else {
       histText = '已监测 ' + fmtUptimeLong(j.monitored_seconds) + '；可在各页切换 1 小时 / 24 小时 / 7 天 / 30 天查看趋势。';
     }
+    var dataText = '默认仅本机运行，无需账号，也不做多机纳管；外部通知默认关闭，只有管理员在 设置 → 通知 开启后才会访问配置的渠道。历史数据保留：原始采样 48 小时、1 分钟聚合 30 天、小时与日聚合 1 年，可在 设置 → 数据 清理或导出。';
     return '<div class="fr-sec"><h3>监控范围</h3><p>' + esc(watchNames.join('、')) + '</p></div>' +
       '<div class="fr-sec"><h3>提醒条件</h3><p>' + esc(whenText) + '</p></div>' +
-      '<div class="fr-sec"><h3>当前体检</h3>' + verdictHtml + '</div>' +
-      '<div class="fr-sec"><h3>暂无法读取</h3>' + blindHtml + '</div>' +
-      '<div class="fr-sec"><h3>历史可用时间</h3><p>' + esc(histText) + '</p></div>';
+      '<div class="fr-sec"><h3>当前状态</h3>' + verdictHtml + '</div>' +
+      '<div class="fr-sec"><h3>当前不可读取项</h3>' + blindHtml + '</div>' +
+      '<div class="fr-sec"><h3>本机与数据</h3><p>' + esc(dataText) + '</p><p>' + esc(histText) + '</p></div>';
   }
 
   function openFirstRun() {
@@ -14464,7 +14873,7 @@
     var body = byId('firstRunBody');
     var sub = byId('firstRunSub');
     if (body) body.innerHTML = buildFirstRunBody(ctx);
-    if (sub) sub.textContent = '查看概览、监控范围与提醒条件；如需分步导览，可在 设置 → 通用 → 使用引导 中开始';
+    if (sub) sub.textContent = '监控范围、提醒条件、当前状态与本机数据；可随时开始分步导览';
     state.firstRunOpen = true;
     rememberFocus('firstRun');
     firstRunEl.hidden = false;
@@ -16317,29 +16726,73 @@
     if (!hidden) pageItems.splice(8, 0, { icon: 'i-box', label: '容器与服务', desc: '容器 · 系统服务 · 端口', go: 'containers' });
     var groups = [{ group: '页面', items: pageItems }];
     var ents = [];
+    var containerCount = 0;
+    var serviceCount = 0;
     if (snap.containers && snap.containers.available) {
-      (snap.containers.items || []).filter(function (c) { return c.state === 'running'; }).slice(0, 8).forEach(function (c) {
-        ents.push({ icon: 'i-box', label: entityLabelOf('container', c.id, c.name), desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers' });
+      (snap.containers.items || []).filter(function (c) { return c.state === 'running'; }).forEach(function (c) {
+        var extra = containerCount >= 8;
+        containerCount++;
+        ents.push({ icon: 'i-box', label: entityLabelOf('container', c.id, c.name), desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers', extra: extra });
       });
     }
     if (snap.services && snap.services.available) {
-      (snap.services.items || []).slice(0, 5).forEach(function (s) {
-        ents.push({ icon: 'i-server', label: entityLabelOf('service', s.name, s.name), desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers' });
+      (snap.services.items || []).forEach(function (s) {
+        var extra = serviceCount >= 5;
+        serviceCount++;
+        ents.push({ icon: 'i-server', label: entityLabelOf('service', s.name, s.name), desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers', extra: extra });
       });
     }
-    if (ents.length) groups.push({ group: '容器与服务', items: ents });
+    if (ents.length) {
+      var entCaps = [];
+      if (containerCount > 8) entCaps.push('前 8 个容器');
+      if (serviceCount > 5) entCaps.push('前 5 个服务');
+      groups.push({
+        group: '容器与服务',
+        items: ents,
+        hint: entCaps.length ? ('仅显示' + entCaps.join('、') + '，输入关键字可查找全部') : ''
+      });
+    }
     var dstorage = snap.storage || {};
     if ((dstorage.disks || []).length) {
-      var diskEnts = dstorage.disks.slice(0, 8).map(function (d) {
+      var diskEnts = dstorage.disks.map(function (d, idx) {
         var bits = ['硬盘', fmtBytes(d.size_bytes), d.type || '磁盘'];
         if (d.temp_c != null) bits.push(fmtTemp(d.temp_c));
         return {
           icon: 'i-disk', label: entityLabelOf('disk', d.name, d.name),
           desc: bits.join(' · '),
-          entity: ent('disk', d.name), goFirst: 'storage'
+          entity: ent('disk', d.name), goFirst: 'storage',
+          extra: idx >= 8
         };
       });
-      groups.push({ group: '磁盘', items: diskEnts });
+      groups.push({
+        group: '磁盘',
+        items: diskEnts,
+        hint: dstorage.disks.length > 8 ? '仅显示前 8 个硬盘，输入关键字可查找全部' : ''
+      });
+    }
+    var procs = snap.processes || {};
+    var procSeen = {};
+    var procItems = [];
+    (procs.top_cpu || []).concat(procs.top_mem || []).forEach(function (p) {
+      if (!p || p.pid == null || procSeen[p.pid]) return;
+      procSeen[p.pid] = true;
+      var pbits = [];
+      if (p.cpu_pct != null) pbits.push('CPU ' + fmtPct1(p.cpu_pct));
+      if (p.mem_bytes != null) pbits.push('内存 ' + fmtBytes(p.mem_bytes));
+      procItems.push({
+        icon: 'i-proc',
+        label: entityLabelOf('process', p.pid, p.name || ('PID ' + p.pid)),
+        desc: '进程' + (pbits.length ? ' · ' + pbits.join(' · ') : ''),
+        entity: ent('process', p.pid), goFirst: 'cpu',
+        extra: procItems.length >= 8
+      });
+    });
+    if (procItems.length) {
+      groups.push({
+        group: '进程',
+        items: procItems,
+        hint: procItems.length > 8 ? '仅列出占用较高的前 8 个进程，输入进程名或 PID 可再筛选' : ''
+      });
     }
     var unread = state.unreadCount || 0;
     groups.push({
@@ -16347,6 +16800,10 @@
       items: [
         { icon: 'i-shield', label: '一键体检', desc: '检查本机当前状态', act: 'health' },
         { icon: 'i-gear', label: '设置', desc: '通用 · 规则 · 采集', act: 'settings' },
+        { icon: 'i-alert', label: '告警规则', desc: '设置 · 提醒模式与规则', act: 'settings', pane: 'rules' },
+        { icon: 'i-bell', label: '通知设置', desc: '设置 · 外部渠道与推送', act: 'settings', pane: 'notify' },
+        { icon: 'i-sliders', label: '采集设置', desc: '设置 · 采集项与硬盘休眠', act: 'settings', pane: 'collect' },
+        { icon: 'i-disk', label: '数据与清理', desc: '设置 · 存储占用与清空', act: 'settings', pane: 'data' },
         { icon: 'i-moon', label: '切换深色 / 浅色模式', desc: '外观', act: 'theme' },
         { icon: 'i-bell', label: '通知中心', desc: unread > 0 ? unread + ' 条未读' : '暂无未读', act: 'notifs' }
       ]
@@ -16365,7 +16822,8 @@
       head.className = 'pgroup';
       head.textContent = group.group;
       list.appendChild(head);
-      pGroups.push({ el: head, count: 0 });
+      var grp = { el: head, hintEl: null, count: 0 };
+      pGroups.push(grp);
       group.items.forEach(function (it) {
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -16379,6 +16837,13 @@
           search: (it.label + ' ' + (it.desc || '')).toLowerCase()
         });
       });
+      if (group.hint) {
+        var hintEl = document.createElement('div');
+        hintEl.className = 'pmore';
+        hintEl.textContent = group.hint;
+        list.appendChild(hintEl);
+        grp.hintEl = hintEl;
+      }
     });
   }
 
@@ -16389,7 +16854,7 @@
       if (it.goFirst) showPage(it.goFirst);
       openEntity(it.entity);
     } else if (it.act === 'settings') {
-      openSettings('general');
+      openSettings(it.pane || 'general');
     } else if (it.act === 'health') {
       openHealthCheck();
     } else if (it.act === 'theme') {
@@ -16420,7 +16885,8 @@
     var visible = 0;
     var groupCounts = {};
     pItems.forEach(function (p) {
-      var show = !q || p.search.indexOf(q) !== -1;
+      // 空输入时只展示每组前 N 项，输入关键字后可在全部条目中搜索
+      var show = q ? p.search.indexOf(q) !== -1 : !p.item.extra;
       p.btn.hidden = !show;
       if (show) {
         visible++;
@@ -16428,7 +16894,9 @@
       }
     });
     pGroups.forEach(function (g) {
-      g.el.hidden = !(groupCounts[g.el.textContent] > 0);
+      var has = groupCounts[g.el.textContent] > 0;
+      g.el.hidden = !has;
+      if (g.hintEl) g.hintEl.hidden = !!q || !has;
     });
     var empty = $('.pempty', list);
     if (!visible) {
@@ -16510,6 +16978,8 @@
       if (state.feishuAuth && state.feishuAuth.status === 'pending') startFeishuPolling();
     } else if (name === 'data') {
       loadDataStats();
+    } else if (name === 'general') {
+      renderWatchAliasBox();
     }
   }
   function openSettings(pane, focusRule) {
@@ -16542,7 +17012,7 @@
     if (!rulesSaving && state.rulesDirty && $$('#settingsRules .rulecard.has-err').length) {
       state.rulesDirty = false;
       renderRuleEditor(true);
-      setRulesState('修改后自动保存并立即生效', false);
+      setRulesState('', false);
     }
     settingsOpen = false;
     stopFeishuPolling();
@@ -16637,6 +17107,8 @@
     alertCatLens = initLens(byId('alertFilterCats'), function (btn) { setAlertFilter({ cat: btn.dataset.afCat || '' }); });
     boxLens = initLens(byId('boxTabs'), function (btn) { switchBoxTab(btn.dataset.box); });
     baselineLens = initLens(byId('baselineTabs'), function (btn) { setBaselineTab(btn.dataset.baseline); });
+    baselinePeriodLens = initLens(byId('baselinePeriods'), function (btn) { setReplayPeriod(btn.dataset.replayPeriod); });
+    baselineMetricLens = initLens(byId('baselineMetrics'), function (btn) { setBaselineMetric(btn.dataset.baselineMetric); });
     initBaselineTips();
     procSortLens = initLens(byId('procSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
     memProcSortLens = initLens(byId('memProcSortSeg'), function (btn) { setProcSort(btn.dataset.procSort); });
@@ -16794,7 +17266,7 @@
   }
 
   function finalizeLenses() {
-    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, shareLens].filter(Boolean);
+    allLenses = [navLens, rangeLens, trendTabsLens, trendRangeLens, alertRangeLens, alertCatLens, boxLens, baselineLens, baselinePeriodLens, baselineMetricLens, procSortLens, memProcSortLens, storageModeLenses.storageModeSeg, shareLens].filter(Boolean);
     syncRangeControls(false);
     if (alertRangeLens) {
       var arActive = $('.seg.on', byId('alertRangeSeg'));
@@ -16822,18 +17294,15 @@
       nowGridEl.addEventListener('focusout', function () { hotNowRing(null); });
     }
 
-    // 数值范围提示
-    var rangeHint = $('#stackbar');    if (rangeHint) {
-      var segs = $$('.segbar', rangeHint);
-      segs.forEach(function (s) {
-        s.addEventListener('pointerenter', function () { stackHover(s.dataset.key); });
-        s.addEventListener('pointerleave', function () { stackHover(null); });
+    // 数值范围提示（存储条随快照重绘，事件委托到容器）
+    [byId('stackbar'), byId('stackLegend')].forEach(function (host) {
+      if (!host) return;
+      host.addEventListener('pointerover', function (e) {
+        var el = e.target && e.target.closest ? e.target.closest('[data-key]') : null;
+        stackHover(el ? el.dataset.key : null);
       });
-      $$('#stackLegend .lg').forEach(function (l) {
-        l.addEventListener('pointerenter', function () { stackHover(l.dataset.key); });
-        l.addEventListener('pointerleave', function () { stackHover(null); });
-      });
-    }
+      host.addEventListener('pointerleave', function () { stackHover(null); });
+    });
   }
 
   function bindAlertTrendHover() {
@@ -17271,6 +17740,7 @@
     var t = e.target;
     if (!t || !t.closest) return;
     if (handleStaticClickPalette(t, e) !== false) return;
+    if (popEl && popEl.contains(t)) return;
     if (popEl && popEl.classList.contains('on')) closePop(true);
     if (handleStaticClickEmpty(t, e) !== false) return;
     if (handleStaticClickAlert(t, e) !== false) return;
@@ -17629,12 +18099,27 @@
       openPermInfo();
       return;
     }
+    var svcIgnoreEl = t.closest('[data-service-ignore]');
+    if (svcIgnoreEl) {
+      e.preventDefault();
+      if (svcIgnoreEl.disabled) return;
+      toggleServiceIgnored(svcIgnoreEl.dataset.serviceIgnore);
+      return;
+    }
     var aliasEditEl = t.closest('[data-alias-edit]');
     if (aliasEditEl) {
       e.preventDefault();
       if (aliasEditEl.disabled) return;
       var ap = parseEntityKey(aliasEditEl.dataset.aliasEdit);
       if (ap) openAliasDialog(ap.kind, ap.id, entityCurrentName(ap.kind, ap.id));
+      return;
+    }
+    var aliasClearEl = t.closest('[data-alias-clear]');
+    if (aliasClearEl) {
+      e.preventDefault();
+      if (aliasClearEl.disabled) return;
+      var acp = parseEntityKey(aliasClearEl.dataset.aliasClear);
+      if (acp) saveEntityAlias(acp.kind, acp.id, '');
       return;
     }
     var watchToggleEl = t.closest('[data-watch-toggle]');
@@ -17674,17 +18159,11 @@
       loadProfile(true);
       return;
     }
-    var replayPeriodBtn = t.closest('[data-replay-period]');
-    if (replayPeriodBtn) {
+    var basRetry = t.closest('[data-baseline-retry]');
+    if (basRetry) {
       e.preventDefault();
-      var rp = replayPeriodBtn.dataset.replayPeriod || '24h';
-      if (rp === state.replayPeriod) return;
-      state.replayPeriod = rp;
-      state.replayShowAll = false;
-      state.replay = null;
-      state.replayError = '';
-      renderBaseline();
-      loadReplay(rp, true);
+      if (state.baselineTab === 'profile') loadProfile(true);
+      else loadReplay(state.replayPeriod, true);
       return;
     }
     var baselineShowAll = t.closest('[data-baseline-showall]');
@@ -17699,15 +18178,6 @@
         if (basToggle.scrollIntoView) basToggle.scrollIntoView({ block: 'nearest' });
         basToggle.focus({ preventScroll: true });
       }
-      return;
-    }
-    var baselineMetricBtn = t.closest('[data-baseline-metric]');
-    if (baselineMetricBtn) {
-      e.preventDefault();
-      var bm = baselineMetricBtn.dataset.baselineMetric || 'cpu';
-      if (bm === state.baselineMetric) return;
-      state.baselineMetric = bm;
-      renderBaseline();
       return;
     }
     var baselineMark = t.closest('[data-baseline-ev]');
@@ -18124,7 +18594,7 @@
   }
 
   function bindSettingsRules() {
-    // 设置：关闭按钮、头部滚动分隔线、规则编辑与重置、使用引导重开
+    // 设置：关闭按钮、头部滚动分隔线、规则编辑、使用引导重开
     var settingsMainEl = $('.settings-main');
     var settingsHeadEl = byId('settingsHead');
     if (settingsMainEl && settingsHeadEl) {
@@ -18139,8 +18609,6 @@
       closeSettings(true);
       setTimeout(function () { openTour(0); }, 200);
     });
-    var rulesReset = byId('rulesReset');
-    if (rulesReset) rulesReset.addEventListener('click', resetRules);
     var settingsRulesEl = byId('settingsRules');
     if (settingsRulesEl) {
       settingsRulesEl.addEventListener('input', function (e) {
@@ -18264,8 +18732,13 @@
     // 30 秒首启卡
     firstRunEl = byId('firstRun');
     var firstRunOk = byId('firstRunOk');
+    var firstRunTour = byId('firstRunTour');
     var firstRunScrim = byId('firstRunScrim');
     if (firstRunOk) firstRunOk.addEventListener('click', closeFirstRun);
+    if (firstRunTour) firstRunTour.addEventListener('click', function () {
+      closeFirstRun();
+      setTimeout(function () { openTour(0); }, 220);
+    });
     if (firstRunScrim) firstRunScrim.addEventListener('click', closeFirstRun);
   }
 

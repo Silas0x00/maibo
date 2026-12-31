@@ -210,8 +210,9 @@ def test_frontend_markup_and_js():
           ">16 核启用紧凑柱高；页脚改显示各核频率范围 / 当前频率，不再重复核数")
     check("cpu_cores: {" in JS and "同一物理核的两个线程在悬停时会一并标出" in JS
           and "cpu_governor: {" in JS
-          and "节能（powersave）在 AMD 平台通常仍随负载动态调频" in JS,
-          "指标说明更新每内核说明并新增调频策略说明")
+          and "amd-pstate 与 intel_pstate 下通常仍随负载调频" in JS
+          and "acpi-cpufreq 下固定在最低频率" in JS,
+          "指标说明按驱动区分节能策略并保留每内核说明")
 
 
 def test_frontend_css():
@@ -236,21 +237,21 @@ def test_frontend_css():
 
 
 def test_docs_and_version():
-    print("[5] 文档与 0.6.18 版本同步")
-    check("version                    = 0.6.18" in MANIFEST
-          and "changelog                  = 0.6.18：" in MANIFEST
-          and 'VERSION = "0.6.18"' in INIT
-          and 'id="aboutVersion">0.6.18<' in HTML
-          and "ctx.snap.version || '0.6.18'" in JS
-          and '"version": "0.6.18"' in JS
-          and "TRIM_APPVER:-0.6.18" in CMDM,
+    print("[5] 文档与 0.6.22 版本同步")
+    check("version                    = 0.6.22" in MANIFEST
+          and "changelog                  = 0.6.22：" in MANIFEST
+          and 'VERSION = "0.6.22"' in INIT
+          and 'id="aboutVersion">0.6.22<' in HTML
+          and "ctx.snap.version || '0.6.22'" in JS
+          and '"version": "0.6.22"' in JS
+          and "TRIM_APPVER:-0.6.22" in CMDM,
           "版本号同步五处（manifest / __init__.py / index.html / maibo.js / cmd/main）")
     check("## 0.6.16 — 2026-12-30" in CHANGELOG
           and "每核明细" in CHANGELOG and "性能核 / 能效核" in CHANGELOG
           and "0.6.16 已交付" in ROADMAP
-          and "当前版本：**0.6.18**" in AGENTS
+          and "当前版本：**0.6.22**" in AGENTS
           and "tests/test_0_6_cpu.py" in AGENTS,
-          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与当前 0.6.18 版本及真机待确认项")
+          "CHANGELOG / roadmap / AGENTS 记录 0.6.16 与当前 0.6.22 版本及真机待确认项")
     check("调频策略与核心类型" in SPEC
           and "原 `#cpuCoreDetailBox`" in SPEC
           and "`cpu.cores[]` 带 `physical_core` / `siblings` / `core_type`" in SPEC

@@ -71,8 +71,17 @@
 
   function infoRowsHtml(item) {
     return '<p class="ip-def">' + esc(item.what) + '</p>' +
-      '<div class="ip-row"><em>为什么重要</em><span>' + esc(item.why) + '</span></div>' +
-      '<div class="ip-row"><em>怎么看</em><span>' + esc(item.how) + '</span></div>';
+      '<div class="ip-row"><em>参考意义</em><span>' + esc(item.why) + '</span></div>' +
+      '<div class="ip-row"><em>判读方式</em><span>' + esc(item.how) + '</span></div>';
+  }
+
+  function setPopTriggerExpanded(t, on) {
+    if (!t || !t.setAttribute) return;
+    if ((t.hasAttribute && (t.hasAttribute('data-info') || t.hasAttribute('data-memcat') ||
+        t.hasAttribute('data-poolseg'))) || (t.classList && t.classList.contains('corecell'))) {
+      t.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (!t.hasAttribute('aria-describedby')) t.setAttribute('aria-describedby', 'infoPop');
+    }
   }
 
   function memContentFor(t) {
@@ -213,9 +222,13 @@
       popTitleEl.textContent = content.title;
       popBodyEl.innerHTML = content.html;
       popEl.dataset.kind = content.kind;
+      if (popBodyEl.scrollTop) popBodyEl.scrollTop = 0;
     }
+    if (popTrigger && popTrigger !== t) setPopTriggerExpanded(popTrigger, false);
     popTrigger = t;
     if (pinned != null) popPinned = !!pinned;
+    popEl.dataset.pinned = popPinned ? 'true' : 'false';
+    setPopTriggerExpanded(t, true);
     if (!wasOn) {
       positionPop(t);
       popEl.classList.add('on');
@@ -233,6 +246,8 @@
     if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = null; }
     popEl.classList.remove('on');
     popEl.setAttribute('aria-hidden', 'true');
+    popEl.dataset.pinned = 'false';
+    if (popTrigger) setPopTriggerExpanded(popTrigger, false);
     popTrigger = null;
     highlightMemCat(null);
     highlightPoolSeg(null);
@@ -260,6 +275,10 @@
   }
 
   function initInfoPopover() {
+    $$('.infoi[data-info]').forEach(function (b) {
+      if (!b.hasAttribute('aria-describedby')) b.setAttribute('aria-describedby', 'infoPop');
+      if (!b.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', 'false');
+    });
     document.addEventListener('mouseover', function (e) {
       var c = e.target && e.target.closest ? e.target.closest('.corecell') : null;
       if (c) highlightCoreSiblings(c);
@@ -290,7 +309,10 @@
       if (!t || popPinned) return;
       schedulePopClose(t);
     });
-    window.addEventListener('scroll', function () { closePop(true); }, true);
+    window.addEventListener('scroll', function (e) {
+      if (popEl && e && e.target && (e.target === popEl || popEl.contains(e.target))) return;
+      closePop(true);
+    }, true);
     window.addEventListener('resize', function () { closePop(true); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && popEl && popEl.classList.contains('on')) closePop(true);

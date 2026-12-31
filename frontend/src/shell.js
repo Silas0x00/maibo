@@ -120,29 +120,73 @@
     if (!hidden) pageItems.splice(8, 0, { icon: 'i-box', label: '容器与服务', desc: '容器 · 系统服务 · 端口', go: 'containers' });
     var groups = [{ group: '页面', items: pageItems }];
     var ents = [];
+    var containerCount = 0;
+    var serviceCount = 0;
     if (snap.containers && snap.containers.available) {
-      (snap.containers.items || []).filter(function (c) { return c.state === 'running'; }).slice(0, 8).forEach(function (c) {
-        ents.push({ icon: 'i-box', label: entityLabelOf('container', c.id, c.name), desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers' });
+      (snap.containers.items || []).filter(function (c) { return c.state === 'running'; }).forEach(function (c) {
+        var extra = containerCount >= 8;
+        containerCount++;
+        ents.push({ icon: 'i-box', label: entityLabelOf('container', c.id, c.name), desc: '容器 · ' + fmtPct1(c.cpu_pct) + ' CPU', entity: ent('container', c.id), goFirst: 'containers', extra: extra });
       });
     }
     if (snap.services && snap.services.available) {
-      (snap.services.items || []).slice(0, 5).forEach(function (s) {
-        ents.push({ icon: 'i-server', label: entityLabelOf('service', s.name, s.name), desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers' });
+      (snap.services.items || []).forEach(function (s) {
+        var extra = serviceCount >= 5;
+        serviceCount++;
+        ents.push({ icon: 'i-server', label: entityLabelOf('service', s.name, s.name), desc: '系统服务', entity: ent('service', s.name), goFirst: 'containers', extra: extra });
       });
     }
-    if (ents.length) groups.push({ group: '容器与服务', items: ents });
+    if (ents.length) {
+      var entCaps = [];
+      if (containerCount > 8) entCaps.push('前 8 个容器');
+      if (serviceCount > 5) entCaps.push('前 5 个服务');
+      groups.push({
+        group: '容器与服务',
+        items: ents,
+        hint: entCaps.length ? ('仅显示' + entCaps.join('、') + '，输入关键字可查找全部') : ''
+      });
+    }
     var dstorage = snap.storage || {};
     if ((dstorage.disks || []).length) {
-      var diskEnts = dstorage.disks.slice(0, 8).map(function (d) {
+      var diskEnts = dstorage.disks.map(function (d, idx) {
         var bits = ['硬盘', fmtBytes(d.size_bytes), d.type || '磁盘'];
         if (d.temp_c != null) bits.push(fmtTemp(d.temp_c));
         return {
           icon: 'i-disk', label: entityLabelOf('disk', d.name, d.name),
           desc: bits.join(' · '),
-          entity: ent('disk', d.name), goFirst: 'storage'
+          entity: ent('disk', d.name), goFirst: 'storage',
+          extra: idx >= 8
         };
       });
-      groups.push({ group: '磁盘', items: diskEnts });
+      groups.push({
+        group: '磁盘',
+        items: diskEnts,
+        hint: dstorage.disks.length > 8 ? '仅显示前 8 个硬盘，输入关键字可查找全部' : ''
+      });
+    }
+    var procs = snap.processes || {};
+    var procSeen = {};
+    var procItems = [];
+    (procs.top_cpu || []).concat(procs.top_mem || []).forEach(function (p) {
+      if (!p || p.pid == null || procSeen[p.pid]) return;
+      procSeen[p.pid] = true;
+      var pbits = [];
+      if (p.cpu_pct != null) pbits.push('CPU ' + fmtPct1(p.cpu_pct));
+      if (p.mem_bytes != null) pbits.push('内存 ' + fmtBytes(p.mem_bytes));
+      procItems.push({
+        icon: 'i-proc',
+        label: entityLabelOf('process', p.pid, p.name || ('PID ' + p.pid)),
+        desc: '进程' + (pbits.length ? ' · ' + pbits.join(' · ') : ''),
+        entity: ent('process', p.pid), goFirst: 'cpu',
+        extra: procItems.length >= 8
+      });
+    });
+    if (procItems.length) {
+      groups.push({
+        group: '进程',
+        items: procItems,
+        hint: procItems.length > 8 ? '仅列出占用较高的前 8 个进程，输入进程名或 PID 可再筛选' : ''
+      });
     }
     var unread = state.unreadCount || 0;
     groups.push({
@@ -150,6 +194,10 @@
       items: [
         { icon: 'i-shield', label: '一键体检', desc: '检查本机当前状态', act: 'health' },
         { icon: 'i-gear', label: '设置', desc: '通用 · 规则 · 采集', act: 'settings' },
+        { icon: 'i-alert', label: '告警规则', desc: '设置 · 提醒模式与规则', act: 'settings', pane: 'rules' },
+        { icon: 'i-bell', label: '通知设置', desc: '设置 · 外部渠道与推送', act: 'settings', pane: 'notify' },
+        { icon: 'i-sliders', label: '采集设置', desc: '设置 · 采集项与硬盘休眠', act: 'settings', pane: 'collect' },
+        { icon: 'i-disk', label: '数据与清理', desc: '设置 · 存储占用与清空', act: 'settings', pane: 'data' },
         { icon: 'i-moon', label: '切换深色 / 浅色模式', desc: '外观', act: 'theme' },
         { icon: 'i-bell', label: '通知中心', desc: unread > 0 ? unread + ' 条未读' : '暂无未读', act: 'notifs' }
       ]
@@ -168,7 +216,8 @@
       head.className = 'pgroup';
       head.textContent = group.group;
       list.appendChild(head);
-      pGroups.push({ el: head, count: 0 });
+      var grp = { el: head, hintEl: null, count: 0 };
+      pGroups.push(grp);
       group.items.forEach(function (it) {
         var btn = document.createElement('button');
         btn.type = 'button';
@@ -182,6 +231,13 @@
           search: (it.label + ' ' + (it.desc || '')).toLowerCase()
         });
       });
+      if (group.hint) {
+        var hintEl = document.createElement('div');
+        hintEl.className = 'pmore';
+        hintEl.textContent = group.hint;
+        list.appendChild(hintEl);
+        grp.hintEl = hintEl;
+      }
     });
   }
 
@@ -192,7 +248,7 @@
       if (it.goFirst) showPage(it.goFirst);
       openEntity(it.entity);
     } else if (it.act === 'settings') {
-      openSettings('general');
+      openSettings(it.pane || 'general');
     } else if (it.act === 'health') {
       openHealthCheck();
     } else if (it.act === 'theme') {
@@ -223,7 +279,8 @@
     var visible = 0;
     var groupCounts = {};
     pItems.forEach(function (p) {
-      var show = !q || p.search.indexOf(q) !== -1;
+      // 空输入时只展示每组前 N 项，输入关键字后可在全部条目中搜索
+      var show = q ? p.search.indexOf(q) !== -1 : !p.item.extra;
       p.btn.hidden = !show;
       if (show) {
         visible++;
@@ -231,7 +288,9 @@
       }
     });
     pGroups.forEach(function (g) {
-      g.el.hidden = !(groupCounts[g.el.textContent] > 0);
+      var has = groupCounts[g.el.textContent] > 0;
+      g.el.hidden = !has;
+      if (g.hintEl) g.hintEl.hidden = !!q || !has;
     });
     var empty = $('.pempty', list);
     if (!visible) {
@@ -313,6 +372,8 @@
       if (state.feishuAuth && state.feishuAuth.status === 'pending') startFeishuPolling();
     } else if (name === 'data') {
       loadDataStats();
+    } else if (name === 'general') {
+      renderWatchAliasBox();
     }
   }
   function openSettings(pane, focusRule) {
@@ -345,7 +406,7 @@
     if (!rulesSaving && state.rulesDirty && $$('#settingsRules .rulecard.has-err').length) {
       state.rulesDirty = false;
       renderRuleEditor(true);
-      setRulesState('修改后自动保存并立即生效', false);
+      setRulesState('', false);
     }
     settingsOpen = false;
     stopFeishuPolling();

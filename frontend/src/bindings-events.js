@@ -18,6 +18,7 @@
     var t = e.target;
     if (!t || !t.closest) return;
     if (handleStaticClickPalette(t, e) !== false) return;
+    if (popEl && popEl.contains(t)) return;
     if (popEl && popEl.classList.contains('on')) closePop(true);
     if (handleStaticClickEmpty(t, e) !== false) return;
     if (handleStaticClickAlert(t, e) !== false) return;
@@ -376,12 +377,27 @@
       openPermInfo();
       return;
     }
+    var svcIgnoreEl = t.closest('[data-service-ignore]');
+    if (svcIgnoreEl) {
+      e.preventDefault();
+      if (svcIgnoreEl.disabled) return;
+      toggleServiceIgnored(svcIgnoreEl.dataset.serviceIgnore);
+      return;
+    }
     var aliasEditEl = t.closest('[data-alias-edit]');
     if (aliasEditEl) {
       e.preventDefault();
       if (aliasEditEl.disabled) return;
       var ap = parseEntityKey(aliasEditEl.dataset.aliasEdit);
       if (ap) openAliasDialog(ap.kind, ap.id, entityCurrentName(ap.kind, ap.id));
+      return;
+    }
+    var aliasClearEl = t.closest('[data-alias-clear]');
+    if (aliasClearEl) {
+      e.preventDefault();
+      if (aliasClearEl.disabled) return;
+      var acp = parseEntityKey(aliasClearEl.dataset.aliasClear);
+      if (acp) saveEntityAlias(acp.kind, acp.id, '');
       return;
     }
     var watchToggleEl = t.closest('[data-watch-toggle]');
@@ -421,17 +437,11 @@
       loadProfile(true);
       return;
     }
-    var replayPeriodBtn = t.closest('[data-replay-period]');
-    if (replayPeriodBtn) {
+    var basRetry = t.closest('[data-baseline-retry]');
+    if (basRetry) {
       e.preventDefault();
-      var rp = replayPeriodBtn.dataset.replayPeriod || '24h';
-      if (rp === state.replayPeriod) return;
-      state.replayPeriod = rp;
-      state.replayShowAll = false;
-      state.replay = null;
-      state.replayError = '';
-      renderBaseline();
-      loadReplay(rp, true);
+      if (state.baselineTab === 'profile') loadProfile(true);
+      else loadReplay(state.replayPeriod, true);
       return;
     }
     var baselineShowAll = t.closest('[data-baseline-showall]');
@@ -446,15 +456,6 @@
         if (basToggle.scrollIntoView) basToggle.scrollIntoView({ block: 'nearest' });
         basToggle.focus({ preventScroll: true });
       }
-      return;
-    }
-    var baselineMetricBtn = t.closest('[data-baseline-metric]');
-    if (baselineMetricBtn) {
-      e.preventDefault();
-      var bm = baselineMetricBtn.dataset.baselineMetric || 'cpu';
-      if (bm === state.baselineMetric) return;
-      state.baselineMetric = bm;
-      renderBaseline();
       return;
     }
     var baselineMark = t.closest('[data-baseline-ev]');
@@ -871,7 +872,7 @@
   }
 
   function bindSettingsRules() {
-    // 设置：关闭按钮、头部滚动分隔线、规则编辑与重置、使用引导重开
+    // 设置：关闭按钮、头部滚动分隔线、规则编辑、使用引导重开
     var settingsMainEl = $('.settings-main');
     var settingsHeadEl = byId('settingsHead');
     if (settingsMainEl && settingsHeadEl) {
@@ -886,8 +887,6 @@
       closeSettings(true);
       setTimeout(function () { openTour(0); }, 200);
     });
-    var rulesReset = byId('rulesReset');
-    if (rulesReset) rulesReset.addEventListener('click', resetRules);
     var settingsRulesEl = byId('settingsRules');
     if (settingsRulesEl) {
       settingsRulesEl.addEventListener('input', function (e) {
@@ -1011,8 +1010,13 @@
     // 30 秒首启卡
     firstRunEl = byId('firstRun');
     var firstRunOk = byId('firstRunOk');
+    var firstRunTour = byId('firstRunTour');
     var firstRunScrim = byId('firstRunScrim');
     if (firstRunOk) firstRunOk.addEventListener('click', closeFirstRun);
+    if (firstRunTour) firstRunTour.addEventListener('click', function () {
+      closeFirstRun();
+      setTimeout(function () { openTour(0); }, 220);
+    });
     if (firstRunScrim) firstRunScrim.addEventListener('click', closeFirstRun);
   }
 

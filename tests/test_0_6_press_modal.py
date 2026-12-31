@@ -277,11 +277,11 @@ def test_settings_unified():
           and 'role="radio" aria-checked="true" data-profile="quiet"' in HTML
           and 'role="radio" aria-checked="true" data-smode="pro"' in HTML,
           "提醒模式与存储页显示改用 .rseg 统一分段")
-    check('<b>提醒模式</b><span>安静（默认）：磁盘写入与网络流量默认仅记录，其余规则主动提醒。</span>'
-          '<span>标准：所有规则默认主动提醒。</span>'
-          '<span>单独修改过的规则不受影响。修改需要管理员权限。</span>' in HTML
+    check('<b>提醒模式</b><span>安静（默认）：磁盘写入与网络流量默认仅记录，其余规则主动提醒</span>'
+          '<span>标准：所有规则默认主动提醒</span>'
+          '<span>单独修改过的规则不受影响；修改需要管理员权限</span>' in HTML
           and '其余规则主动提醒；标准：' not in HTML,
-          "提醒模式说明分三行显示（安静 / 标准 / 补充说明）")
+          "提醒模式说明分三行显示（安静 / 标准 / 补充说明），说明不带句末标点")
     check("var profileGroup = byId('setProfile');" in JS
           and "profileGroup.addEventListener('click'" in JS
           and "e.target.closest('.rseg-btn')" in JS
@@ -342,13 +342,13 @@ def test_settings_unified():
           and ".rulecard.is-off .rc-text { color: var(--ink-3); }" in CSS
           and ".ncard.is-off .ncard-title span { color: var(--ink-3); }" in CSS,
           "关闭规则 / 渠道卡不整卡降透明，只降标题与说明颜色")
-    check(".ruleactions {\n  position: sticky; bottom: -18px; z-index: 2;" in CSS
-          and ".notify-actions {\n  position: sticky; bottom: -18px; z-index: 2;" in CSS
-          and "background: var(--glass-bg-strong);" in CSS
-          and "-webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);" in CSS
-          and ".rulehint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--ink-3); }" in CSS
-          and ".ruleactions, .notify-actions { bottom: -14px; margin-left: 0; margin-right: 0; margin-bottom: -14px; padding: 10px 0 14px; }" in CSS,
-          "规则与通知共用 sticky 底部保存状态条并随移动端贴底")
+    check(".ruleactions" not in CSS and ".notify-actions" not in CSS
+          and ".rulehint" not in CSS
+          and ".settings-main .ssave { margin: -4px 0 10px; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }" in CSS
+          and ".settings-main .ssave[hidden] { display: none; }" in CSS
+          and ".settings-main .sd > span,\n.settings-main .ssline > span { display: block; }" in CSS
+          and ".rc-hint { margin: 6px 0 0; font-size: 11px; color: var(--ink-3); line-height: 1.55; white-space: pre-line; }" in CSS,
+          "规则与通知移除底部 sticky 保存条，改为分区顶部行内状态提示与按语义分行样式")
     check(".settings-main .gh-empty, .nlog .gh-empty { padding: 14px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--field-bg);" in CSS
           and ".data-err {" in CSS and "background: var(--field-bg);" in CSS
           and ".fauth { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--field-bg);" in CSS
@@ -356,21 +356,26 @@ def test_settings_unified():
           "空态 / 错误条 / 授权提示统一浅底 callout")
     check("class=\"sbtn\" data-rule-revert=\"" in JS
           and JS.count('data-notify-dd-trigger="') == 2
-          and "class=\"notify-actions\"" in JS
+          and "class=\"notify-actions\"" not in JS
+          and 'id="rulesState"' in HTML and 'id="notifyState"' in HTML
           and "function renderCaps(ctx)" in JS
           and "'<div class=\"srow2' + (i === 0 ? ' first' : '') + '\">' +" in JS
           and ".nlog-chip { min-height: 28px;" in CSS,
           "规则恢复按钮 / 通知下拉 / 传感行 / 发送状态芯片同步统一控件")
     notify_fn = JS[JS.find("function renderNotify("):JS.find("function saveNotify(", JS.find("function renderNotify("))]
-    check(notify_fn.find('<div class="notify-actions">') > notify_fn.find("</details>")
-          and "id=\"notifyLogDetails\"" in notify_fn,
-          "通知底部保存状态条位于最近发送折叠区之后")
+    check(notify_fn and "notify-actions" not in notify_fn
+          and "id=\"notifyLogDetails\"" in notify_fn
+          and "function setNotifyState(" in JS and "notifyStateTimer" in JS
+          and 'id="notifyState"' in HTML,
+          "通知不再渲染底部保存状态条，状态由顶部 #notifyState 短暂展示后自动隐藏")
 
 
 def test_docs_release():
     print("[6] 文档与版本同步")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.18 — 2026-12-31"),
-          "CHANGELOG 顶部记录 0.6.18（2026-12-31）")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.22 — 2026-12-31")
+          and "## 0.6.21 — 2026-12-31" in CHANGELOG
+          and "## 0.6.19 — 2026-12-31" in CHANGELOG,
+          "CHANGELOG 顶部记录 0.6.22（2026-12-31）并保留 0.6.21 / 0.6.19")
     check("## 0.6.17 — 2026-12-30" in CHANGELOG and "## 0.6.11 — 2026-12-30" in CHANGELOG and "## 0.6.10 — 2026-12-30" in CHANGELOG
           and "## 0.6.9 — 2026-12-30" in CHANGELOG
           and "## 0.6.8 — 2026-12-30" in CHANGELOG
@@ -400,18 +405,18 @@ def test_docs_release():
           and "刷新频率（0.6.13）" in SPEC and "设置控件统一（0.6.13）" in SPEC
           and ".rinput.is-select" not in SPEC,
           "ui-spec 同步 0.6.13 设置控件统一、开关 token 与按压名单")
-    check("当前版本：**0.6.18**" in AGENTS
+    check("当前版本：**0.6.22**" in AGENTS
           and "tests/test_0_6_press_modal.py" in AGENTS
           and "--dur-out" in AGENTS
           and "设置弹框七分区（通用 / 告警规则 / 通知 / 采集 / 传感支持 / 数据 / 关于）共用一套控件与卡片规格（0.6.13）" in AGENTS,
           "AGENTS 更新当前版本、测试命令、动效与设置控件约定")
-    check("version                    = 0.6.18" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.18：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.18"' in INIT
-          and 'id="aboutVersion">0.6.18<' in HTML
-          and "ctx.snap.version || '0.6.18'" in JS
-          and "TRIM_APPVER:-0.6.18" in CMDM,
-          "五处版本同步为 0.6.18")
+    check("version                    = 0.6.22" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.22：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.22"' in INIT
+          and 'id="aboutVersion">0.6.22<' in HTML
+          and "ctx.snap.version || '0.6.22'" in JS
+          and "TRIM_APPVER:-0.6.22" in CMDM,
+          "五处版本同步为 0.6.22")
 
 
 def main():

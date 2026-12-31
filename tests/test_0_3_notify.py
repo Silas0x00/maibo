@@ -1188,9 +1188,9 @@ def test_frontend_static():
           "设置侧栏新增「通知」入口与面板容器")
     check('data-clear="notify"' in html and "清空通知记录" in html,
           "设置 → 数据新增「清空通知记录」")
-    check("默认仅本机运行：不需要账号，也不做多机纳管；外部通知默认关闭" in html
-          and "外部通知默认关闭，开启后仅向管理员配置的渠道发送" in html,
-          "通用 / 关于边界文案同步为「默认仅本机 + 外部通知默认关闭」")
+    check("默认仅本机运行：不需要账号，也不做多机纳管" in html
+          and "外部通知默认关闭，只有管理员在「通知」中开启渠道后，才会向对应渠道发送告警" in html,
+          "通用边界文案同步为「默认仅本机 + 外部通知默认关闭」")
     check("凭据单独保存在本机配置文件（权限 0600），保存后不再回显，也不会写入日志" in html,
           "通知面板说明凭据 0600 且不回显")
     check("function renderNotify" in js and "function saveNotify" in js
@@ -1206,10 +1206,11 @@ def test_frontend_static():
           and "data-notify-input" in js,
           "前端绑定推送级别、渠道开关、恢复开关、测试、清除与日志刷新事件")
     check("notify: '通知'" in js and "title: '清空通知记录'" in js
-          and "function ensureNotifySaved" in js and "修改后自动保存" in js
-          and "data-notify-retry" in js and "有未保存的通知修改" not in js
+          and "function ensureNotifySaved" in js and "修改后自动保存" not in js
+          and 'id="notifyState"' in html and "data-notify-retry" in js
+          and "有未保存的通知修改" not in js
           and 'id="notifySave"' not in html and "saveNotify({ rollback: true })" in js,
-          "设置面板标题、清空确认与即时保存（自动保存状态、无保存按钮与关闭拦截）已接入通知")
+          "设置面板标题、清空确认与即时保存（顶部行内状态提示、无保存按钮与关闭拦截）已接入通知")
     check("保存后地址与密钥不再回显" in js
           and "inputBox('password'" in js
           and "只有管理员可以查看和配置外部通知渠道" in js,

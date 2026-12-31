@@ -281,7 +281,6 @@
     });
     if (errors > 0) dirty = true;
     state.rulesDirty = dirty;
-    setRuleButtonsDisabled(state.admin === false || rulesSaving);
     return { dirty: dirty, errors: errors };
   }
 
@@ -291,7 +290,7 @@
     if (st.errors > 0) setRulesState('请先修正标红的输入', true);
     else {
       var el = byId('rulesState');
-      if (el && el.classList.contains('is-err')) setRulesState('修改后自动保存并立即生效', false);
+      if (el && el.classList.contains('is-err')) setRulesState('', false);
     }
   }
 
@@ -370,14 +369,16 @@
   function setRulesState(msg, isErr) {
     var el = byId('rulesState');
     if (!el) return;
+    if (rulesStateTimer) { clearTimeout(rulesStateTimer); rulesStateTimer = 0; }
     el.textContent = msg || '';
     el.classList.toggle('is-err', !!isErr);
-  }
-
-  function setRuleButtonsDisabled(disabled) {
-    var force = !!disabled;
-    var reset = byId('rulesReset');
-    if (reset) reset.disabled = force;
+    el.hidden = !msg;
+    if (msg && !isErr && msg !== '正在保存…') {
+      rulesStateTimer = setTimeout(function () {
+        rulesStateTimer = 0;
+        if (el.textContent === msg) { el.textContent = ''; el.hidden = true; }
+      }, 2400);
+    }
   }
 
   function collectRuleOverrides() {
@@ -512,7 +513,7 @@
             '<span class="rerr"></span></label>';
         }).join('') + '</div>';
       } else {
-        html += '<p class="rc-hint">该规则没有可调阈值，只能启用或停用。</p>';
+        html += '<p class="rc-hint">该规则没有可调阈值，只能启用或停用</p>';
       }
       html += '<div class="rc-foot">' +
         '<span class="rc-defaults">' + esc(ruleDefaultsText(r)) + '</span>' +
@@ -523,7 +524,6 @@
     });
     host.innerHTML = html;
     refreshAllRuleCards();
-    setRuleButtonsDisabled(!admin || rulesSaving);
     if (!admin) setRulesState('需要管理员权限才能修改规则', true);
     maybeFocusRuleCard();
   }
@@ -587,7 +587,6 @@
     rulesSaving = true;
     rulesSaveQueued = false;
     setRulesState('正在保存…', false);
-    setRuleButtonsDisabled(true);
     api('api/rules', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -598,7 +597,6 @@
       if (state.alerts) state.alerts.rules = state.rules;
       if (state.settings) state.settings.rule_overrides = (res && res.rule_overrides) || overrides;
       renderRules(state.rules || FALLBACK_RULES);
-      setRuleButtonsDisabled(state.admin === false);
       nudgeSnapshot();
       if (rulesSaveQueued) {
         rulesSaveQueued = false;
@@ -615,48 +613,7 @@
       rulesSaving = false;
       rulesSaveQueued = false;
       if (err && err.status === 403) state.admin = false;
-      setRuleButtonsDisabled(state.admin === false);
       setRulesState((err && err.message) || '保存失败', true);
-    });
-  }
-
-  function resetRules() {
-    if (rulesSaving) return;
-    if (state.admin === false) { setRulesState('需要管理员权限才能修改规则', true); return; }
-    if (rulesSaveTimer) { clearTimeout(rulesSaveTimer); rulesSaveTimer = 0; }
-    openDialog({
-      title: '恢复默认告警规则',
-      html: '<p>将全部告警规则的阈值、持续时间、严重程度、提醒方式与启用状态恢复为默认值，当前自定义内容会被清除。</p>',
-      confirmLabel: '恢复默认',
-      danger: false,
-      onConfirm: function () {
-        rulesSaving = true;
-        rulesSaveQueued = false;
-        setRulesState('正在恢复默认…', false);
-        setRuleButtonsDisabled(true);
-        api('api/rules', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reset: true })
-        }).then(function (res) {
-          rulesSaving = false;
-          state.rulesDirty = false;
-          if (res && res.rules && res.rules.length) state.rules = res.rules;
-          if (state.alerts) state.alerts.rules = state.rules;
-          if (state.settings) state.settings.rule_overrides = {};
-          renderRules(state.rules || FALLBACK_RULES);
-          renderRuleEditor(true);
-          setRulesState('已恢复默认规则', false);
-          showFlash('告警规则已恢复默认');
-          nudgeSnapshot();
-        }).catch(function (err) {
-          rulesSaving = false;
-          rulesSaveQueued = false;
-          if (err && err.status === 403) state.admin = false;
-          setRuleButtonsDisabled(state.admin === false);
-          setRulesState((err && err.message) || '恢复默认失败', true);
-        });
-      }
     });
   }
 

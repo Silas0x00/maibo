@@ -7,6 +7,9 @@
     { key: 'disk', label: '磁盘', unit: 'bytes', color: 'var(--disk)' }
   ];
 
+  var replayFailAt = 0;
+  var profileFailAt = 0;
+
   function basHm(ts) {
     if (ts == null || isNaN(ts)) return '';
     var d = new Date(Number(ts) * 1000);
@@ -50,40 +53,117 @@
     return range + '：负载走势与系统事件';
   }
 
+  // 回看工具条（时间段 / 指标）常驻在 #baselineBody 之外，
+  // 数据刷新与切换只在原内容上异步替换，不重建控件、不先清空成加载占位
+  function syncBaselineControls() {
+    var bar = byId('baselineBar');
+    if (!bar) return;
+    var isProfile = state.baselineTab === 'profile';
+    var periods = byId('baselinePeriods');
+    var metrics = byId('baselineMetrics');
+    setHidden(periods, isProfile);
+    setHidden(metrics, !isProfile);
+    if (periods) {
+      var pOn = null;
+      $$('[data-replay-period]', periods).forEach(function (b) {
+        var on = b.dataset.replayPeriod === (state.replayPeriod || '24h');
+        if (on) pOn = b;
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        var pressed = on ? 'true' : 'false';
+        if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+      });
+      if (baselinePeriodLens && pOn) baselinePeriodLens.set(pOn, false);
+    }
+    if (metrics) {
+      var mOn = null;
+      var metricKey = state.baselineMetric || 'cpu';
+      $$('[data-baseline-metric]', metrics).forEach(function (b) {
+        var on = b.dataset.baselineMetric === metricKey;
+        if (on) mOn = b;
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        var pressed = on ? 'true' : 'false';
+        if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+      });
+      if (metrics.dataset.active !== metricKey) metrics.dataset.active = metricKey;
+      if (baselineMetricLens && mOn) baselineMetricLens.set(mOn, false);
+    }
+    // 页签刚由隐藏切换为显示时按钮还没有几何，下一帧按实际宽度重放指示块
+    if (periods || metrics) {
+      requestAnimationFrame(function () {
+        if (baselinePeriodLens) baselinePeriodLens.refresh();
+        if (baselineMetricLens) baselineMetricLens.refresh();
+      });
+    }
+    var loading = isProfile ? !!state.profileLoading : !!state.replayLoading;
+    var err = (isProfile ? state.profileError : state.replayError) || '';
+    var hasData = isProfile ? !!state.profile : !!state.replay;
+    var status = byId('baselineStatus');
+    var retry = byId('baselineRetry');
+    var statusTxt = '';
+    if (loading && hasData) statusTxt = '正在读取…';
+    else if (err && hasData) statusTxt = '更新失败：' + err;
+    if (status) {
+      if (status.textContent !== statusTxt) status.textContent = statusTxt;
+      setHidden(status, !statusTxt);
+    }
+    if (retry) setHidden(retry, !(err && hasData));
+    var body = byId('baselineBody');
+    if (body) body.classList.toggle('is-updating', !!(loading && hasData));
+  }
+
   function ensureBaselineData(force) {
     if (state.currentPage !== 'overview') return;
     var now = Date.now();
     if (state.baselineTab === 'replay') {
+      if (!force && state.replayError && (now - replayFailAt) < 30000) return;
       if (force || !state.replay || state.replay.period !== state.replayPeriod ||
           (now - state.replayAt) > 60000) {
         loadReplay(state.replayPeriod, force);
       }
-    } else if (force || !state.profile || (now - state.profileAt) > 120000) {
-      loadProfile(force);
+    } else {
+      if (!force && state.profileError && (now - profileFailAt) < 30000) return;
+      if (force || !state.profile || (now - state.profileAt) > 120000) {
+        loadProfile(force);
+      }
     }
   }
 
   function loadReplay(period, force) {
     period = period || state.replayPeriod || '24h';
-    if (!force && state.replay && state.replay.period === period && (Date.now() - state.replayAt) < 60000) {
-      renderBaseline();
+    var hit = state.replayCache[period];
+    if (!force && hit && (Date.now() - hit.at) < 60000) {
+      if (state.replay !== hit.res || state.replayAt !== hit.at) {
+        state.replay = hit.res;
+        state.replayAt = hit.at;
+        state.replayError = '';
+        renderBaseline();
+      }
+      syncBaselineControls();
       return;
     }
-    if (!force && state.replayLoading) return;
+    if (!force && state.replayLoading && state.replayPending === period) return;
     state.replayLoading = true;
+    state.replayPending = period;
     state.replayError = '';
+    syncBaselineControls();
     var token = ++replayToken;
     api('api/replay?period=' + encodeURIComponent(period)).then(function (res) {
       if (token !== replayToken) return;
+      var at = Date.now();
       state.replayLoading = false;
+      state.replayPending = '';
+      state.replayCache[period] = { res: res, at: at };
       state.replay = res;
-      state.replayAt = Date.now();
+      state.replayAt = at;
       state.replayError = '';
+      replayFailAt = 0;
       renderBaseline();
     }).catch(function (err) {
       if (token !== replayToken) return;
       state.replayLoading = false;
+      state.replayPending = '';
       state.replayError = (err && err.message) || '请求失败';
+      replayFailAt = Date.now();
       renderBaseline();
     });
   }
@@ -96,6 +176,7 @@
     if (!force && state.profileLoading) return;
     state.profileLoading = true;
     state.profileError = '';
+    syncBaselineControls();
     var token = ++profileToken;
     api('api/profile').then(function (res) {
       if (token !== profileToken) return;
@@ -103,11 +184,13 @@
       state.profile = res;
       state.profileAt = Date.now();
       state.profileError = '';
+      profileFailAt = 0;
       renderBaseline();
     }).catch(function (err) {
       if (token !== profileToken) return;
       state.profileLoading = false;
       state.profileError = (err && err.message) || '请求失败';
+      profileFailAt = Date.now();
       renderBaseline();
     });
   }
@@ -116,6 +199,26 @@
     state.baselineTab = tab === 'profile' ? 'profile' : 'replay';
     renderBaseline();
     ensureBaselineData(false);
+  }
+
+  function setReplayPeriod(period) {
+    if (!period || period === state.replayPeriod) return;
+    state.replayPeriod = period;
+    state.replayShowAll = false;
+    state.replayError = '';
+    var hit = state.replayCache[period];
+    if (hit) {
+      state.replay = hit.res;
+      state.replayAt = hit.at;
+    }
+    renderBaseline();
+    loadReplay(period, false);
+  }
+
+  function setBaselineMetric(metric) {
+    if (!metric || metric === state.baselineMetric) return;
+    state.baselineMetric = metric;
+    renderBaseline();
   }
 
   // ---------- 事件回放：结论 + 时间轴 + 指标条 + 可点事件 ----------
@@ -344,30 +447,21 @@
   }
 
   function baselineReplayHtml() {
-    var periods = [['last_night', '夜间'], ['today', '今天'], ['24h', '过去 24 小时'], ['7d', '过去 7 天']];
-    var cur = state.replayPeriod || '24h';
     var r = state.replay;
-    var html = '<div class="bas-bar">' +
-      '<div class="rseg bas-periods" role="group" aria-label="回放时间段">' +
-      periods.map(function (p) {
-        var on = p[0] === cur;
-        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-replay-period="' + p[0] +
-          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '">' + esc(p[1]) + '</button>';
-      }).join('') + '</div></div>';
     if (state.replayError && !r) {
-      return html + '<div class="data-err"><span>读取失败：' + esc(state.replayError) + '</span>' +
+      return '<div class="data-err"><span>读取失败：' + esc(state.replayError) + '</span>' +
         '<button type="button" class="sbtn" data-replay-retry="1">重新读取</button></div>';
     }
-    if (!r) return html + '<div class="gh-empty">正在加载历史回放…</div>';
+    if (!r) return '<div class="gh-empty">正在加载历史回放…</div>';
     var span = Math.max(1, Number(r.end) - Number(r.start));
     var evs = r.events || [];
     var hasData = !!(r.stats && r.stats.available) || !!(r.timeline && r.timeline.length) || evs.length > 0;
     // 这段时间什么都没有时只给一个空态，不再叠一个「结论 —」和重复的说明
     if (!hasData) {
-      return html + '<div class="bas-empty">这段时间还没有历史采样与事件记录；机器再运行一段时间后，' +
+      return '<div class="bas-empty">这段时间还没有历史采样与事件记录；机器再运行一段时间后，' +
         '这里会显示当时的负载曲线与发生过的系统事件。</div>';
     }
-    html += baselineVerdictHtml(r);
+    var html = baselineVerdictHtml(r);
     html += baselineTimelineHtml(r);
     html += '<div class="bas-sec-head"><b>这段时间的汇总</b><span>整段平均 · 最高 · 总量</span></div>';
     html += baselineMetricStrip(r.stats || {});
@@ -636,12 +730,6 @@
     var metricKey = state.baselineMetric || 'cpu';
     var metric = BASELINE_METRICS[0];
     BASELINE_METRICS.forEach(function (m) { if (m.key === metricKey) metric = m; });
-    html += '<div class="rseg bas-metrics" role="group" aria-label="指标选择">' +
-      BASELINE_METRICS.map(function (m) {
-        var on = m.key === metricKey;
-        return '<button type="button" class="rseg-btn' + (on ? ' on' : '') + '" data-baseline-metric="' + m.key +
-          '" role="radio" aria-checked="' + (on ? 'true' : 'false') + '" style="--nc:' + m.color + '">' + esc(m.label) + '</button>';
-      }).join('') + '</div>';
     var hasHourly = (p.hourly || []).some(function (h) { return h[metric.key] && h[metric.key].med != null; });
     var colorVar = ' style="--bas-c:' + metric.color + '"';
     html += '<div class="bas-pgrid">';

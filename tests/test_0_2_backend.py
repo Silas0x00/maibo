@@ -422,9 +422,9 @@ def test_judgment():
               "依据包含阈值 / 单位 / 对象")
         check(all(not (e["type"] == "alert_trigger" and str(e.get("source_id")) == str(eid))
                   for e in j2["recent_changes"])
-              and len(j2["todo"]) == j2["pending_count"]
+              and len(j2["todo"]) <= 3 and j2["pending_count"] == 1
               and j2["watch_count"] == len(j2["watch"]),
-              "待办 / 留意数量与列表一致，待办中的告警触发不再重复进最近变化")
+              "待办最多 3 条且计数为真实总数，待办中的告警触发不再重复进最近变化")
         mon.events.add("reboot", "系统已重启", detail="测试", level="info", now=now - 60)
         mon._events_ts = 0
         mon._events_cache = None
@@ -461,6 +461,27 @@ def test_judgment():
               and all(t["source"] != "service" for t in j5["todo"])
               and j5["watch_count"] == len(j5["watch"]),
               "systemd 失败服务进入留意且数量与列表一致")
+        sn5b = mon._build_snapshot(base_sample, docker_off,
+                                   dict(settings, ignored_services=["demo.service"]), now)
+        j5b = sn5b["judgment"]
+        check(all(t.get("id") != "demo.service" for t in j5b["watch"])
+              and j5b["watch_count"] == j5["watch_count"] - 1
+              and sn5b["services"]["failed_count"] == 1
+              and any(u.get("unit") == "demo.service" for u in sn5b["services"]["failed_items"]),
+              "已忽略的失败服务不进入结论留意，服务真实失败状态仍保留")
+
+        # 留意超过 5 条：列表截断为 5 条，watch_count 仍为真实总数（前端补「另有 N 项」）
+        for i in range(4):
+            wid = mon.alerts._insert_event(
+                "temp_high", "温度超过 90°C · 节点 %d" % i, "节点 %d" % i, "温度", "temp",
+                93.0, "°C", 90, now - 100 - i, "详情", now=now - 90 - i)
+            mon.alerts.set_event_state(wid, "watching", user="dev", now=now)
+        mon._alerts_cache = None
+        mon._alerts_ts = 0
+        j6 = mon._build_snapshot(base_sample, docker_off, settings, now)["judgment"]
+        check(j6["watch_count"] == 6 and len(j6["watch"]) == 5
+              and j6["label"] == "6 项留意" and j6["level"] == "notice",
+              "留意超过 5 条时 watch_count 保留真实总数、列表截断为 5 条")
         mon.events.clear_all()
         mon.alerts.clear_all()
         mon.stop()

@@ -657,27 +657,50 @@ def test_info_pop_copy():
     html = (ROOT / "package" / "app" / "www" / "index.html").read_text(encoding="utf-8")
     css = (ROOT / "package" / "app" / "www" / "maibo.css").read_text(encoding="utf-8")
     start = js.index("var INFO = {")
-    end = js.index("  var state = {", start)
+    end = js.index("\n  };\n", start) + len("\n  };\n")
     block = js[start:end]
     rest = js[:start] + js[end:]
     keys = re.findall(r"^    ([a-z_]+): \{$", block, re.M)
-    check(len(keys) == 42, "INFO 为 42 条已挂载参数")
+    check(len(keys) == 49, "INFO 为 49 条已挂载参数")
     check("fstype" not in keys and "disk_health" not in keys,
           "未挂载的 fstype / disk_health 已删除")
     mounted = []
     for k in keys:
         if k.startswith("mem_type_"):
             continue
-        if (('data-info="%s"' % k) in html or ("'%s'" % k) in rest
-                or ('data-info="%s"' % k) in js):
+        if (('data-info="%s"' % k) in html
+                or ('data-info="%s"' % k) in js
+                or ("infoBtn('%s'" % k) in rest
+                or re.search(r"['\"]%s['\"],\s*['\"]pro-only['\"]" % k, rest)):
             mounted.append(k)
-    check(len(mounted) == 37 and "data-memcat" in js and "'mem_type_' + cat" in js,
-          "37 个 data-info 条目与 5 个内存分类均有挂载入口")
-    check('class="ip-def"' in js and "<em>为什么重要</em>" in js and "<em>怎么看</em>" in js
-          and "<em>是什么</em>" not in js and "为什么关注" not in js,
-          "infoRowsHtml 为定义段 + 为什么重要 + 怎么看，无旧标签")
-    for bad in ("需要 SMART 权限", "不冒充", "最小二乘", "自启动以来", "至少积累约 30 分钟"):
+    check(len(mounted) == 44 and "data-memcat" in js and "'mem_type_' + cat" in js,
+          "44 个 data-info 条目与 5 个内存分类均有精确挂载入口")
+    check('data-info="disk_temp"' in html, "硬盘温度卡挂载 disk_temp 说明入口")
+    for k in ("mem_available", "swap", "net_ifaces", "net_ports", "storage_topo",
+              "container_totals", "accel_metrics"):
+        check(k in keys, "新增主要指标说明条目：%s" % k)
+    check('class="ip-def"' in js and "<em>参考意义</em>" in js and "<em>判读方式</em>" in js
+          and "<em>为什么重要</em>" not in js and "<em>怎么看</em>" not in js
+          and "为什么关注" not in js,
+          "infoRowsHtml 为定义段 + 参考意义 + 判读方式，无旧标签")
+    check('aria-describedby="infoPop" aria-expanded="false"' in html
+          and "function setPopTriggerExpanded(t, on)" in js
+          and "popEl.dataset.pinned = popPinned ? 'true' : 'false';" in js
+          and "if (popEl && e && e.target && (e.target === popEl || popEl.contains(e.target))) return;" in js
+          and ".infopop[data-pinned=\"true\"]" in css
+          and ".ip-body {" in css and "max-height: min(62vh, 360px);" in css
+          and ".infoi::after { inset: -14.5px; }" in css,
+          "信息气泡支持 aria 关联 / 固定态复制 / 内部滚动与粗指针 44px 热区")
+    for bad in ("需要 SMART 权限", "不冒充", "最小二乘", "自启动以来", "至少积累约 30 分钟",
+                "节能（powersave）在 AMD 平台", "同时存在多项风险", "还能估算可用时间",
+                "Maibo 不读取平台内部接口"):
         check(bad not in block, "INFO 不含旧文案片段：%s" % bad)
+    check("休眠或状态未知的机械硬盘默认跳过读取" in block
+          and "acpi-cpufreq 下固定在最低频率" in block
+          and "缓冲区 + 系统缓存 + 可回收 Slab" in block
+          and "非 0 表示至少有一项成立" in block
+          and "允许唤醒休眠硬盘" in block,
+          "INFO 事实口径修正：休眠跳过、调频驱动、缓存口径与 NVMe 严重警告")
     check("width: min(340px, calc(100vw - 16px))" in css
           and ".ip-def {" in css and "grid-template-columns: max-content" not in css
           and '.infopop[data-kind="tip"]' in css,
@@ -2078,9 +2101,10 @@ def test_sensors_page_layout():
           and 'id="sensSeriesHead"' in sec and 'id="sensSeriesMeta"' in sec,
           "温度主卡：当前最高读数 / 分类磁贴 / 核心温度曲线 / 曲线开关")
     check('<section class="panel glass sens-drives" id="diskTempCard" aria-labelledby="diskTempTitle" hidden>' in sec
+          and '<h2 id="diskTempTitle">硬盘温度 <button type="button" class="infoi" data-info="disk_temp" aria-label="硬盘温度说明" aria-describedby="infoPop" aria-expanded="false">i</button></h2>' in sec
           and 'id="diskTempMeta"' in sec and 'id="diskTempGrid"' in sec
           and 'id="diskTempNote"' in sec,
-          "硬盘温度独立成卡，默认隐藏，有盘温传感器才显示")
+          "硬盘温度独立成卡，默认隐藏，有盘温传感器才显示，标题带说明入口")
     check('class="herochart sens-chart" data-hero="sensTemp"' in sec
           and 'id="sensAxisMax"' in sec and 'id="sensAxisMid"' in sec and 'id="sensAxisMin"' in sec
           and '<div class="hc-x"><span>—</span><span>—</span><span>此刻</span></div>' in sec,
@@ -2350,21 +2374,26 @@ def test_sensors_page_layout():
           and "thrTagTxt.textContent = '留意 ' + fmtNum(warn, 0) + '°C';" in js
           and "阈值数值移到右侧读数栏" in spec,
           "0.1.19：显示曲线胶囊温度字号统一 11.5px；硬盘卡与行内边距对齐、告警底色收在圆角行内；阈值标签移至右侧读数栏")
-    # 0.1.19：使用引导改为 7 步页内分步聚焦（同 logo、定位与键盘、只自动一次、设置重看）
+    # 0.1.19 / 0.6.19：使用引导改为 9 步页内分步聚焦（同 logo、定位与键盘、只自动一次、设置重看）
     check('<div class="tour-layer" id="tour" hidden>' in html
           and 'id="tourRing"' in html and 'id="tourCard"' in html
           and '<img class="tour-logo" src="logo.png"' in html
           and 'id="onboard"' not in html and "ONBOARD_STEPS" not in js
           and "var TOUR_STEPS = [" in js
-          and "title: '页面导航：切换分区'" in js
+          and "title: '页面导航与搜索'" in js
           and "page: 'cpu'," in js and "targets: ['#rangeSeg']," in js
           and "title: '时间范围：控制趋势时长'" in js
-          and "title: '指标卡：当前值、分项与趋势'" in js
-          and "title: '系统结论与体检'" in js
+          and "title: '指标卡与详情抽屉'" in js
+          and "title: '系统结论与一键体检'" in js
           and "targets: ['#ovStatBtn']," in js
-          and "title: '传感：当前最高温'" in js
-          and "title: '硬盘温度：逐盘查看'" in js
-          and "title: '开始使用'" in js
+          and "title: '回看：历史回放与时段规律'" in js
+          and "title: '传感与硬盘温度'" in js
+          and "title: '容器与服务：明细、目录与端口'" in js
+          and "title: '通知中心与外部通知'" in js
+          and "title: '设置与开始使用'" in js
+          and "id=\"tourStep\">1 / 9<" in html
+          and 'id="firstRunTour"' in html and 'id="aboutTour"' not in html
+          and 'id="reopenOnboard"' in html and "var reopenOnboard = byId('reopenOnboard');" in js
           and "function updateTourGeometry()" in js and "function maybeShowTour()" in js
           and "function openTour(index)" in js and "function closeTour(mark)" in js
           and "localStorage.setItem(ONBOARD_KEY, '1');" in js
@@ -2373,11 +2402,12 @@ def test_sensors_page_layout():
           and "if (e.key === 'ArrowRight') { e.preventDefault(); nextTour(); }" in js
           and "请先保存或放弃告警规则修改，再开始引导" not in js
           and "closeSettings(true);\n      setTimeout(function () { openTour(0); }, 200);" in js
+          and "closeSettings(true);\n      setTimeout(function () { openTour(0); }, 220);" not in js
           and ".tour-ring {" in css and ".tour-card {" in css
           and "box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent), 0 0 0 9999px var(--tour-veil);" in css
           and ".tour-ring, .tour-card, .tour-dot," in css
           and "使用引导：页内分步聚焦" in spec,
-          "0.1.19：使用引导 7 步页内聚焦（logo.png、跨页定位、Esc/←→/Tab、只自动一次、设置重看时自动保存未提交修改且不再拦截）")
+          "0.6.19：使用引导 9 步页内聚焦（logo.png、跨页定位、Esc/←→/Tab、只自动一次；0.6.22 起重看入口收敛到设置通用）")
 
     # 0.1.23：真机证实 disk 组无法解锁 SMART，移除 disk 组并如实说明需要系统权限
     priv = (ROOT / "package" / "config" / "privilege").read_text(encoding="utf-8")
@@ -2385,7 +2415,9 @@ def test_sensors_page_layout():
           and "root" not in priv
           and "系统磁盘组" not in js and "系统磁盘组" not in html
           and "应用包已声明加入系统磁盘组" not in js
-          and "普通应用账号无法读取" in js and "需要系统权限" in js
+          and "普通应用账号无法读取" in html
+          and "硬盘 SMART 等需要系统权限的项目无法读取时会写明原因" in js
+          and "需要系统权限" in js
           and "需要系统权限" in html and "不提权" in html
           and "当前版本不申请" not in js and "当前版本不申请" not in html
           and "当前版本未声明" not in js and "当前版本未声明" not in html
@@ -2547,7 +2579,10 @@ def test_ui_unification():
           or "transform: scale(var(--press));" in css, "统一按下反馈：主控件 scale(.97)")
     check("transform: scale(var(--press-icon))" in css, "小图标按下用 scale(.94)")
     check(".switch:disabled" in css, "开关禁用态有样式（不再是可点错觉）")
-    check(".infoi::after" in css and "inset: -7px" in css, "信息按钮热区扩到 29px（视觉仍 15px）")
+    check(".infoi::after" in css and "inset: -7px" in css
+          and "  .infoi { min-width: 0; min-height: 0; }" in css
+          and "  .infoi::after { inset: -14.5px; }" in css,
+          "信息按钮桌面热区扩到 29px；粗指针保持 15px 视觉并用伪元素扩到约 44px")
     check(".notif-close:hover" in css, "通知面板关闭按钮补悬停反馈")
     check(".drv-row:hover" in css, "硬盘行补悬停反馈")
 
@@ -2645,8 +2680,9 @@ def test_settings_p0_ux():
           and ".settings-head h2 {" in css
           and ".settings-head { min-height: 46px;" in css
           and ".settings-main { padding: 12px 16px 14px; }" in css
-          and 'class="snav" data-spane="notify"' in html and 'data-sbody="notify"' in html,
-          "七个分区不再重复 <h2>；移动端头部与内容区收紧，保留 ruleactions 负外边距基准")
+          and 'class="snav" data-spane="notify"' in html and 'data-sbody="notify"' in html
+          and 'class="ruleactions"' not in html and "class=\"notify-actions\"" not in js,
+          "七个分区不再重复 <h2>；移动端头部与内容区收紧，已移除底部粘性操作条")
     check('<div class="sgroup">数据</div>' in html
           and 'class="snav" data-spane="data"' in html
           and 'data-sbody="data"' in html and 'id="dataStats" class="datastats"' in html
@@ -2757,8 +2793,10 @@ def test_settings_p0_ux():
           and "function syncRuleState()" in js
           and "if (state.rulesDirty && !rulesSaving) autoSaveRules();" in js
           and "function flushSettingsSaves()" in js
-          and "if (reset) reset.disabled = force;" in js,
-          "输入实时刷新卡片状态；校验错误时阻止自动保存；切换分区或关闭设置时刷新未提交改动；恢复默认按钮不因个别字段错误被锁死")
+          and "function setRuleButtonsDisabled(" not in js and "function resetRules(" not in js
+          and 'id="rulesReset"' not in html and 'id="rulesState"' in html
+          and "rulesStateTimer = setTimeout(function () {" in js,
+          "输入实时刷新卡片状态；校验错误时阻止自动保存；切换分区或关闭设置时刷新未提交改动；规则状态提示自动收起且移除全局恢复默认按钮")
 
     # 4) 规范 + 台账关键字
     check("## 设置" in spec
@@ -3281,7 +3319,8 @@ def test_0_1_29_prelaunch_fixes():
     check("容器停止" not in man and "建议动作" not in man and "两套显示密度" not in man
           and "四态处置与稍后提醒" in man and "简约 / 专业两种视图" in man,
           "P1-05 manifest desc 按真实能力改写（无容器停止 / 建议动作 / 两套显示密度）")
-    check("删除全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒；不影响历史采样。" in html
+    check("删除全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒" in html
+          and "不影响历史采样" in html
           and "关闭提醒" not in html and "关闭提醒" not in js
           and "处置状态（已处理 / 长期关注）与稍后提醒" in js,
           "P1-03 清空告警记录说明与后端实际清理范围一致，全站无「关闭提醒」")
@@ -3370,7 +3409,7 @@ def test_0_1_29_prelaunch_fixes():
     check(all("aria-hidden" in m.group(0) for m in re.finditer(r"<svg\b[^>]*>", html))
           and js.count('<svg class="ic" aria-hidden="true"') == js.count('<svg class="ic"')
           and '<kbd>Esc</kbd>' in html
-          and len(re.findall(r"<h3\b", html)) == 3 and html.count('<h3 class="ssh">') == 3
+          and len(re.findall(r"<h3\b", html)) == 5 and html.count('<h3 class="ssh">') == 5
           and ".tablehead h2" in css and ".pool-title h3" in css and "summary h2" in css,
           "P3-04 / P3-06：装饰 SVG 全部 aria-hidden，页面标题为 h2（保留设置分组 h3），Esc 大小写统一")
 
@@ -3754,18 +3793,23 @@ def test_0_1_33_copy_no_readonly():
 
     check(no_readonly_positioning(html) and no_readonly_positioning(js),
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
-    check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' in html
+    check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' not in html
           and "本机运行，界面内置于应用" in html
-          and 'id="aboutVersion">0.6.18<' in html
-          and "默认仅本机、默认浅色可切深色；不做多机纳管与账号体系；外部通知默认关闭，开启后仅向管理员配置的渠道发送。" in html
+          and 'id="aboutVersion">0.6.22<' in html
+          and 'id="repoLink" href="https://github.com/Silas0x00/maibo"' in html
+          and "项目开源地址" in html and "GitHub 仓库" in html
+          and "源码、版本发布与手动安装包" in html
+          and "非应用中心版本可从这里下载" in html
+          and 'id="aboutTour"' not in html and 'id="readmeLink"' not in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于称「面向飞牛 fnOS 的系统监控应用」，版本 0.6.18；页脚与边界行不再以只读作定位")
+          "设置 → 关于移除对外标语 / 旧引导 / README 行，新增项目开源地址并显示版本 0.6.22")
     check('id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer"' in html
           and "飞牛应用开放平台开发文档" in html,
           "设置 → 关于「文档依据」提供飞牛应用开放平台开发文档跳转链接")
     check("只看，不动 NAS" not in html
           and "不做写操作" not in html and "不修改 NAS" not in html
-          and "默认仅本机运行：不需要账号，也不做多机纳管；外部通知默认关闭" in html,
+          and "默认仅本机运行：不需要账号，也不做多机纳管" in html
+          and "外部通知默认关闭，只有管理员在「通知」中开启渠道后，才会向对应渠道发送告警" in html,
           "meta 描述与设置说明去掉写死只读定位的措辞，并同步外部通知边界")
     check("只读" not in engine_py and "只读" not in alerts_py
           and '"系统基础统计"' in engine_py
@@ -3784,10 +3828,11 @@ def test_0_1_33_copy_no_readonly():
           and "dminiHtml('i-server', 'c-gray', '类型', '服务', '', '系统服务')" in js,
           "阵列 readonly 状态展示为「写保护」；引导 / 来源说明 / 服务抽屉改用中性表述")
     check("## 对外称呼与实现边界" in spec
-          and "面向飞牛 fnOS 的系统监控应用。" in spec
+          and "「设置 → 关于」不放对外标语与边界行" in spec
+          and "#repoLink" in spec and "项目开源地址" in spec
           and "写保护" in spec
           and "当前版本实现仍保持只读采集" in spec,
-          "规范同步 0.1.33：对外称「系统监控」、写保护状态与实现边界说明")
+          "规范同步 0.1.33 / 0.6.22：对外称「系统监控」、写保护状态、关于页开源地址与实现边界说明")
 
 
 # ---------- [27] 0.1.34：图表提示、存储 / 传感联动、抽屉彩色 hero 与今日标记 ----------

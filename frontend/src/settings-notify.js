@@ -144,14 +144,22 @@
   function setNotifyState(text, isErr) {
     var el = byId('notifyState');
     if (!el) return;
+    if (notifyStateTimer) { clearTimeout(notifyStateTimer); notifyStateTimer = 0; }
     el.textContent = text || '';
     el.classList.toggle('is-err', !!isErr);
+    el.hidden = !text;
+    if (text && !isErr && text !== '正在保存…') {
+      notifyStateTimer = setTimeout(function () {
+        notifyStateTimer = 0;
+        if (el.textContent === text) { el.textContent = ''; el.hidden = true; }
+      }, 2400);
+    }
   }
 
   function markNotifyDirty() {
     state.notifyDirty = true;
     notifySaveRev++;
-    setNotifyState('修改后自动保存', false);
+    setNotifyState('', false);
   }
 
   function notifyFlushWaiters(ok, err) {
@@ -325,8 +333,8 @@
       var items = lg.items || [];
       if (!items.length) {
         html += '<div class="gh-empty">' + (filtered
-          ? '没有符合筛选条件的发送记录。 <button type="button" class="link" data-notify-log-clear-filter="1">清除筛选</button>'
-          : '暂无发送记录。') + '</div>';
+          ? '没有符合筛选条件的发送记录 <button type="button" class="link" data-notify-log-clear-filter="1">清除筛选</button>'
+          : '暂无发送记录') + '</div>';
       } else {
         items.forEach(function (it) {
           var chLabel = it.channel_label || notifyChannelLabel(it.channel);
@@ -392,7 +400,7 @@
       return;
     }
     if (!state.notify.admin) {
-      html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道。</div>';
+      html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道</div>';
       if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
       return;
     }
@@ -435,11 +443,11 @@
     }
     html += '<div class="nblock">' +
       '<div class="nrow rseg-row">' +
-        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）；仅记录模式的告警不会推送。</span></div>' +
+        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>仅记录模式的告警不会推送</span></div>' +
         '<div class="rseg" id="notifySev" role="radiogroup" aria-label="推送级别">' + sevBtns + '</div>' +
       '</div>' +
       '<div class="nrow">' +
-        '<div class="st"><b>恢复时通知</b><span>告警恢复时也向已开启的渠道发送一条恢复通知。</span></div>' +
+        '<div class="st"><b>恢复时通知</b><span>告警恢复时也向已开启的渠道发送一条恢复通知</span></div>' +
         sw('data-notify-recovered="1"', d.recovered !== false, '恢复时通知') +
       '</div>' +
       '</div>';
@@ -465,8 +473,9 @@
           '<a class="sbtn fauth-open" href="' + esc(authUrl) + '" target="_blank" rel="noopener noreferrer" data-feishu-auth-open="1">打开飞书授权页</a>' +
           '<button type="button" class="sbtn" data-feishu-auth-cancel="1">取消</button>' +
         '</div>' +
-        '<span class="fauth-hint">推荐在电脑直接打开；NAS 上不方便打开时，复制上面的链接发到手机或另一台电脑打开，在飞书里确认后会自动完成绑定，无需手动填写 App ID / Secret。链接约 ' +
-        mins + ' 分钟内有效' + (fa.error ? ' · ' + esc(fa.error) : '') + '。</span>' +
+        '<span class="fauth-hint ssline"><span>推荐在电脑直接打开；NAS 上不方便打开时，复制上面的链接发到手机或另一台电脑打开</span>' +
+        '<span>在飞书里确认后自动完成绑定，无需手动填写 App ID / Secret</span>' +
+        '<span>链接约 ' + mins + ' 分钟内有效' + (fa.error ? ' · ' + esc(fa.error) : '') + '</span></span>' +
         '</div>';
     } else if (feAuthFailed) {
       feAuthHtml = '<div class="fauth is-err" role="alert">' +
@@ -477,12 +486,13 @@
     if (feConnected) {
       feIntro = '<div class="fauth is-ok"><span class="pill ok"><i></i>已授权</span>' +
         '<span>已通过飞书一键授权连接' + (fe.brand === 'lark' ? '（Lark 国际版）' : '') +
-        '，通知会发送到授权账号的飞书私聊。</span>' +
+        '，通知会发送到授权账号的飞书私聊</span>' +
         '<button type="button" class="sbtn" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>重新授权</button>' +
         '</div>';
     } else if (!feAuthActive && !feAuthFailed) {
       feIntro = '<div class="fauth-intro">' +
-        '<span>点击生成飞书授权链接，在飞书确认后自动创建应用机器人并连接；可复制链接到手机或另一台设备打开，无需填写 App ID / Secret。</span>' +
+        '<span class="ssline"><span>点击生成飞书授权链接，在飞书确认后自动创建应用机器人并连接</span>' +
+        '<span>可复制链接到手机或另一台设备打开，无需填写 App ID / Secret</span></span>' +
         '<button type="button" class="sbtn primary" data-feishu-auth-start="1"' + (state.feishuBusy ? ' disabled' : '') + '>' +
         (state.feishuBusy ? '正在生成链接…' : '一键授权飞书') + '</button></div>';
     }
@@ -495,8 +505,9 @@
     html += '<div class="ncard' + (d.channels.feishu.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
         '<div class="ncard-title"><b>飞书机器人</b><span>' +
-        (feConnected ? '已通过飞书一键授权连接，通知发送到授权账号的飞书私聊；也可以用群机器人 Webhook 发送到群聊。'
-          : '通过飞书一键授权连接，通知发送到你的飞书私聊；也可以用群机器人 Webhook 发送到群聊。') + '</span></div>' +
+        (feConnected ? '已通过飞书一键授权连接，通知发送到授权账号的飞书私聊'
+          : '通过飞书一键授权连接，通知发送到你的飞书私聊') +
+        '</span><span>也可以用群机器人 Webhook 发送到群聊</span></div>' +
         pill(!!fe.configured) +
         sw('data-notify-enabled="feishu"', !!d.channels.feishu.enabled, '启用飞书机器人') +
       '</div>' +
@@ -505,9 +516,9 @@
       '<details class="nadv"' + (fe.webhook_url_set ? ' open' : '') + '>' +
         '<summary>群机器人 Webhook（备选）</summary>' +
         '<ol class="nguide">' +
-          '<li>在飞书群聊右上角打开「设置 → 群机器人 → 添加机器人」，选择「自定义机器人」并加入群聊。</li>' +
-          '<li>复制生成的 Webhook 地址；如果开启了签名校验，同时复制签名密钥（用关键词校验时，关键词可填「脉搏」或「Maibo」）。</li>' +
-          '<li>粘贴到下方并保存，点「发送测试」确认群里收到消息。</li>' +
+          '<li>在飞书群聊右上角打开「设置 → 群机器人 → 添加机器人」，选择「自定义机器人」并加入群聊</li>' +
+          '<li>复制生成的 Webhook 地址；如果开启了签名校验，同时复制签名密钥（用关键词校验时，关键词可填「脉搏」或「Maibo」）</li>' +
+          '<li>粘贴到下方并保存，点「发送测试」确认群里收到消息</li>' +
         '</ol>' +
         '<div class="nfields">' +
           field('Webhook 地址', inputBox('url', 'secrets.feishu.webhook_url', d.secrets.feishu.webhook_url,
@@ -517,7 +528,7 @@
             (fe.secret_set ? '已保存，留空保持不变' : '未设置签名校验'), 'autocomplete="new-password"'), true) +
         '</div>' +
       '</details>' +
-      '<div class="nfoot"><span class="nhint">已一键授权时通过飞书私聊发送到授权账号；清除凭据后改用群机器人 Webhook 发送到群聊。保存后地址与密钥不再回显。</span>' +
+      '<div class="nfoot"><span class="nhint ssline"><span>已一键授权时通过飞书私聊发送到授权账号；清除凭据后改用群机器人 Webhook 发送到群聊</span><span>保存后地址与密钥不再回显</span></span>' +
         '<button type="button" class="sbtn" data-notify-test="feishu"' + (fe.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="feishu"' + ((fe.webhook_url_set || fe.secret_set || fe.app_set) ? '' : ' disabled') + '>清除凭据</button>' +
       '</div>' +
@@ -537,7 +548,7 @@
       '<svg class="ic dd-chev" aria-hidden="true"><use href="#i-chev"/></svg></button></div>';
     html += '<div class="ncard' + (d.channels.email.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
-        '<div class="ncard-title"><b>邮件</b><span>通过 SMTP 发送到指定收件人；邮件带 HTML 排版与纯文本版本，不加载外部图片。先选常用邮箱自动填入服务器，或选「其他邮箱」手动填写。</span></div>' +
+        '<div class="ncard-title"><b>邮件</b><span>通过 SMTP 发送到指定收件人；邮件带 HTML 排版与纯文本版本，不加载外部图片</span><span>先选常用邮箱自动填入服务器，或选「其他邮箱」手动填写</span></div>' +
         pill(!!em.configured) +
         sw('data-notify-enabled="email"', !!d.channels.email.enabled, '启用邮件通知') +
       '</div>' +
@@ -552,9 +563,9 @@
           (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="off" spellcheck="false"')) +
         field('SMTP 密码 / 授权码（可选）', inputBox('password', 'secrets.email.password', d.secrets.email.password,
           (em.auth_set ? '已保存，留空保持不变' : '不认证可留空'), 'autocomplete="new-password"')) +
-        '<p class="nnote">选择常用邮箱只会填入服务器、端口与加密方式，可按需修改；QQ / 163 / 126 等通常填写授权码而不是登录密码，Gmail / iCloud 需应用专用密码。</p>' +
+        '<p class="nnote ssline"><span>选择常用邮箱只会填入服务器、端口与加密方式，可按需修改</span><span>QQ / 163 / 126 等通常填写授权码而不是登录密码，Gmail / iCloud 需应用专用密码</span></p>' +
       '</div>' +
-      '<div class="nfoot"><span class="nhint">SSL/TLS 通常为 465 端口，STARTTLS 通常为 587；账号与密码需同时填写或同时留空。</span>' +
+      '<div class="nfoot"><span class="nhint ssline"><span>SSL/TLS 通常为 465 端口，STARTTLS 通常为 587</span><span>账号与密码需同时填写或同时留空</span></span>' +
         '<button type="button" class="sbtn" data-notify-test="email"' + (em.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="email"' + (em.auth_set ? '' : ' disabled') + '>清除账号密码</button>' +
       '</div>' +
@@ -562,7 +573,7 @@
     // 通用 Webhook
     html += '<div class="ncard' + (d.channels.webhook.enabled ? '' : ' is-off') + '">' +
       '<div class="ncard-head">' +
-        '<div class="ncard-title"><b>通用 Webhook</b><span>向指定地址 POST JSON；使用通用 JSON 事件格式，不绑定具体平台，可加 HMAC-SHA256 签名（X-Maibo-Signature）。</span></div>' +
+        '<div class="ncard-title"><b>通用 Webhook</b><span>向指定地址 POST JSON；使用通用 JSON 事件格式，不绑定具体平台</span><span>可加 HMAC-SHA256 签名（X-Maibo-Signature）</span></div>' +
         pill(!!wh.configured) +
         sw('data-notify-enabled="webhook"', !!d.channels.webhook.enabled, '启用通用 Webhook') +
       '</div>' +
@@ -575,16 +586,16 @@
       '<details class="nadv"' + (wh.url_set ? ' open' : '') + '>' +
         '<summary>接入说明与请求示例</summary>' +
         '<ol class="nguide">' +
-          '<li>接收端提供一个可访问的地址并接受 <code>POST</code> 请求（建议使用 HTTPS）。</li>' +
-          '<li>返回任意 <code>2xx</code> 即视为成功；失败或超时（8 秒）最多尝试 3 次，间隔 1 分钟和 5 分钟。</li>' +
-          '<li>填写签名密钥后，每个请求带 <code>X-Maibo-Signature: sha256=&lt;HMAC-SHA256(密钥, 原始请求体)&gt;</code>，接收端可用同一密钥按原始请求体计算比对。</li>' +
-          '<li>请求头还带 <code>X-Maibo-Event</code>（如 <code>alert_trigger</code> / <code>alert_recover</code> / <code>test</code>）；保存后点「发送测试」可立即验证。</li>' +
-          '<li>请求体为通用 JSON 事件；如果目标平台需要专属消息格式（例如企业微信 Markdown），在接收端自行转换即可。</li>' +
+          '<li>接收端提供一个可访问的地址并接受 <code>POST</code> 请求（建议使用 HTTPS）</li>' +
+          '<li>返回任意 <code>2xx</code> 即视为成功；失败或超时（8 秒）最多尝试 3 次，间隔 1 分钟和 5 分钟</li>' +
+          '<li>填写签名密钥后，每个请求带 <code>X-Maibo-Signature: sha256=&lt;HMAC-SHA256(密钥, 原始请求体)&gt;</code>，接收端可用同一密钥按原始请求体计算比对</li>' +
+          '<li>请求头还带 <code>X-Maibo-Event</code>（如 <code>alert_trigger</code> / <code>alert_recover</code> / <code>test</code>）；保存后点「发送测试」可立即验证</li>' +
+          '<li>请求体为通用 JSON 事件；如果目标平台需要专属消息格式（例如企业微信 Markdown），在接收端自行转换即可</li>' +
         '</ol>' +
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.18",\n' +
+        '  "version": "0.6.22",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +
@@ -601,7 +612,7 @@
         '}' +
         '</pre>' +
       '</details>' +
-      '<div class="nfoot"><span class="nhint">请求体包含来源、版本、事件类型与中文标签、严重程度、标题、对象、详情与纯文本摘要。</span>' +
+      '<div class="nfoot"><span class="nhint">请求体包含来源、版本、事件类型与中文标签、严重程度、标题、对象、详情与纯文本摘要</span>' +
         '<button type="button" class="sbtn" data-notify-test="webhook"' + (wh.configured ? '' : ' disabled') + '>发送测试</button>' +
         '<button type="button" class="sbtn" data-notify-clear-secret="webhook"' + ((wh.url_set || wh.secret_set) ? '' : ' disabled') + '>清除凭据</button>' +
       '</div>' +
@@ -614,13 +625,9 @@
       '<button type="button" class="sbtn" data-notify-log-refresh="1">刷新</button></div>' +
       '<div class="nlog-filters" id="notifyLogFilters"></div>' +
       '<div id="notifyLog" class="nlog"></div>' +
-      '<p class="datanote">发送记录保留近 1 年、最多 1000 条，每页 20 条；已完成任务保留 30 天；发送失败最多尝试 ' +
-      Number(n.max_attempts || 3) + ' 次（退避 60 秒 / 5 分钟）。告警详情中也可查看该条告警的外发记录。</p>' +
+      '<p class="datanote ssline"><span>发送记录保留近 1 年、最多 1000 条，每页 20 条；已完成任务保留 30 天</span>' +
+      '<span>发送失败最多尝试 ' + Number(n.max_attempts || 3) + ' 次（退避 60 秒 / 5 分钟）；告警详情中也可查看该条告警的外发记录</span></p>' +
       '</div></details>';
-    html += '<div class="notify-actions">' +
-      '<span class="rulehint" id="notifyState" role="status" aria-live="polite">' +
-      (state.notifySaving ? '正在保存…' : '修改后自动保存') + '</span>' +
-      '</div>';
     if (!force && host._built && host._html === html) {
       renderNotifyLog();
       return;
@@ -716,7 +723,7 @@
       }
       if (rev !== notifySaveRev) {
         // 保存期间继续输入：保留草稿，等失焦 / 回车再保存，不打断输入
-        setNotifyState('修改后自动保存', false);
+        setNotifyState('', false);
         return;
       }
       state.notifyDirty = false;
@@ -917,8 +924,8 @@
       title: isEmail ? '清除邮箱账号密码' : ('清除' + label + '凭据'),
       html: '<p>将删除本机保存的' + (isEmail ? ' SMTP 账号与密码'
         : (isFeishu ? '飞书一键授权凭据与 Webhook 地址、签名密钥' : '凭据（地址与签名密钥）')) +
-        '，并自动关闭「' + esc(label) + '」渠道。</p>' +
-        '<p>已发送的通知记录不受影响；清除后无法恢复。</p>',
+        '，并自动关闭「' + esc(label) + '」渠道</p>' +
+        '<p>已发送的通知记录不受影响；清除后无法恢复</p>',
       confirmLabel: isEmail ? '清除账号密码' : '清除凭据',
       danger: true,
       onConfirm: function () {

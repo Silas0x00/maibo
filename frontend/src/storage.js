@@ -370,7 +370,7 @@
           ' data-poolseg-avail="' + esc(fmtBytes(v.avail)) + '"' +
           ' data-poolseg-total="' + esc(totalTxt) + '"' +
           ' data-poolseg-pct="' + esc(pctTxt) + '"' +
-          ' role="button" tabindex="0" aria-label="' +
+          ' role="button" tabindex="0" aria-describedby="infoPop" aria-expanded="false" aria-label="' +
           esc(label + ' 已用 ' + pctTxt + ' · ' + usedTxt + ' / ' + totalTxt + '，查看占比与可用空间') + '"' +
           ' style="flex:' + g + ' 1 0"><i style="width:' + p.toFixed(1) + '%"></i></span>';
       }).join('');

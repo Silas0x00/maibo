@@ -44,7 +44,7 @@ RULE_META = [
     {
         "id": "temp_high", "name": "CPU 温度过高", "desc": "CPU 封装温度持续超过阈值；GPU / NPU 温度按同一上限标红提示",
         "kind": "threshold", "unit": "°C",
-        "hint": "通用建议：轻载 30–50°C、负载 60–85°C；持续 ≥90°C 应检查散热（上限以 CPU 型号规格为准）。",
+        "hint": "通用建议：轻载 30–50°C、负载 60–85°C\n持续 ≥90°C 应检查散热（上限以 CPU 型号规格为准）",
         "defaults": {"enabled": True, "threshold": 90, "duration_min": 3},
         "fields": [
             {"key": "enabled", "label": "启用", "type": "bool", "default": True},
@@ -57,7 +57,7 @@ RULE_META = [
     {
         "id": "disk_temp", "name": "硬盘温度", "desc": "单块机械硬盘 / 固态硬盘温度达到留意或告警阈值",
         "kind": "threshold", "unit": "°C",
-        "hint": "通用建议：机械硬盘日常 30–45°C、≥55°C 需警惕；SATA 固态 60°C 留意 / 70°C 告警；NVMe 70°C 留意 / 80°C 告警（高负载短时升温常见）。",
+        "hint": "通用建议：机械硬盘日常 30–45°C、≥55°C 需警惕\nSATA 固态 60°C 留意 / 70°C 告警；NVMe 70°C 留意 / 80°C 告警（高负载短时升温常见）",
         "defaults": {
             "enabled": True,
             "warn_hdd": 45, "crit_hdd": 55,

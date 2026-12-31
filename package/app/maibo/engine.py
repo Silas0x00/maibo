@@ -19,7 +19,7 @@ from .docker_client import (DockerClient, DockerEventWatcher, DockerPoller,
 from .events import SystemEvents
 from .exports import export_alerts_csv, export_history_csv
 from .history import History
-from .judgment import build_judgment
+from .judgment import build_judgment, health_list_lines
 from .notify import Notifier
 
 log = logging.getLogger("maibo.engine")
@@ -753,8 +753,6 @@ class Monitor:
             add("npu", "NPU", "no", "未检测到", "本机没有检测到 NPU")
         # 固定边界（与 docs/data-sources.md 一致）
         add("ups", "UPS · 电池", "no", "未检测到", "本机没有检测到 UPS / 电池")
-        add("bluetooth", "蓝牙 · 声效", "no", "不做", "不采集蓝牙 / 声效")
-        add("fanctl", "风扇控制 · 蜂鸣器", "no", "不做", "不提供风扇控制与蜂鸣器操作")
         return items
 
     def _build_snapshot(self, sample, docker_snap, settings, now):
@@ -764,7 +762,6 @@ class Monitor:
         with self._lock:
             ports = [dict(p) for p in self._ports]
             services = copy.deepcopy(self._services)
-
         # 端口 → 容器名映射
         port_owner = {}
         if docker_snap.get("available"):
@@ -867,7 +864,8 @@ class Monitor:
         judgment = build_judgment(
             sample, alerts_data, capabilities, self._events_cache,
             failed_units=failed_units, now=now_i,
-            first_sample_ts=totals.get("first_sample_ts"))
+            first_sample_ts=totals.get("first_sample_ts"),
+            ignored_units=(settings or {}).get("ignored_services"))
         sn = {
             "loading": False,
             "ts": now_i,
@@ -1372,13 +1370,7 @@ class Monitor:
             if metrics["services_failed"]:
                 s += "，%d 个失败" % int(metrics["services_failed"])
             lines.append(s)
-        if todo:
-            lines.append("需要处理：")
-            for it in todo:
-                lines.append("- %s" % (it.get("subject") or it.get("title") or it.get("rule_name") or "待处理"))
-        if watch and len(watch) <= 5:
-            lines.append("需留意：" + "、".join(
-                (it.get("subject") or it.get("title") or it.get("rule_name") or "留意项") for it in watch))
+        lines.extend(health_list_lines(todo, watch, j.get("pending_count"), j.get("watch_count")))
         if blind:
             lines.append("暂无法读取：" + "、".join(b.get("label") or b.get("key") or "" for b in blind))
         lines.append("由 脉搏 Maibo 在本机生成，不含主机名 / IP / 序列号。")

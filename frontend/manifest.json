@@ -1,6 +1,7 @@
 {
   "sources": [
     "core.js",
+    "info-dict.js",
     "ui-kit.js",
     "share.js",
     "charts.js",

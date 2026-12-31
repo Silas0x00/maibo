@@ -6,7 +6,7 @@
     return {
       refresh_interval: 2,
       collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
-      watchlist: [], aliases: {}
+      watchlist: [], aliases: {}, ignored_services: []
     };
   }
 
@@ -20,6 +20,87 @@
         '<span class="dd-check" aria-hidden="true"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>' +
         '</button>';
     }).join('') + '</div>';
+  }
+
+  var WATCH_KIND_LABELS = { disk: '磁盘', container: '容器', service: '服务', process: '进程' };
+
+  function watchAliasDisplayName(kind, id) {
+    var name = entityCurrentName(kind, id);
+    if (kind === 'process' && (!name || name === id)) return 'PID ' + id;
+    return name || id;
+  }
+
+  function renderWatchAliasBox() {
+    var host = byId('watchAliasBox');
+    if (!host) return;
+    var s = currentSettings();
+    var watch = (s && s.watchlist) || [];
+    var aliasMap = (s && s.aliases) || {};
+    var keys = [];
+    function addKey(k) { if (k && keys.indexOf(k) === -1) keys.push(k); }
+    watch.forEach(addKey);
+    Object.keys(aliasMap).forEach(function (k) { if (aliasMap[k]) addKey(k); });
+    var locked = state.admin === false;
+    var lockAttr = locked ? ' disabled title="仅管理员可以修改关注与别名"' : '';
+    var html = '';
+    if (!keys.length) {
+      html = '<div class="wal-empty">暂无关注对象与别名，可在容器、服务、磁盘或进程详情抽屉中设置</div>';
+    } else {
+      html = '<div class="wlist">' + keys.map(function (key) {
+        var p = parseEntityKey(key);
+        var kind = p ? p.kind : '';
+        var id = p ? p.id : key;
+        var kindLabel = WATCH_KIND_LABELS[kind] || kind || '对象';
+        var alias = aliasMap[key] || '';
+        var watched = watch.indexOf(key) !== -1;
+        var curName = watchAliasDisplayName(kind, id);
+        var title = alias || curName;
+        var subBits = [kindLabel];
+        if (alias && curName && curName !== alias) subBits.push('原名 ' + curName);
+        var tags = (watched ? '<span class="tag is-watch">关注</span>' : '') +
+          (alias ? '<span class="tag">别名</span>' : '');
+        var acts = '<button type="button" class="sbtn" data-alias-edit="' + esc(key) + '"' + lockAttr + '>' +
+          (alias ? '修改别名' : '设置别名') + '</button>';
+        if (alias) {
+          acts += '<button type="button" class="sbtn" data-alias-clear="' + esc(key) + '"' + lockAttr + '>清除别名</button>';
+        }
+        acts += '<button type="button" class="sbtn" data-watch-toggle="' + esc(key) + '"' + lockAttr + '>' +
+          (watched ? '取消关注' : '关注') + '</button>';
+        return '<div class="wal-row">' +
+          '<div class="wal-main"><b>' + esc(title) + '<span class="wal-tags">' + tags + '</span></b>' +
+          '<span>' + esc(subBits.join(' · ')) + '</span></div>' +
+          '<div class="wal-acts">' + acts + '</div></div>';
+      }).join('') + '</div>';
+    }
+    if (host._html !== html) {
+      host._html = html;
+      host.innerHTML = html;
+    }
+  }
+
+  function renderIgnoredSvcBox() {
+    var host = byId('ignoredSvcBox');
+    if (!host) return;
+    var s = currentSettings();
+    var list = (s && s.ignored_services) || [];
+    var locked = state.admin === false;
+    var lockAttr = locked ? ' disabled title="仅管理员可以恢复失败服务显示"' : '';
+    var html;
+    if (!list.length) {
+      html = '<div class="wal-empty">暂无已忽略的失败服务，可在系统结论或概览「值得关注」中忽略失败服务</div>';
+    } else {
+      html = '<div class="wlist">' + list.map(function (unit) {
+        return '<div class="wal-row">' +
+          '<div class="wal-main"><b>' + esc(unit) + '<span class="wal-tags"><span class="tag">已忽略</span></span></b>' +
+          '<span>系统服务 · 不再出现在系统结论与概览「值得关注」中，服务页仍显示真实状态</span></div>' +
+          '<div class="wal-acts"><button type="button" class="sbtn" data-service-ignore="' + esc(unit) + '"' +
+          lockAttr + '>恢复显示</button></div></div>';
+      }).join('') + '</div>';
+    }
+    if (host._html !== html) {
+      host._html = html;
+      host.innerHTML = html;
+    }
   }
 
   function renderSettingsState() {
@@ -70,6 +151,8 @@
       });
     }
     renderRuleEditor();
+    renderWatchAliasBox();
+    renderIgnoredSvcBox();
     if (state.settingsPane === 'notify' && state.notify) renderNotify();
   }
 
@@ -157,8 +240,9 @@
         '<div class="dsum-file"><span>运行日志（' + Number(totals.log_files || 0) + ' 个文件）</span><b>' +
           esc(fmtBytes(totals.log_bytes || 0)) + '</b></div>' +
       '</div>' +
-      '<p class="dsum-sub">主库 ' + esc(fmtBytes(totals.db_bytes || 0)) + ' · WAL ' +
-        esc(fmtBytes(totals.wal_bytes || 0)) + ' · 只统计应用自己的数据库与日志，不含 NAS 上的其它数据。</p>' +
+      '<p class="dsum-sub ssline"><span>主库 ' + esc(fmtBytes(totals.db_bytes || 0)) + ' · WAL ' +
+        esc(fmtBytes(totals.wal_bytes || 0)) + '</span>' +
+        '<span>只统计应用自己的数据库与日志，不含 NAS 上的其它数据</span></p>' +
       '</div>';
     (ds.groups || []).forEach(function (g) {
       var sum = fmtRowCount(g.rows) + ' 条';
@@ -181,9 +265,10 @@
       html += '</div>';
     });
     if (ds.dbstat === false) {
-      html += '<p class="datanote">当前运行环境不支持按表统计大小，因此只显示条数与时间跨度，不估算。</p>';
+      html += '<p class="datanote">当前运行环境不支持按表统计大小，因此只显示条数与时间跨度，不估算</p>';
     } else {
-      html += '<p class="datanote">表大小按 SQLite 页统计（含索引），与数据库文件总大小略有差异；条数为当前保留期内记录。</p>';
+      html += '<p class="datanote ssline"><span>表大小按 SQLite 页统计（含索引），与数据库文件总大小略有差异</span>' +
+        '<span>条数为当前保留期内记录</span></p>';
     }
     if (host._html !== html) {
       host._html = html;
@@ -200,7 +285,7 @@
       if (!ev) return '';
       var note = '当前有 ' + fmtRowCount(ev.rows) + ' 条告警记录';
       if (g && g.bytes != null) note += '（分类合计 ' + fmtBytes(g.bytes) + '）';
-      return note + '。';
+      return note;
     }
     if (scope === 'history') {
       var gh = dataStatsGroup('history');
@@ -211,25 +296,25 @@
       });
       var note2 = '当前有 ' + fmtRowCount(rows) + ' 条历史与聚合记录';
       if (gh.bytes != null) note2 += '（分类合计 ' + fmtBytes(gh.bytes) + '）';
-      return note2 + '。';
+      return note2;
     }
     if (scope === 'events') {
       var se = dataStatsTable('events', 'system_events');
       if (!se) return '';
-      return '当前有 ' + fmtRowCount(se.rows) + ' 条系统事件。';
+      return '当前有 ' + fmtRowCount(se.rows) + ' 条系统事件';
     }
     if (scope === 'notify') {
       var nl = dataStatsTable('notify', 'notify_log');
       var nj = dataStatsTable('notify', 'notify_jobs');
       if (!nl && !nj) return '';
       return '当前有 ' + fmtRowCount(nl ? nl.rows : 0) + ' 条通知发送记录与 ' +
-        fmtRowCount(nj ? nj.rows : 0) + ' 条通知任务。';
+        fmtRowCount(nj ? nj.rows : 0) + ' 条通知任务';
     }
     return '';
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.18');
+    setText('aboutVersion', ctx.snap.version || '0.6.22');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -303,16 +388,21 @@
   function openPermInfo() {
     openDialog({
       title: '权限说明：可读取项与需系统权限项',
-      html: '<p>Maibo 以普通应用账号运行，读取系统提供的信息，不申请 root 提权。</p>' +
+      html: '<p>Maibo 以普通应用账号运行，读取系统提供的信息，不申请 root 提权</p>' +
         '<ul>' +
-        '<li><b>硬盘 SMART（健康 / 寿命 / 通电时长 / 坏道计数）</b>：读取硬盘 SMART 需要系统级权限——SATA 的 ATA 透传与 NVMe 管理命令都被 Linux 内核限制为特权操作。Maibo 以普通应用账号运行，不申请 root，也不通过 sudo / setuid 提权，因此当前无法读取；存储页与磁盘详情里对应项显示「— · 需要系统权限」，不会猜测或补 0；温度来自系统温度传感器，读写与繁忙度来自系统磁盘统计，仍然可用。</li>' +
-        '<li><b>当前查看方式</b>：可在飞牛 fnOS 自带的存储管理中查看硬盘健康与通电信息（具体入口以你的系统版本为准）；本页继续显示阵列、成员状态、每块磁盘的读写、温度与繁忙度。</li>' +
-        '<li><b>关于授权</b>：飞牛应用规范要求长期服务以普通应用账号运行（root 服务不能上架应用中心），界面里也没有单独开启它的开关；Maibo 以普通应用账号运行、不提权。若平台以后提供可选的授权方式，会在本说明和存储页写明，并需要你确认后才会申请。</li>' +
-        '<li><b>应用磁盘读写</b>：通过系统分配的容器组查询容器引擎，存储页可显示运行中容器的读写速度；逐进程 / 逐服务的磁盘读写需要系统权限，本版本不读取，因此系统侧只给出「系统与其它进程（估算）」这一行（按磁盘总量减去容器合计），不能定位到具体服务。</li>' +
-        '<li><b>风扇转速</b>：飞牛 fnOS 把风扇转速放在平台内部管理，系统接口里没有；应用不读取平台内部管理接口，所以显示「—」。</li>' +
-        '<li><b>受影响的功能</b>：「硬盘健康」告警在 SMART 无法读取时不触发、不误报，其余监控不受影响。</li>' +
+        '<li><b>硬盘 SMART（健康 / 寿命 / 通电时长 / 坏道计数）</b>：读取硬盘 SMART 需要系统级权限，SATA 的 ATA 透传与 NVMe 管理命令都被系统内核限制为特权操作<br>' +
+        'Maibo 以普通应用账号运行，不申请 root，也不通过 sudo / setuid 提权，因此当前无法读取；存储页与磁盘详情里对应项显示「— · 需要系统权限」，不会猜测或补 0<br>' +
+        '温度来自系统温度传感器，读写与繁忙度来自系统磁盘统计，仍然可用</li>' +
+        '<li><b>当前查看方式</b>：可在飞牛 fnOS 自带的存储管理中查看硬盘健康与通电信息（具体入口以你的系统版本为准）<br>' +
+        '本页继续显示阵列、成员状态、每块磁盘的读写、温度与繁忙度</li>' +
+        '<li><b>关于授权</b>：飞牛应用规范要求长期服务以普通应用账号运行（root 服务不能上架应用中心），界面里也没有单独开启它的开关<br>' +
+        'Maibo 以普通应用账号运行、不提权；若平台以后提供可选的授权方式，会在本说明和存储页写明，并需要你确认后才会申请</li>' +
+        '<li><b>应用磁盘读写</b>：通过系统分配的容器组查询容器引擎，存储页可显示运行中容器的读写速度<br>' +
+        '逐进程 / 逐服务的磁盘读写需要系统权限，本版本不读取，因此系统侧只给出「系统与其它进程（估算）」这一行（按磁盘总量减去容器合计），不能定位到具体服务</li>' +
+        '<li><b>风扇转速</b>：飞牛 fnOS 把风扇转速放在平台内部管理，系统接口里没有；应用不读取平台内部管理接口，所以显示「—」</li>' +
+        '<li><b>受影响的功能</b>：「硬盘健康」告警在 SMART 无法读取时不触发、不误报，其余监控不受影响</li>' +
         '</ul>' +
-        '<p class="dl-note">不申请 root 权限的原因：飞牛应用规范要求长期服务以普通应用账号运行，长期以 root 运行的服务无法上架应用中心；提高权限也会扩大可读取范围。因此当前不申请提权，无法读取的项如实显示「—」。</p>',
+        '<p class="dl-note">不申请 root 权限的原因：飞牛应用规范要求长期服务以普通应用账号运行，长期以 root 运行的服务无法上架应用中心；提高权限也会扩大可读取范围<br>因此当前不申请提权，无法读取的项如实显示「—」</p>',
       confirmLabel: '关闭',
       cancelLabel: null,
       onConfirm: null
@@ -322,37 +412,37 @@
   var CLEAR_CONFIRM = {
     alerts: {
       title: '清空告警记录', confirm: '清空告警记录', danger: true,
-      html: '<p>将删除本机全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒。</p>' +
-        '<p>不影响历史采样与实时读数；执行后无法恢复。</p>'
+      html: '<p>将删除本机全部告警记录、每日计数、已读记录，以及处置状态（已处理 / 长期关注）与稍后提醒</p>' +
+        '<p>不影响历史采样与实时读数；执行后无法恢复</p>'
     },
     history: {
       title: '清空历史采样', confirm: '清空历史采样', danger: true,
-      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史、进程历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零，进程历史曲线从头开始。</p>' +
-        '<p>实时读数不受影响；执行后无法恢复。</p>'
+      html: '<p>将删除全部原始采样、分钟聚合、小时与日聚合、逐传感器温度历史、进程历史，以及容量趋势与历史图表数据；「今日」统计与累计观测会一并清零，进程历史曲线从头开始</p>' +
+        '<p>实时读数不受影响；执行后无法恢复</p>'
     },
     events: {
       title: '清空系统事件', confirm: '清空系统事件', danger: true,
-      html: '<p>将删除告警触发 / 恢复、系统重启与阵列状态变化的事件记录，「最近变化」会一并清空。</p>' +
-        '<p>不影响告警记录与历史采样；执行后无法恢复。</p>'
+      html: '<p>将删除告警触发 / 升级 / 恢复、系统重启、阵列状态变化与容器事件（启动 / 停止 / 重启 / 内存耗尽 / 健康状态变化）的记录，「最近变化」会一并清空</p>' +
+        '<p>不影响告警记录与历史采样；执行后无法恢复</p>'
     },
     notify: {
       title: '清空通知记录', confirm: '清空通知记录', danger: true,
-      html: '<p>将删除本机全部通知发送记录与待发送 / 已完成的通知任务（待发送任务被删除后不会再推送）。</p>' +
-        '<p>不影响告警记录、系统事件与已保存的渠道设置；执行后无法恢复。</p>'
+      html: '<p>将删除本机全部通知发送记录与待发送 / 已完成的通知任务（待发送任务被删除后不会再推送）</p>' +
+        '<p>不影响告警记录、系统事件与已保存的渠道设置；执行后无法恢复</p>'
     },
     reads: {
       title: '全部标为未读', confirm: '标为未读', danger: false,
-      html: '<p>让通知中心与告警记录重新显示为未读状态，便于再次查看。</p>'
+      html: '<p>让通知中心与告警记录重新显示为未读状态，便于再次查看</p>'
     },
     local: {
       title: '重置本机显示偏好', confirm: '重置偏好', danger: false,
-      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载。</p>' +
-        '<p>不影响服务端设置、告警记录与历史采样。</p>'
+      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
+        '<p>不影响服务端设置、告警记录与历史采样</p>'
     },
     defaults: {
       title: '恢复默认设置', confirm: '恢复默认', danger: false,
-      html: '<p>刷新频率恢复为每 2 秒，提醒模式回到安静，采集项全部开启，关注列表与别名清空，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值。</p>' +
-        '<p>告警记录与历史采样不会被删除。</p>'
+      html: '<p>刷新频率恢复为每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭），关注列表与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认值</p>' +
+        '<p>告警记录与历史采样不会被删除</p>'
     }
   };
 
@@ -399,6 +489,27 @@
     }
   }
 
+  // 清理告警 / 系统事件 / 历史采样后，回看（与时段规律）缓存一并失效；
+  // 概览可见时立即重读，避免清空后仍显示旧曲线与旧事件
+  function invalidateBaselineCaches(includeProfile) {
+    state.replay = null;
+    state.replayAt = 0;
+    state.replayError = '';
+    state.replayLoading = false;
+    state.replayCache = {};
+    state.replayPending = '';
+    if (includeProfile) {
+      state.profile = null;
+      state.profileAt = 0;
+      state.profileError = '';
+      state.profileLoading = false;
+    }
+    if (state.currentPage === 'overview') {
+      renderBaseline();
+      ensureBaselineData(true);
+    }
+  }
+
   function performDataClear(scope) {
     if (state.admin === false) {
       showFlash('需要管理员权限才能清理数据');
@@ -440,6 +551,7 @@
         state.alertsLoading = false;
         maybeLoadAlerts(true);
         if (state.currentPage === 'alerts') loadHeatmap(null, true);
+        invalidateBaselineCaches(false);
         nudgeSnapshot();
         showFlash('告警记录已清空');
       } else if (scope === 'history') {
@@ -450,10 +562,12 @@
         drawMicroCharts(false);
         drawHeroCharts();
         loadHistory(state.historyRange);
+        invalidateBaselineCaches(true);
         nudgeSnapshot();
         showFlash('历史采样已清空，趋势图重新开始积累');
       } else if (scope === 'events') {
         if (state.snapshot && state.snapshot.judgment) state.snapshot.judgment.recent_changes = [];
+        invalidateBaselineCaches(false);
         nudgeSnapshot();
         showFlash('系统事件已清空');
       } else if (scope === 'notify') {
@@ -518,6 +632,7 @@
         collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
         watchlist: [],
         aliases: {},
+        ignored_services: [],
         rule_overrides: {}
       })
     }).then(function (res) {
