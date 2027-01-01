@@ -1,0 +1,17 @@
+appname                    = com.silasspace.maibo.priv
+version                    = 0.6.35
+display_name               = 脉搏 Maibo（特权版）
+desc                       = <p>脉搏 Maibo（特权版）是面向飞牛 fnOS 的系统监控应用，提供与商店版一致的实时读数、历史回看、告警与可选外部通知，并通过最小化的只读特权助手补充硬盘 SMART 健康详情（健康状态、寿命、通电时长、坏道计数）。Web 服务与采集进程仍以普通应用账号运行，数据只保存在本机。</p><p>本版本仅通过 GitHub Release 手动安装，不提交应用中心；独立包名与数据目录，请勿与商店版同时运行。</p>
+platform                   = x86
+os_min_version             = 1.2.1202
+source                     = thirdparty
+maintainer                 = silas
+maintainer_url             = https://silasspace.com
+distributor                = silas
+desktop_uidir              = ui
+desktop_applaunchname      = com.silasspace.maibo.priv.main
+install_dep_apps           = python312
+ctl_stop                   = true
+checkport                  = false
+disable_authorization_path = true
+changelog                  = 0.6.35：特权版首个版本（仅 GitHub 手动安装）——与商店版 0.6.35 功能一致，新增只读特权助手读取硬盘 SMART 健康详情；生命周期脚本以 root 启动最小只读助手后，通过 runuser 将 Web 与采集服务降为独立应用账号运行；使用独立包名与数据目录，不提交应用中心。

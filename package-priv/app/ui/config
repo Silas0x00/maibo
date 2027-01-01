@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "com.silasspace.maibo.priv.main": {
+      "title": "脉搏 Maibo（特权版）",
+      "desc": "系统监控 · 特权版",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/com-silasspace-maibo-priv",
+      "gatewaySocket": "app.sock",
+      "url": "/app/com-silasspace-maibo-priv",
+      "allUsers": true
+    }
+  }
+}

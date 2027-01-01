@@ -7,15 +7,16 @@
 - 飞牛 fnOS 系统监控应用 **脉搏 Maibo**（`com.silasspace.maibo`，统一网关路径 `/app/com-silasspace-maibo`）。
 - 定位：系统监控（对外文案统一称「系统监控」，不把「只读」写进对外定位；「只读挂载」仅用于文件系统只读状态）· 默认仅本机（外部通知默认关闭，开启后仅访问管理员配置的渠道）· 无账号 / 无云端 · 界面中文、默认浅色可切深色。
 - 当前版本：**0.6.35**。是否发布、何时提交审核由人决定。
-- 包内代码：`package/app/`（Python 后端 `maibo/` 与 `server.py`，前端 `www/index.html` / `maibo.css` 与 `www/maibo.js`）；前端源码在仓库根 `frontend/src/*.js`（按 `frontend/manifest.json` 顺序拼接生成 `package/app/www/maibo.js`，产物提交入库）；生命周期 `package/cmd/`；权限 `package/config/privilege`；清单 `package/manifest`。
+- 双轨分发：商店版 `package/`（`com.silasspace.maibo`，`run-as=package`，提交应用中心）与特权版覆盖层 `package-priv/`（`com.silasspace.maibo.priv`，仅 GitHub Release 手动安装，不提交应用中心）；构建特权版时复制 `package/` 再覆盖 `package-priv/` 并改写变体 `<base href>`，商店包源码保持零改动。
+- 包内代码：`package/app/`（Python 后端 `maibo/` 与 `server.py`，前端 `www/index.html` / `maibo.css` 与 `www/maibo.js`）；前端源码在仓库根 `frontend/src/*.js`（按 `frontend/manifest.json` 顺序拼接生成 `package/app/www/maibo.js`，产物提交入库）；生命周期 `package/cmd/`；权限 `package/config/privilege`；清单 `package/manifest`；特权版覆盖层 `package-priv/`（清单 / 权限 / 入口 / 生命周期 / 只读助手与运行时补丁）。
 
 ## 硬约束
 
 1. **遵循飞牛官方文档**：首页 <https://developer.fnnas.com/docs/guide/>，索引 <https://developer.fnnas.com/llms.txt>，全文 <https://developer.fnnas.com/llms-full.txt>。改配置 / 生命周期 / 权限前先查对应页面；查不到就写「需确认」，不编造未公开接口。
-2. **权限边界**：`run-as=package`，长期服务不得 root，不引入 root / 提权助手；`join-groups` 仅保留 `docker`（只读查询容器引擎）。SMART 需系统权限，读不到时如实降级；风扇、端口归属等平台限制不绕过。
+2. **权限边界**：商店版 `package/` 保持 `run-as=package`，长期服务不得 root，不引入 root / 提权助手；`join-groups` 仅保留 `docker`（只读查询容器引擎）。特权版（`package-priv/`，`com.silasspace.maibo.priv`，仅 GitHub 手动安装）的 `run-as=root` 只用于生命周期：启动最小只读 SMART 助手（Unix Socket root:应用组 `0660`、`SO_PEERCRED` 校验、白名单 `ping` / `smart`、固定 `smartctl` 参数、设备名正则、4 秒超时与输出上限、无 shell、不监听网络），再用 `runuser` 把 Web 与采集服务降为 `maibo_priv`；助手失败只记日志降级，不阻止服务启动；停止先停服务再停助手。SMART 需系统权限，商店版读不到时如实降级；风扇、端口归属等平台限制不绕过。
 3. **目录边界**：只写自己的 `TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`；路径只用 `TRIM_*` 环境变量；不对 NAS 系统与数据做写操作。
 4. **人机边界**：AI 负责实现与验证；发布 / 提交审核 / 真机安装由人拍板；未验证不得宣称可用。
-5. **版本递增**：0.x 阶段用户可感知的大更新升次版本、修复升补丁版本（不复用），同步五处：`package/manifest`（`version` + `changelog`）、`package/app/maibo/__init__.py`、`package/app/www/index.html` `#aboutVersion`、`package/app/www/maibo.js` 回退值、`package/cmd/main` 回退值。
+5. **版本递增**：0.x 阶段用户可感知的大更新升次版本、修复升补丁版本（不复用），同步五处：`package/manifest`（`version` + `changelog`）、`package/app/maibo/__init__.py`、`package/app/www/index.html` `#aboutVersion`、`package/app/www/maibo.js` 回退值、`package/cmd/main` 回退值；并同步特权版覆盖层 `package-priv/manifest`（`version` + `changelog`）与 `package-priv/cmd/main` 回退值（preflight 校验两者与商店版一致）。
 6. **文档同步**：行为 / 数据口径变化同步 `docs/data-sources.md`；界面规范变化同步 `docs/ui-spec.md`；发布记录写入 `CHANGELOG.md`；未完成项写入 `docs/roadmap.md`。不在文档里追加逐版本开发日志。
 
 ## 常用命令
@@ -42,6 +43,7 @@ python3 tests/test_0_6_ui_fix.py            # 0.6.24–0.6.26 界面修复：滚
 python3 tests/test_0_6_storage_topology.py  # 0.6.28 磁盘显示补全与图形化存储拓扑 + 0.6.29 多存储空间折叠 / 聚合 + 0.6.30 拓扑磁盘实时读写 + 0.6.31–0.6.32 拓扑系统盘 lane 配色
 python3 tests/test_0_6_audit.py             # 0.6.33 上线前审计回归（告警无观测不误恢复 / 通知凭据与清空代次 / 前端焦点与禁用态）
 python3 tests/test_0_6_settings.py          # 0.6.34–0.6.35 设置体验与主题同步（外观主题持久化 / 双向同步 / 跨标签 URL 同步 / 通知说明精简 / 导出区粒度分段与导出 CSV）
+python3 tests/test_privileged_variant.py    # 0.6.35 特权版覆盖层（独立包名 / 生命周期 / 只读助手校验与 Unix Socket / SMART 补丁与回退）
 python3 tests/test_alert_disposition.py     # 告警处置
 python3 tests/test_production_round.py      # 主回归（静态 + 运行时断言）
 python3 tests/test_parameter_iteration.py
@@ -49,12 +51,14 @@ python3 tests/test_review_round.py          # 受限沙箱可能卡在 AF_UNIX �
 python3 tests/test_production_hardening.py
 bash scripts/package.sh                     # 打包到 dist/com.silasspace.maibo-<version>.fpk
 bash scripts/package.sh --test              # 先跑全量回归再打包
+bash scripts/package.sh --privileged        # 打包特权版到 dist/com.silasspace.maibo.priv-<version>.fpk（仅 GitHub 分发）
 ```
 
 真机 / 浏览器 / 本地夹具验证、环境变量与踩坑见 `docs/development.md`。
 
 ## 约定（要点）
 
+- 特权版（0.6.35，仅 GitHub 手动安装）：独立包名 `com.silasspace.maibo.priv`、账号 `maibo_priv`、网关路径 `/app/com-silasspace-maibo-priv`、入口 `com.silasspace.maibo.priv.main`；`package-priv/config/privilege` 为 `run-as=root`（仅生命周期）与 `join-groups: ["docker"]`。`package-priv/cmd/main` 先 `ensure_dirs`（把 `TRIM_*` 目录 / 配置 / 日志 / DB 属主交还应用账号）→ 启动 root 只读助手（`python3 priv_helper.py --socket=$TRIM_PKGVAR/priv.sock --uid --gid`，失败只记日志降级）→ `runuser -u maibo_priv -- env ... MAIBO_PRIV_SOCKET=... /bin/sh -c 'cd "$TRIM_APPDEST"; echo $$ > "$PID_FILE"; exec python3 priv_boot.py'`（等 Socket 最多 12 秒）；停止先停服务再停助手；进程识别校验属主（服务 PID=应用账号、助手 PID=root 且 cmdline 含脚本与 Socket 参数），不盲信可写 pid 文件。`priv_boot.py` 先 `priv_patch.install()` 再 `server.main()`：`CoreCollector._probe_smart_sync` 在设置 `MAIBO_PRIV_SOCKET` 时经助手逐盘读取 SMART（休眠盘按 `wake_hdd` 跳过；助手不可达按盘回退本地 `smartctl`；`HelperError` 记为盘错误），`Monitor._build_capabilities` 追加 `id=privileged`「特权采集」（`已启用` / `未就绪`，5 秒 ping 缓存），`snapshot["privileged"] = priv_helper.enabled()`；商店包不含 `priv_helper.py` / `priv_patch.py` / `priv_boot.py`，无 `MAIBO_PRIV_SOCKET` 时补丁不生效。助手仅监听本地 Unix Socket（root:应用组 `0660`；连接方 UID 校验优先 `SO_PEERCRED`，macOS 测试环境回退 `getpeereid`），仅 `ping` / `smart`，固定 `smartctl -j [-n standby] -H -A -i /dev/<dev>`，设备名 `[A-Za-z0-9][A-Za-z0-9_.-]{0,31}`，4 秒超时、输出上限 512 KB、无 shell、无网络。`scripts/package.sh --privileged` 在 `.tmp/build.*/pkg-priv` 复制 `package/` 覆盖 `package-priv/` 并把 `index.html` 唯一的 `<base href="/app/com-silasspace-maibo/">` 改写为 `/app/com-silasspace-maibo-priv/`；真机行为（第二包名签名归属、`runuser`、助手 SMART、休眠与两版共存）未验证前不得宣称可用。
 - 外观主题（0.6.34）存应用设置 `settings.theme`（`config.json`，`light` 默认 / `dark`，`config_version` 保持 4），`PUT /api/settings/theme` 对所有登录用户开放且只接受 `theme` 字段；顶栏月亮 / 太阳与设置 → 通用 → 外观 `#setTheme` 双向同步（`putThemeSetting` / `adoptServerTheme`），`localStorage` 的 `maibo-theme` 仅作首屏缓存（`maibo-theme-synced` 标记旧版本地深色已迁入应用设置），`?theme=` 仍可临时预览、用户切换后清除覆盖，0.6.35 起跨标签同步（`syncThemeFromStorage`）与用户切换同样更新 `?theme=`，仅与首屏缓存不一致的 `?theme=` 才视为显式预览；`maibo-storage-mode` / `maibo-alert-range` / `maibo-alert-page-size` / `maibo-sensor-vis` / `maibo-onboarded-v1` 仍只存 `localStorage`；`rule_overrides` 只存与默认差异并校验；告警处置（`alert_acks`）、稍后提醒（`alert_snoozes`）与已读（`alert_reads`）存本机 SQLite；清理接口仅管理员。
 - 设置即时保存：告警规则与通知分区的开关、分段、下拉选择与「恢复此条默认」点击即写入（`PUT /api/rules` / `/api/notify`），文本与数值输入在失焦或回车时自动提交；不设全局保存按钮、未保存徽标与关闭设置拦截（0.6.24 起「恢复默认设置」点击直接生效，保留管理员校验与防重复提交；清除凭据、清理数据与重置本机偏好仍二次确认；设置 → 通用不再展示「界面与数据的保留方式」说明）；发送测试与飞书一键授权前先自动保存当前修改。设置弹框七分区（通用 / 告警规则 / 通知 / 采集 / 传感支持 / 数据 / 关于）共用一套控件与卡片规格（0.6.13）：设置内分段统一 `.rseg`（提醒模式 `#setProfile`、外观 `#setTheme` 与存储页显示 `#setStorageMode` 也用 `.rseg`，不用 `.lens-seg`；`#setTheme` 所有登录用户可切换），刷新频率、常用邮箱与加密方式统一 `.dd` 自绘下拉（32px 高 / 10px 圆角，菜单复用 `.pick-pop` + `.dd-pop`），输入 `.rinput`、按钮 `.sbtn`、关闭按钮与下拉触发器统一 32px 高 / 10px 圆角（关闭按钮圆形），聚焦强调边框 + 3px 环、禁用 `opacity:.45`；卡片（`.rulecard` / `.nblock` / `.ncard` / `.dsum` / `.datagroup`）统一 16px 圆角中性底 + 1px 发丝线、无装饰渐变 / 发光，关闭卡片不整卡降透明；规则与通知不再设粘性底部操作栏（规则全局「恢复默认」已移除，每卡「恢复此条默认」与通用「恢复默认设置」覆盖重置），保存状态改为分区顶部非粘性行内提示 `#rulesState` / `#notifyState`（初始隐藏，成功短暂显示后自动隐藏，错误保留）；开关统一 44×24 冷灰关闭 / `--accent` 开启 + 18px 弹簧旋钮；刷新频率下拉 1 / 2 / 5 / 10 秒带提示、选中项打勾、键盘与滚动 / 缩放跟随、选当前项不重复写入，非管理员禁用并提示需要管理员权限。设置内所有说明与行描述统一不加句末句号，长说明按标题 / 语义分行（`.sd > span`、`.st > span`、`.ssline > span`，规则 hint 用 `\n` + `.rc-hint { white-space: pre-line }`）。
 - 前端源码：`frontend/src/*.js` 共 34 个分片（小写 kebab-case 语义命名），是同一个 IIFE 内的连续代码段，按 `frontend/manifest.json` 声明的顺序由 `scripts/build_frontend.py` 纯文本拼接成 `package/app/www/maibo.js`（生成产物提交入库，勿直接改产物）；新代码放进对应域的分片，新增分片要登记进 `frontend/manifest.json`（preflight 双向校验清单与 `src/` 一致），改完重建产物并跑 `python3 scripts/preflight.py`（校验产物新鲜度与规模预算：文件 JS ≤1200 行 / Python ≤1500 行、函数 ≤120 行；存量超限在 `scripts/size_baseline.json`，只降不升）。

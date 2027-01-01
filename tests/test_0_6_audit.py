@@ -748,8 +748,8 @@ def test_docs_version():
           "development 登记审计测试并更新预检说明")
     check('shown as "asleep / sleeping"' in readme_en
           and "「已休眠 / 休眠中」" in readme_zh
-          and "23 test files" in readme_en
-          and "23 个测试文件" in readme_zh,
+          and "24 test files" in readme_en
+          and "24 个测试文件" in readme_zh,
           "README 休眠文案与 0.6.24 统一并更新测试文件数量")
     check('webhook_example = \'"version": "%s"\'' in preflight
           and "顶层存在未允许内容" in preflight

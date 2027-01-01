@@ -1,7 +1,7 @@
 # 独立特权包（GitHub 分发）思路记录
 
-- 日期：2026-12-31
-- 状态：**思路记录 / 暂不实施**（未改代码、构建脚本、权限配置或文档约束）
+- 日期：2026-12-31（2027-01-01 更新：已按路线 A 实施 0.6.35 特权版）
+- 状态：**已实施（路线 A，仅 GitHub Release 手动安装）— 真机待验证**
 - 关键词：独立 appname、GitHub 侧载、最小 root 只读助手、SMART
 
 ## 背景
@@ -27,9 +27,9 @@
 
 | 项目 | 商店版 | 特权版（GitHub 专用） |
 |---|---|---|
-| `appname` | `com.silasspace.maibo` | `com.silasspace.maibo.privileged`（以 fnOS 允许格式为准） |
+| `appname` | `com.silasspace.maibo` | `com.silasspace.maibo.priv`（以 fnOS 允许格式为准） |
 | 显示名 | 脉搏 Maibo | 脉搏 Maibo（特权版） |
-| 网关路径 | `/app/com-silasspace-maibo` | `/app/com-silasspace-maibo-privileged` |
+| 网关路径 | `/app/com-silasspace-maibo` | `/app/com-silasspace-maibo-priv` |
 | 系统用户 | `maibo` | `maibo_priv`（不复用商店版用户） |
 | 权限 | `run-as=package` + `docker` | `run-as=root`（仅生命周期）+ `runuser` 启动服务 + `docker` |
 | 数据目录 | 商店版 `@appconf` / `@appdata` | 独立新 `appname` 对应目录 |
@@ -58,7 +58,7 @@ GitHub Release 同时挂商店版与 root 版，共用数据目录与网关路�
 - **可选项**：能读到的额外 hwmon / 硬盘温度；不保证。
 - **不作为本方案卖点**：风扇转速（平台内部管理，root 未必可读）、GPU / NPU（官方推荐 `join-groups`）、进程级网络（需抓包 / eBPF 等独立方案）、磁盘全盘扫描（既定不做）。
 
-## 预计改造点（尚未实施）
+## 预计改造点（已按此实施，见「当前状态」）
 
 - 新增 `package-priv/` 覆盖层：`manifest`、`config/privilege`、`cmd/main`、`app/ui/config`、`app/maibo/priv_helper.py`。
 - 变体需同步改写：`package/app/www/index.html` 的 `<base href>`、`package/app/ui/config` 的入口 id / `gatewayPrefix` / `url`、`cmd/main` 的 `APP_NAME` / `GATEWAY_PREFIX`。
@@ -83,6 +83,15 @@ GitHub Release 同时挂商店版与 root 版，共用数据目录与网关路�
 - 助手安全边界与未来能力扩展（`proc_io`、`port_owners`）的权限与性能开销。
 - 真实 fnOS 上 `smartctl` 在 root 助手下的输出 / 权限 / 休眠盘唤醒行为仍需真机复验。
 
-## 当前状态
+## 当前状态（2027-01-01）
 
-仅记录思路，**暂不实施**；未修改 `AGENTS.md` 中现有 `run-as=package` 权限约束、未改动任何功能与打包产物。未来启动实施前需再次确认路线选择与平台规则。
+已按路线 A 落地 0.6.35 特权版（与商店版 0.6.35 同版本号、挂在同一 GitHub Release）：
+
+- 覆盖层 `package-priv/`：`manifest`（`com.silasspace.maibo.priv`）、`config/privilege`（`run-as=root` + `maibo_priv` + `docker`）、`app/ui/config`（`/app/com-silasspace-maibo-priv`）、`cmd/{main,upgrade_callback,uninstall_callback}`（root 先把 `TRIM_*` 属主交还应用账号 → 启动只读助手 → `runuser` 降权启动 `priv_boot.py`；停止先服务后助手；按进程属主与命令行识别进程）、`app/priv_boot.py`、`app/maibo/priv_helper.py`、`app/maibo/priv_patch.py`。
+- 商店包 `package/` 零改动（保持 `run-as=package`、无助手、`size_baseline.json` 不变）；补丁只在特权版 `priv_boot.py` 启动时安装，不修改共享源码。
+- 构建：`scripts/package.sh --privileged` 在 `.tmp/build.*/pkg-priv` 复制 `package/` + 覆盖 `package-priv/` + 改写 `index.html` 的 `<base href>`，产物 `dist/com.silasspace.maibo.priv-0.6.35.fpk`。
+- 预检与测试：`scripts/preflight.py` 增加 `check_privileged_variant()` 并把 `package-priv/app/**/*.py` 纳入规模预算 / 语法；新增 `tests/test_privileged_variant.py`（静态覆盖层、助手校验 / 超时 / 输出上限、Unix Socket 与 peer UID 校验、SMART 补丁 / 休眠跳过 / 回退 / 能力项）。
+- 文档：`AGENTS.md` 权限约束改为双轨（商店版不变 + 特权版边界）、README 中英文增加「特权版」章节、`docs/architecture.md` / `data-sources.md` / `ui-spec.md` / `development.md` / `roadmap.md` 与 `CHANGELOG.md` 已同步。
+- 未验证（真机）：第二个 `appname` 的签名归属校验与手动安装表现、与商店版共存、`runuser` 降权与进程属主、助手 SMART 读取与休眠盘行为、Socket 属主 / 权限、升级 / 卸载残留与数据所有权；`/api/snapshot` 的 `privileged` 标记与能力项在真机前端渲染待复验。
+
+第二阶段（`proc_io`、`port_owners` 等）仍属候选，未实施。

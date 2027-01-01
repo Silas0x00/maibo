@@ -43,6 +43,14 @@ maibo/
 │   ├── ui/                  应用中心入口配置与图标
 │   ├── wizard/              安装向导配置
 │   └── LICENSE
+├── package-priv/            特权版覆盖层（独立包名，仅 GitHub Release 手动安装）
+│   ├── manifest             特权版清单（com.silasspace.maibo.priv）
+│   ├── app/
+│   │   ├── priv_boot.py     服务入口：先安装运行时补丁再启动 server.main()
+│   │   ├── maibo/           priv_helper.py（root 只读 SMART 助手）与 priv_patch.py（SMART 桥接 / 能力项 / snapshot 标记）
+│   │   └── ui/config        特权版入口（/app/com-silasspace-maibo-priv）
+│   ├── cmd/                 生命周期（root 启动助手 → runuser 降权启动服务）、升级与卸载回调
+│   └── config/privilege     run-as=root（仅生命周期）+ maibo_priv + docker
 ├── frontend/                前端源码（manifest.json 声明分片拼接顺序）
 │   └── src/                 语义命名分片（*.js 按 manifest 顺序拼接生成 package/app/www/maibo.js）
 ├── scripts/                 build_frontend / preflight / package / store_shots
@@ -141,6 +149,8 @@ CSV 响应带 `X-Maibo-Rows`、`X-Maibo-Truncated`（`1` / `0`）与 `Content-Di
 | `${TRIM_PKGVAR}/maibo.db` | 历史、告警、系统事件、通知任务与发送记录、进程历史（SQLite，WAL 模式） |
 | `${TRIM_PKGVAR}/app.log` | 运行日志（启动与运行期按 5 MB 轮转，保留 3 份） |
 | `${TRIM_PKGVAR}/app.pid` | 进程号（生命周期脚本使用） |
+| `${TRIM_PKGVAR}/priv.sock` | 仅特权版：root 只读助手的 Unix Socket（属主 `root`、属组应用组、`0660`） |
+| `${TRIM_PKGVAR}/priv_helper.log` / `priv_helper.pid` | 仅特权版：助手日志与 pid 记录（pid 文件仅作记录，停止时按 root 属主与命令行识别进程） |
 | `${TRIM_PKGTMP}` | 临时文件 |
 | `${TRIM_APPDEST}/app.sock` | 网关转发的 Unix Socket |
 
@@ -171,9 +181,16 @@ SQLite 表与保留期：
 ## 权限与运行边界
 
 - `package/config/privilege`：`run-as=package`，应用用户与组为 `maibo`，仅加入 `docker` 组（只读查询容器引擎）。
-- 不包含 root 常驻服务、sudo、setuid 或提权助手；`package/config/resource` 只声明 `trim.system.getPlatformConfig` 这一官方 API 范围。
+- 商店包不包含 root 常驻服务、sudo、setuid 或提权助手；`package/config/resource` 只声明 `trim.system.getPlatformConfig` 这一官方 API 范围。
 - 默认仅本机：只读取 `/proc`、`/sys`、`statfs`、本地 Docker Socket 等本机接口，不上报遥测；只有管理员在设置 → 通知中开启外部渠道并保存地址后，服务端才会向该渠道发送通知（飞书 / SMTP / Webhook），凭据存 `notify-secrets.json`（0600）且不进入日志。
-- 平台权限边界（SMART、风扇、端口归属等）不做绕过，读不到的字段在界面显示 `—` 与原因说明。
+- 平台权限边界（SMART、风扇、端口归属等）不做绕过，读不到的字段在界面显示 `—` 与原因说明；唯一补充路径是 GitHub 单独分发的特权版（见下）。
+
+### 特权版（`com.silasspace.maibo.priv`，仅 GitHub Release 手动安装）
+
+- 独立包名、独立账号 `maibo_priv`、独立数据目录与网关路径 `/app/com-silasspace-maibo-priv`；不提交应用中心。构建时复制 `package/` 再覆盖 `package-priv/`，并只改写变体 `index.html` 的 `<base href>`，商店包源码与权限配置不变。
+- `package-priv/config/privilege` 为 `run-as=root` + `join-groups: ["docker"]`。root 只存在于生命周期脚本：`start` 先把 `TRIM_*` 目录与配置 / 日志 / 数据库属主交还应用账号，启动 `priv_helper.py --socket=$TRIM_PKGVAR/priv.sock --uid --gid`，再用 `runuser -u maibo_priv -- env ... MAIBO_PRIV_SOCKET=... /bin/sh -c 'cd "$TRIM_APPDEST"; echo $$ > "$PID_FILE"; exec python3 priv_boot.py'` 启动 Web 与采集服务（等待 Socket 最多 12 秒）；`stop` 先停服务再停助手。助手启动失败只写日志并按普通读取降级，不阻止服务启动。
+- 只读助手只监听本地 Unix Socket（`root:应用组` `0660`，校验 `SO_PEERCRED` 连接方 UID），只接受 `ping` 与 `smart`，设备名须匹配 `[A-Za-z0-9][A-Za-z0-9_.-]{0,31}`，以固定参数 `smartctl -j [-n standby] -H -A -i /dev/<dev>` 调用，4 秒超时、stdout 上限 512 KB、stderr 上限 64 KB，不使用 shell、不写文件、不监听网络。
+- 特权版通过 `package-priv/app/priv_boot.py` 安装 `priv_patch`（monkeypatch，不改 `package/` 源码）：设置 `MAIBO_PRIV_SOCKET` 时 `CoreCollector._probe_smart_sync` 经助手逐盘读取 SMART（休眠盘按 `wake_hdd` 跳过；助手不可达按盘回退本地 `smartctl`，助手报错记为盘错误），`Monitor._build_capabilities` 追加 `id=privileged`「特权采集」（`已启用` / `未就绪`，5 秒 ping 缓存），`/api/snapshot` 增加 `privileged` 布尔标记。商店包不包含这些文件也不设置该变量，行为不变。
 
 ## 前端结构
 
@@ -194,4 +211,4 @@ SQLite 表与保留期：
 - `stop`：向进程发送 `SIGTERM`，最多等待 10 秒后退回 `SIGKILL`，清理 pid 与 Socket。
 - `status`：进程存在返回 0，否则返回 3。
 
-应用以普通应用账号运行，由 fnOS 应用中心负责安装、升级与启停。
+商店版以普通应用账号运行，由 fnOS 应用中心负责安装、升级与启停。特权版的 `package-priv/cmd/main` 结构相同，但先启动 root 只读助手、服务经 `runuser` 以 `maibo_priv` 运行（入口 `priv_boot.py`），升级 / 卸载回调会把配置属主交还应用账号并清理 `priv.sock` / 助手 pid 与日志；它只从 GitHub Release 手动安装，不经过应用中心。

@@ -1,0 +1,8 @@
+{
+  "defaults": {
+    "run-as": "root"
+  },
+  "username": "maibo_priv",
+  "groupname": "maibo_priv",
+  "join-groups": ["docker"]
+}

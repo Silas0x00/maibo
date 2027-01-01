@@ -406,8 +406,8 @@ def test_docs_version():
     check("0.6.34 已交付" in roadmap and "0.6.34 非管理员主题切换" in roadmap
           and "0.6.35 已交付" in roadmap and "T-1" in roadmap,
           "roadmap 记录 0.6.34 / 0.6.35 交付与真机复验清单")
-    check("23 test files" in readme_en and "23 个测试文件" in readme_zh,
-          "README 测试文件数量更新为 23")
+    check("24 test files" in readme_en and "24 个测试文件" in readme_zh,
+          "README 测试文件数量更新为 24")
 
 
 def main():

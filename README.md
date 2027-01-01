@@ -51,14 +51,23 @@ To install a local build or release package manually:
 
 The app is served behind the unified gateway at `/app/com-silasspace-maibo`.
 
+### Privileged build (GitHub only)
+
+A separate build with the package name `com.silasspace.maibo.priv` is attached to GitHub Releases for installations that need SMART health data (health status, wear, power-on hours, bad-sector counters). It is not submitted to the fnOS App Center and is not updated through App Center:
+
+- The lifecycle script starts a minimal read-only helper as root, then drops the web and collector service to the `maibo_priv` account with `runuser`. The helper listens only on a local Unix socket in the app data directory (group-readable, peer-UID checked), accepts only `ping` and `smart`, runs `smartctl` with fixed arguments and a verified device name, and enforces a timeout and output limit; it uses no shell and no network.
+- The store package (`com.silasspace.maibo`) is unchanged: `run-as=package`, no root and no helper.
+- The privileged build uses its own app name and data directories; do not run it at the same time as the store build. If the helper is not running, SMART falls back to the normal unprivileged read and the capabilities list says so.
+- Install it manually from the release asset `com.silasspace.maibo.priv-<version>.fpk` (App Center → **手动安装** → **从 NAS 添加**). It is served at `/app/com-silasspace-maibo-priv`.
+
 ## Permissions and limitations
 
 Maibo is local-first by default and intentionally minimal in what it touches:
 
-- Runs as the package user (`run-as=package`), with no root privileges and no privilege-escalation helper.
+- The store build runs as the package user (`run-as=package`), with no root privileges and no privilege-escalation helper. The GitHub-only privileged build keeps root only in its lifecycle script for the read-only SMART helper and runs the service itself as its own app account.
 - Reads local system interfaces (`/proc`, `/sys`, `statfs`, the local Docker Engine socket) and writes only to its own configuration, data, and temporary directories provided through `TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`.
 - No account, no cloud service, and no telemetry; external notification channels are off by default and only contact the endpoints an admin explicitly configures and enables.
-- **SMART health data** (health status, wear, power-on hours, bad-sector counters) requires system permissions that are not available to an ordinary app package; where unreadable, the UI says so instead of guessing.
+- **SMART health data** (health status, wear, power-on hours, bad-sector counters) requires system permissions that are not available to an ordinary app package; where unreadable, the UI says so instead of guessing. Only the privileged build reads it, through the read-only helper; the store build keeps reporting it as unreadable.
 - **HDD sleep protection** — by default, sleeping or unknown-state mechanical disks are skipped for temperature and SMART reads (shown as "asleep / sleeping"); enabling "wake sleeping HDDs" allows reads and may wake them, and the system or other programs may still wake disks.
 - **Fan RPM** is managed internally by fnOS and is not exposed to apps through hwmon; the fan panel appears only when a reading is available.
 - **Port ownership** is resolved from `/proc/<pid>/fd` for processes in the same account, Docker port mappings, and optional read-only `systemctl list-sockets`; other processes are shown by system account or as unidentified.
@@ -75,7 +84,7 @@ python3 scripts/preflight.py
 python3 scripts/build_frontend.py --check
 node --check package/app/www/maibo.js
 
-# regression suites (auto-discovers all 23 test files; runs preflight first)
+# regression suites (auto-discovers all 24 test files; runs preflight first)
 python3 scripts/preflight.py --tests
 
 # rebuild the frontend bundle after editing frontend/src/*.js
@@ -83,6 +92,9 @@ python3 scripts/build_frontend.py
 
 # package (runs preflight + tests + fnpack build)
 bash scripts/package.sh --test
+
+# build the privileged variant (GitHub-only app name)
+bash scripts/package.sh --privileged
 ```
 
 For local development, fixtures, packaging, and release steps, see [`docs/development.md`](docs/development.md).

@@ -1,0 +1,19 @@
+#!/bin/bash
+# 升级后钩子（特权版）：配置缺失时从备份恢复，并把配置文件属主交还应用账号。
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+app_root="$(cd "$here/.." && pwd)"
+etc="${TRIM_PKGETC:-$app_root/etc}"
+var="${TRIM_PKGVAR:-$app_root/var}"
+app_user="${TRIM_USERNAME:-maibo_priv}"
+app_group="${TRIM_GROUPNAME:-maibo_priv}"
+mkdir -p "$etc" 2>/dev/null || true
+if [[ ! -r "$etc/config.json" && -r "$var/config.backup.json" ]]; then
+  cp -f "$var/config.backup.json" "$etc/config.json" 2>/dev/null || true
+  chmod 600 "$etc/config.json" 2>/dev/null || true
+fi
+for p in "$etc/config.json" "$etc/notify-secrets.json" "$var/config.backup.json"; do
+  [[ -e "$p" ]] && chown "$app_user:$app_group" "$p" 2>/dev/null || true
+done
+chown "$app_user:$app_group" "$etc" "$var" 2>/dev/null || true
+exit 0

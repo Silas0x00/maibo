@@ -9,6 +9,9 @@
 - 商店文案：`package/manifest` 的 `changelog` 改为面向用户的 0.1.34 → 0.6.35 累积更新说明（分【功能优化】/【性能优化】两段，不写接口与实现细节），并同步 `tests/test_0_6_settings.py` 断言。
 - 商店截图：`scripts/store_shots.py` 截图时内嵌内置字体、禁用动画并支持 `processes` / `replay` 按参数回放与滚动截取存储拓扑；以真机 0.6.35 回放数据重拍 8 张 1920×1080 截图并同步 `docs/assets/screenshots/`（含存储拓扑、机械硬盘休眠、CPU 调频策略等当前界面）。
 - 验证：本地预检、前端产物校验、全量回归与本地 Chrome 复测（双标签互切、旧标签刷新、跨端 PUT 同步与显式 `?theme=` 预览边界 8/8 通过）通过；真机覆盖升级至 0.6.35 后复测同一组场景 9/9 通过，服务端 `settings.theme` 恢复为 `light`。
+- 特权版（仅 GitHub 手动安装）：新增 `package-priv/` 覆盖层，独立包名 `com.silasspace.maibo.priv`、独立账号 `maibo_priv`、独立网关路径 `/app/com-silasspace-maibo-priv`，版本与商店版一致 0.6.35，不提交应用中心；生命周期以 root 启动最小只读 SMART 助手（Unix Socket `root:应用组` `0660`、`SO_PEERCRED` 校验连接方 UID、仅 `ping` / `smart`、固定 `smartctl -j [-n standby] -H -A -i /dev/<dev>` 参数、设备名正则、4 秒超时、输出上限 512 KB、无 shell、不监听网络），再用 `runuser` 将 Web 与采集服务降为 `maibo_priv`；`priv_boot.py` 启动时安装运行时补丁，使 SMART 经助手读取、休眠盘按 `wake_hdd` 跳过、助手不可达按盘回退本地 `smartctl`，`/api/snapshot` 增加 `privileged` 标记，能力清单追加 `id=privileged`「特权采集」（已启用 / 未就绪）；商店包 `package/` 零改动。
+- 构建与预检：`scripts/package.sh --privileged` 复制 `package/` 覆盖 `package-priv/` 并改写变体 `<base href>` 生成 `dist/com.silasspace.maibo.priv-<version>.fpk`；`scripts/preflight.py` 新增特权版覆盖层检查（文件白名单、独立包名 / 版本 / 权限 / 入口 / 生命周期顺序 / 助手边界）并把 `package-priv/app/**/*.py` 纳入规模预算与 Python 语法检查；新增 `tests/test_privileged_variant.py`（覆盖层静态、助手校验 / 超时 / 输出上限、Unix Socket 往返与 peer UID 校验、补丁与回退）；同步 `AGENTS.md`、README（测试文件数 24）、`docs/architecture.md`、`docs/data-sources.md`、`docs/ui-spec.md`、`docs/development.md`、`docs/roadmap.md` 与方案文档；`.github`（CI 与 Issue 模板）不再随仓库分发。
+- 验证：本地预检、全量回归、特权版 fpk 构建与解包核对通过；**真机待确认**：特权版签名归属校验与手动安装、与商店版共存、`runuser` 降权、root 助手 SMART 读取与休眠盘行为、Socket 属主 / 权限、升级 / 卸载残留与数据所有权。
 
 ## 0.6.34 — 2027-01-01
 

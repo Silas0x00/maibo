@@ -37,6 +37,7 @@ MAIBO_DEV=1 MAIBO_DATA_DIR=../../.tmp/dev python3 server.py
 | `MAIBO_DEBUG` | 设为 `1` 输出调试日志 |
 | `MAIBO_API_SOCKET` / `MAIBO_DOCKER_SOCK` / `MAIBO_PROC_ROOT` / `MAIBO_SYS_ROOT` / `MAIBO_ETC_ROOT` / `MAIBO_VOL_ROOT` / `MAIBO_RUN_ROOT` | 把平台 API Socket 或 `/proc`、`/sys`、`/etc`、卷挂载点、`/run` 指向夹具目录，便于测试 |
 | `GATEWAY_PREFIX` / `SOCKET_PATH` | 生产模式下由生命周期脚本传入的前缀与 Unix Socket 路径 |
+| `MAIBO_PRIV_SOCKET` | 仅特权版生命周期设置，指向 root 只读助手的 Unix Socket（`${TRIM_PKGVAR}/priv.sock`）；未设置时补丁不生效，商店版不设置 |
 
 ### 本地夹具
 
@@ -73,6 +74,7 @@ python3 tests/test_0_6_ui_fix.py              # 0.6.24–0.6.26 界面修复：�
 python3 tests/test_0_6_storage_topology.py    # 0.6.28 磁盘显示补全与图形化存储拓扑 + 0.6.29 多存储空间折叠 / 聚合 + 0.6.30 拓扑磁盘实时读写 + 0.6.31–0.6.32 拓扑系统盘 lane 配色（0.6.32 品牌蓝）（系统盘行 / SVG 拓扑 / 动画 / 响应式 / 版本同步）
 python3 tests/test_0_6_audit.py               # 0.6.33 上线前审计回归：告警无观测不误恢复 / 通知凭据与清空代次 / 前端焦点与禁用态 / 文档版本同步
 python3 tests/test_0_6_settings.py            # 0.6.34–0.6.35 设置体验与主题同步：外观主题持久化 / 双向同步 / 跨标签 URL 同步 / 通知说明精简 / 导出区粒度分段与导出 CSV
+python3 tests/test_privileged_variant.py      # 0.6.35 特权版覆盖层：独立包名 / 生命周期 / 只读助手校验与 Unix Socket / SMART 补丁与回退
 python3 tests/test_0_6_press_modal.py         # 0.6.5 按压反馈、禁用态、弹层动效与设置控件统一（0.6.12–0.6.13）
 python3 tests/test_0_6_process.py             # 0.6.2–0.6.3 进程分组行交互、抽屉展示与分组资源
 python3 tests/test_alert_disposition.py       # 告警四态处置、稍后提醒、恢复回音
@@ -111,11 +113,13 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行�
 ### 打包
 
 ```bash
-bash scripts/package.sh            # 预检 + 构建
-bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
+bash scripts/package.sh            # 预检 + 构建商店版
+bash scripts/package.sh --test     # 预检 + 全量回归 + 构建商店版
+bash scripts/package.sh --privileged  # 预检 + 构建特权版（可与 --test 组合）
 ```
 
-- 产物：`dist/com.silasspace.maibo-<version>.fpk`（已 gitignore，不提交到仓库），脚本同时输出字节数与 SHA-256。
+- 产物：商店版 `dist/com.silasspace.maibo-<version>.fpk`，特权版 `dist/com.silasspace.maibo.priv-<version>.fpk`（均已 gitignore，不提交到仓库），脚本同时输出字节数与 SHA-256。
+- 特权版构建：复制 `package/` 到 `.tmp/build.XXXXXX/pkg-priv`，覆盖 `package-priv/` 中的清单 / 权限 / 入口 / 生命周期 / 助手 / 补丁，并只改写变体 `app/www/index.html` 唯一的 `<base href="/app/com-silasspace-maibo/">` 为 `/app/com-silasspace-maibo-priv/`；`package/` 下的商店源码零改动。
 - 每次构建使用 `.tmp/build.XXXXXX` 独立临时目录；`fnpack` 产物包含构建时间戳，同一份代码多次构建的字节数与哈希会变化，不能按哈希比对构建一致性。
 - 签名证书 `developer.crt` 放仓库根目录且已 gitignore，**绝不提交**；缺失时脚本会警告产物可能未签名。可用 `fnpack cert status` 查看本机证书状态。
 - 发布产物通过 GitHub Releases 或 fnOS 应用中心分发；`dist/` 不进版本库。
@@ -125,6 +129,7 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 - `preflight.py` 检查版本一致性（含 Webhook 示例与 CHANGELOG 顶部）、前端产物新鲜度、规模预算、Python / JS 语法与包内容：`package/` 顶层白名单只允许 `manifest`、`app/`、`cmd/`、`config/`、`ui/`、`wizard/`、`LICENSE`、`ICON.PNG`、`ICON_256.PNG`，并拒绝隐藏文件（`wizard/.gitkeep` 除外）、超 1024 KB 图标与 `join-groups` 非 `docker` 的权限配置。
 - 不包含 `docs/`、`tests/`、`scripts/`、`.tmp/`、`developer.crt`、本地数据库 / 日志。
 - `package/config/privilege` 必须保持 `run-as=package`，`join-groups` 仅 `docker`；新增系统权限需有官方文档依据并同步文档。
+- 特权版覆盖层：`preflight.py` 校验 `package-priv/` 文件白名单（不允许额外文件）、商店包不含 `priv_helper.py` / `priv_patch.py` / `priv_boot.py`、特权版独立 `appname` / `display_name` / 版本与 `changelog`、`run-as=root`（仅生命周期）+ `maibo_priv` + `docker`、UI 入口网关路径、`cmd/main` 的包名 / 网关 / 版本回退值 / `runuser` / `MAIBO_PRIV_SOCKET` / 助手先启与先停顺序、助手边界（`SO_PEERCRED`、`AF_UNIX`、`subprocess.run`、设备名正则、输出上限，禁止 `shell=True` / `os.system` / `AF_INET` / `popen(`）；`package-priv/app/**/*.py` 与 `scripts/*.py` 同样纳入规模预算与语法检查。
 - `ICON.PNG`（64×64）与 `ICON_256.PNG`（256×256）存在且 ≤1024 KB。
 
 ### 发布步骤（人工）
@@ -133,7 +138,7 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 2. 运行 `python3 scripts/preflight.py --tests` 与 `bash scripts/package.sh --test`，确认全部通过并记下产物 SHA-256。
 3. 检查签名状态；如需真机验证，通过应用中心手动安装 / 覆盖升级并逐项复验。
 4. 由人决定提交审核、面向用户发布或在 GitHub 创建 Release；AI 不代做发布决定。
-5. GitHub Release 规范：tag 与标题只用版本号（如 `v0.2.0`），标题不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容并附安装方式与运行要求；附件为 `com.silasspace.maibo-<version>.fpk`。
+5. GitHub Release 规范：tag 与标题只用版本号（如 `v0.2.0`），标题不带中文或副标题；说明正文沿用 `CHANGELOG.md` 该版本内容并附安装方式与运行要求；附件为 `com.silasspace.maibo-<version>.fpk`；如同时分发特权版，再附上 `com.silasspace.maibo.priv-<version>.fpk`，正文写明两份附件的区别、特权版仅限 GitHub 手动安装、不提交应用中心、使用独立数据目录且不要与商店版同时运行。
 
 ### 商店截图
 
@@ -154,7 +159,7 @@ python3 scripts/store_shots.py verify --out dist/store-shots
 - **前端**：运行时仍是 `index.html` / `maibo.css` / `maibo.js` 单文件、单 IIFE、零打包器零依赖；源码拆成 `frontend/src/*.js` 分片（每个分片是同一 IIFE 内的连续代码段，文件名用小写 kebab-case 语义名、不带序号，按 `frontend/manifest.json` 声明的顺序由 `scripts/build_frontend.py` 纯文本拼接为 `package/app/www/maibo.js`，产物提交入库）。改前端只改分片，改完运行 `python3 scripts/build_frontend.py` 重建产物；新增分片必须登记进 `frontend/manifest.json`（preflight 校验清单与 `src/` 双向一致）；不要直接编辑 `maibo.js`。样式全部走 CSS 变量与动效 token；任何新增交互都需覆盖 hover / 按压 / 键盘焦点三态与 `prefers-reduced-motion`。
 - **代码风格**：Python 按 PEP 8 主体（模块与公共类 / 函数写中文 docstring，2–5 行且显然的读取包装可省；新增代码行宽 ≤99 列，存量长行随改动逐步收敛、不强制一次性重排，注释与 docstring 尽量 ≤72 列）；前端锁定 ES5 语法（`var` / `function` / 单引号字符串，不用箭头函数与模板字符串，保留 `$` / `$$` 简写与单 IIFE）；Shell 2 空格缩进、`[[ ]]` 条件测试、`$()` 命令替换，`package/cmd/*` 按 fnOS 生命周期约定可无 `.sh` 后缀、不强制 `set -e` 或 `main()`，长函数补函数头注释；新增 HTML `id` 用 `data-*` 或含连字符的值（存量不回溯），新增 CSS 优先 class 与特异度、避免 `#id` 选择器与 `!important`；注释用中文说明「为什么」，存量格式按改动范围逐步收敛。
 - **规模预算**：前端分片 ≤1200 行、Python 模块 ≤1500 行、单函数 ≤120 行；`preflight.py` 强制执行（前端按列 2 缩进的顶层函数声明量到下一个顶层函数声明）。存量超限项登记在 `scripts/size_baseline.json`，只降不升：拆分后同步删除对应基线，新文件 / 新函数超限直接失败。
-- **权限**：不新增 root / sudo / setuid / setcap；不改只读边界；不绕过平台限制。`run-as=package` 与 `TRIM_*` 路径约定见 `AGENTS.md`。
+- **权限**：商店版 `package/` 不新增 root / sudo / setuid / setcap；不改只读边界；不绕过平台限制。特权版覆盖层 `package-priv/` 的 `run-as=root` 仅限生命周期（最小只读助手 + `runuser` 降权），不得向商店包泄漏特权文件。`run-as=package`、特权版双轨边界与 `TRIM_*` 路径约定见 `AGENTS.md`。
 - **文案**：对外统一称「系统监控」，不出现内部路径 / 命令 / 规则 id；单位、术语与加载文案遵守 [`ui-spec.md`](ui-spec.md)。
 - **文档同步**：数据口径变化更新 `docs/data-sources.md`，界面变化更新 `docs/ui-spec.md`，发布记录写入 `CHANGELOG.md`，未完成项与限制写入 `docs/roadmap.md`；不在文档里追加逐版本开发日志。
 - **提交前**：跑 `node --check`、`python3 scripts/preflight.py --tests`；测试改动需覆盖新增的静态约束或行为。

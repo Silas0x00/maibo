@@ -51,14 +51,23 @@
 
 应用通过统一网关访问，入口路径为 `/app/com-silasspace-maibo`。
 
+### 特权版（仅 GitHub 手动安装）
+
+GitHub Releases 另外附有独立包名 `com.silasspace.maibo.priv` 的特权版，用于需要硬盘 SMART 健康详情（健康状态、寿命、通电时长、坏道计数）的安装。特权版不提交飞牛应用中心，也不通过应用中心更新：
+
+- 生命周期脚本以 root 启动最小只读助手，随后用 `runuser` 将 Web 与采集服务降为独立应用账号 `maibo_priv`。助手只监听应用数据目录下的本地 Unix Socket（应用组可读、校验连接方 UID），只接受 `ping` 与 `smart`，以固定参数和校验后的设备名调用 `smartctl`，带超时与输出上限；不使用 shell，不监听网络。
+- 商店版（`com.silasspace.maibo`）保持不变：`run-as=package`，不使用 root，也不包含助手。
+- 特权版使用独立包名与数据目录，请勿与商店版同时运行。助手未运行时 SMART 回退为普通权限读取，传感支持页的能力项会如实标注「未就绪」。
+- 从 Release 附件 `com.silasspace.maibo.priv-<version>.fpk` 手动安装（应用中心 → **手动安装** → **从 NAS 添加**），入口路径为 `/app/com-silasspace-maibo-priv`。
+
 ## 权限与限制
 
 脉搏 Maibo 默认仅在本机运行，访问范围保持最小：
 
-- 以普通应用账号运行（`run-as=package`），不使用 root，也不引入提权助手。
+- 商店版以普通应用账号运行（`run-as=package`），不使用 root，也不引入提权助手；仅 GitHub 手动安装的特权版只在生命周期脚本中保留 root 用于启动只读 SMART 助手，服务本身同样以独立应用账号运行。
 - 只读取本机系统接口（`/proc`、`/sys`、`statfs`、本机 Docker Engine Socket），只写应用自己的配置、数据与临时目录（`TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`）。
 - 不需要账号，不接入云服务，不采集遥测；外部通知渠道默认关闭，只有管理员在设置中开启并保存渠道地址后，才会访问对应渠道（不开启时不主动访问外部网络）。
-- **硬盘 SMART 健康信息**（健康状态、寿命、通电时长、坏道计数）需要系统权限，普通应用账号无法读取；无法读取时界面会如实标注，不猜测。
+- **硬盘 SMART 健康信息**（健康状态、寿命、通电时长、坏道计数）需要系统权限，普通应用账号无法读取；无法读取时界面会如实标注，不猜测。只有特权版经只读助手读取，商店版仍如实显示为需要系统权限。
 - **机械硬盘休眠保护**：默认不读取已休眠或状态未知的机械硬盘温度与 SMART（界面显示「已休眠 / 休眠中」）；开启「允许唤醒休眠硬盘」后允许读取并可能唤醒硬盘，系统或其他程序仍可能唤醒硬盘。
 - **风扇转速**由 fnOS 内部管理，不会通过 hwmon 暴露给应用；只有真正读到风扇时才显示风扇面板。
 - **端口归属**来自同账号进程的 `/proc/<pid>/fd`、Docker 端口映射与可选的只读 `systemctl list-sockets`；其它进程只显示系统账号或「未识别归属」。
@@ -75,7 +84,7 @@ python3 scripts/preflight.py
 python3 scripts/build_frontend.py --check
 node --check package/app/www/maibo.js
 
-# 回归测试（自动发现全部 23 个测试文件，并先做预检）
+# 回归测试（自动发现全部 24 个测试文件，并先做预检）
 python3 scripts/preflight.py --tests
 
 # 修改 frontend/src/*.js 后重建前端产物
@@ -83,6 +92,9 @@ python3 scripts/build_frontend.py
 
 # 打包（先跑预检 + 全量回归，再调用 fnpack）
 bash scripts/package.sh --test
+
+# 打包特权版（仅 GitHub 分发的独立包名）
+bash scripts/package.sh --privileged
 ```
 
 本地开发、夹具、打包与发布流程见 [`docs/development.md`](docs/development.md)。

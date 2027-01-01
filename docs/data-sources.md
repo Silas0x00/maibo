@@ -7,7 +7,7 @@
 | 状态 | 含义 |
 | --- | --- |
 | 可用 | 只依赖 `/proc`、`/sys`、`statfs` 等系统接口，普通应用账号可读 |
-| 需要权限 | 工具或接口存在，但 `run-as=package` 当前无权读取；字段显示「— · 需要系统权限」 |
+| 需要权限 | 工具或接口存在，但 `run-as=package` 当前无权读取；字段显示「— · 需要系统权限」；仅 GitHub 手动安装的特权版（`com.silasspace.maibo.priv`）经只读助手读取 |
 | 未读到 | 接口已读取，但本机没有暴露该字段（如 hwmon 无风扇输入） |
 | 暂不支持 | 有硬件但暂无可靠读法，字段显示「—」加原因说明 |
 | 未检测到 | 无此硬件；普通页 / 卡不出现，GPU / NPU 页例外（页签与页面常驻并提示不支持） |
@@ -80,7 +80,7 @@
 | 字段 | 来源 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 硬盘温度 | `/sys/class/hwmon/*`（NVMe 驱动 / `drivetemp`） | 可用 | 读到才显示，读不到显示「—」；部分桥接硬盘不返回温度。0.6.0 起机械硬盘受休眠保护（见下节）：默认关闭时仅近期有 I/O 证据的盘读取，其余不读 `drivetemp`，界面显示「已休眠 / 休眠中」 |
-| 硬盘 SMART 健康 / 寿命 / 坏道计数 / 通电时长等 | `smartctl -j -n standby -H -A -i /dev/<disk>`（只读、异步、60 秒缓存、4 秒超时；设置「允许唤醒休眠硬盘」开启时去掉 `-n standby`） | 需要权限 | 真机已验证边界：Linux 非 root 被内核拦截 ATA 透传（需 CAP_SYS_RAWIO），NVMe 管理命令需 CAP_SYS_ADMIN；`join-groups: disk` 无法解锁 SMART，故只保留 `docker` 组。只有拿到实质数据（`smart_status`、属性表或 NVMe 日志任一）才 `ok:true`，全空不报成功。失败原因分为「需要系统权限 / 休眠中（未唤醒）/ 未读取（防止唤醒）/ 读取超时 / 无法打开设备」（接口 `error` 文案保留原始原因，0.6.24 起界面统一显示「已休眠 / 休眠中」），解析器对退出位 4（SMART / ATA 命令失败）且无实质数据归类「需要系统权限」。存储表 / 抽屉 / 计数在不可读时显示「— · 需要系统权限」，不凭空列。ATA 5/187/197/198/199、NVMe `percentage_used` / `available_spare` / `unsafe_shutdowns` / `power_cycles` / `media_errors` / `critical_warning` / `data_units_read` / `data_units_written` 等字段有夹具测试。0.6.0 起默认不对休眠或状态未知的机械盘启动 `smartctl`，结果合并为跳过条目 |
+| 硬盘 SMART 健康 / 寿命 / 坏道计数 / 通电时长等 | `smartctl -j -n standby -H -A -i /dev/<disk>`（只读、异步、60 秒缓存、4 秒超时；设置「允许唤醒休眠硬盘」开启时去掉 `-n standby`） | 需要权限（特权版可用） | 真机已验证边界：Linux 非 root 被内核拦截 ATA 透传（需 CAP_SYS_RAWIO），NVMe 管理命令需 CAP_SYS_ADMIN；`join-groups: disk` 无法解锁 SMART，故只保留 `docker` 组。特权版（`package-priv/`，仅 GitHub 手动安装）在设置 `MAIBO_PRIV_SOCKET` 时经本地 Unix Socket 请求 root 只读助手执行同一命令（参数固定，`wake_hdd` 决定是否带 `-n standby`；助手不可达按盘回退本地 `smartctl`；休眠盘仍先按 `wake_hdd` 跳过），商店版保持原路径与「需要系统权限」降级。只有拿到实质数据（`smart_status`、属性表或 NVMe 日志任一）才 `ok:true`，全空不报成功。失败原因分为「需要系统权限 / 休眠中（未唤醒）/ 未读取（防止唤醒）/ 读取超时 / 无法打开设备」（接口 `error` 文案保留原始原因，0.6.24 起界面统一显示「已休眠 / 休眠中」），解析器对退出位 4（SMART / ATA 命令失败）且无实质数据归类「需要系统权限」。存储表 / 抽屉 / 计数在不可读时显示「— · 需要系统权限」，不凭空列。ATA 5/187/197/198/199、NVMe `percentage_used` / `available_spare` / `unsafe_shutdowns` / `power_cycles` / `media_errors` / `critical_warning` / `data_units_read` / `data_units_written` 等字段有夹具测试。0.6.0 起默认不对休眠或状态未知的机械盘启动 `smartctl`，结果合并为跳过条目 |
 | 风扇转速 | `/sys/class/hwmon/*/fan*_input` | 未读到 | 真机 hwmon 无 fan 输入；fnOS 的风扇转速由平台内部管理、不在 sysfs，本应用不接入内部接口；读到时显示 RPM 与传感页风扇面板，否则显示「—」并说明原因 |
 | GPU 型号 / 驱动 / 利用率 / 显存 / 温度 / 频率 / 设备明细 | `/sys/class/drm/card*`、`/sys/bus/pci/devices/*`、`/sys/class/hwmon/*`、`/proc/driver/nvidia/gpus/*/information` | 部分可用 | 只读 sysfs，不打开设备节点、不调用 NVML / nvidia-smi。AMD 780M 已验证；Intel 用 `rc6_residency_ms` / gtidle 估算，NVIDIA 无 sysfs 利用率 / 显存读数时显示「—」加说明；无设备时页面提示不支持。详情接口 `api/entity/gpu/<index\|pci>` |
 | NPU 型号 / 驱动 / 利用率 / 内存 / 温度 / 频率 / 设备明细 | `/sys/class/accel/accel*`、`/sys/bus/pci/devices/*`（class 0x1200，排除 QAT / DLB / IAA）、`/sys/class/hwmon/*` | 待真机验证 | 真机无 NPU；Intel 用 `npu_busy_time_us` 差分等字段，AMD amdxdna 仅静态信息（利用率需特权 ioctl，显示「—」）；详情接口 `api/entity/npu/<index\|pci>` |
@@ -256,7 +256,8 @@
 
 ## 权限与平台边界
 
-- **真机已验证边界**：SMART 在 `run-as=package` 下无法读取，界面如实显示「— · 需要系统权限」；`join-groups` 只保留 `docker`（只读容器引擎），不保留无效的 `disk` 组，不引入 sudo / setuid / setcap / root。
+- **真机已验证边界**：SMART 在商店版 `run-as=package` 下无法读取，界面如实显示「— · 需要系统权限」；`join-groups` 只保留 `docker`（只读容器引擎），不保留无效的 `disk` 组，商店版不引入 sudo / setuid / setcap / root。
+- **特权版（仅 GitHub 手动安装）**：独立包名 `com.silasspace.maibo.priv` 与独立账号 `maibo_priv`；`run-as=root` 只用于生命周期脚本，先启动 root 只读助手（`${TRIM_PKGVAR}/priv.sock`，`root:应用组` `0660`，校验连接方 UID，仅 `ping` / `smart`，固定 `smartctl` 参数，4 秒超时与输出上限，无 shell、不监听网络），再用 `runuser` 将 Web 与采集服务降为 `maibo_priv`。助手启动失败或不可达时只记日志并回退普通读取，能力项显示「特权采集 · 未就绪」；`/api/snapshot` 带 `privileged` 布尔标记。真机助手读取、Socket 权限与休眠盘表现待确认。
 - 风扇转速由 fnOS 内部管理，不接入内部接口；无权限的端口归属按系统账号或未识别展示。
 - Docker 不可用时容器入口与页面保留，并说明已在设置中关闭或读取不可用；容器引擎失败日志按「同类 + 同消息」60 秒最多一条 warning 节流，错误状态变化立即记录，恢复时记一条 info。
 - 日志轮转：启动期检测到应用已运行时不轮转正在写入的日志；运行期仅在 stderr 指向日志文件时启用（dev / 测试不启用）。
@@ -279,7 +280,7 @@
 | fnOS 自定义卷名、物理盘位编号 | 拿不到 | 内部数据库与机箱映射未公开；界面统一用「存储空间 N（/volN）」 |
 | Btrfs scrub 状态 | 待验证 | `btrfs scrub status` / ioctl 可能需权限，当前未接入 |
 | 自动坏道扫描 / SMART 自检 | 不做 | 耗时长、增加盘负载且需特权；由 SMART 计数与「硬盘健康」告警承担 |
-| SMART 只读特权方案（root / sudo / setuid） | 不做 | 违反 `run-as=package` 边界 |
+| SMART 只读特权方案 | 仅特权版 | 商店版不引入 root / sudo / setuid / setcap；仅 GitHub 手动安装的特权版（`package-priv/`，`com.silasspace.maibo.priv`）经 root 生命周期启动的最小只读助手执行固定参数 `smartctl`，不提交应用中心 |
 | 手动导入 SMART | 不做 | 不提供手工粘贴或导入路径，继续等官方只读接口（D8） |
 | xlsx / PDF 导出 | 不做 | 0.2.0 只提供告警与历史聚合的 CSV 导出（D6） |
 | 周报 / 每周体检 / 本周打扰小结 | 延后 | 依赖更长的历史与权限数据积累，整项延后（D7） |
