@@ -400,7 +400,7 @@
   function dcapRowHtml(v) {
     return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + (v.readonly ? '（只读挂载）' : '') + ' 详情">' +
       '<span class="dcap-dot"></span><b>' + esc(v.label || v.mount || '存储空间') + '</b>' +
-      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读挂载' : '')) + '</span>' +
       '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
       '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
       '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
@@ -409,7 +409,7 @@
   function dcapSysRowHtml(v) {
     return '<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看' + esc(v.label || '系统盘') + '详情（不计入上方容量合计）' + (v.readonly ? ' · 只读挂载' : '') + '">' +
       '<span class="dcap-dot"></span><b>' + esc(v.label || '系统盘') + '</b>' +
-      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读挂载' : '')) + '</span>' +
       '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
       '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
       '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';

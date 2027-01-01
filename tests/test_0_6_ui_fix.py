@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""0.6.24–0.6.26 界面修复回归测试（静态断言）。
+"""0.6.24–0.6.32 界面修复回归测试（静态断言）。
 
 覆盖：
 1. 通知铃铛角标（待处理显示计数并脉冲，仅未读显示 7px 红色圆点且不脉冲）
@@ -10,7 +10,7 @@
 6. 全局 info 图标改内联 SVG #i-info 与间距调整
 7. 设置 → 通用移除「界面与数据的保留方式」、「恢复默认」直接生效、首行去掉顶部内边距
 8. 0.6.26 滚动区玻璃卡片 / 端口气泡 / 抽屉移除 backdrop-filter，顶栏与浮层保留模糊
-9. 0.6.24–0.6.26 版本与文档同步
+9. 0.6.24–0.6.32 版本与文档同步
 
 运行：python3 tests/test_0_6_ui_fix.py
 """
@@ -188,10 +188,10 @@ def test_info_svg():
 def test_settings_general():
     print("[7] 设置 → 通用说明与恢复默认")
     check("界面与数据的保留方式" not in HTML and "所有改动只作用于这台 NAS 上的 Maibo" not in HTML
-          and "刷新频率回到每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in HTML
+          and "刷新频率回到每 2 秒，提醒模式回到安静，外观回到浅色，采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in HTML
           and "关注与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML
           and 'data-clear="defaults">恢复默认</button>' in HTML,
-          "删除保留方式说明，恢复默认行改为两行并保留采集默认说明")
+          "删除保留方式说明，恢复默认行说明包含外观与采集默认")
     check("defaults: {" not in SETTINGS
           and "function restoreDefaults()" in SETTINGS
           and "if (defaultsPending) return;" in SETTINGS
@@ -239,18 +239,24 @@ def test_scroll_glass():
 
 def test_docs_version():
     print("[9] 版本与文档同步")
-    check("version                    = 0.6.29" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.29"' in INIT
-          and 'id="aboutVersion">0.6.29<' in HTML
-          and "ctx.snap.version || '0.6.29'" in JS
-          and '"version": "0.6.29"' in JS
-          and "TRIM_APPVER:-0.6.29" in CMDM,
-          "五处版本与 Webhook 示例版本同步为 0.6.29")
+    check("version                    = 0.6.35" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.35：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.35"' in INIT
+          and 'id="aboutVersion">0.6.35<' in HTML
+          and "ctx.snap.version || '0.6.35'" in JS
+          and '"version": "0.6.35"' in JS
+          and "TRIM_APPVER:-0.6.35" in CMDM,
+          "五处版本与 Webhook 示例版本同步为 0.6.32")
+    block32 = CHANGELOG.split("## 0.6.32", 1)[1].split("## 0.6.31", 1)[0]
+    block31 = CHANGELOG.split("## 0.6.31", 1)[1].split("## 0.6.30", 1)[0]
+    block30 = CHANGELOG.split("## 0.6.30", 1)[1].split("## 0.6.29", 1)[0]
     block29 = CHANGELOG.split("## 0.6.29", 1)[1].split("## 0.6.28", 1)[0]
     block28 = CHANGELOG.split("## 0.6.28", 1)[1].split("## 0.6.27", 1)[0]
     block27 = CHANGELOG.split("## 0.6.27", 1)[1].split("## 0.6.26", 1)[0]
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.35 — 2027-01-01")
+          and "## 0.6.31 — 2026-12-31" in CHANGELOG
+          and "## 0.6.30 — 2026-12-31" in CHANGELOG
+          and "## 0.6.29 — 2026-12-31" in CHANGELOG
           and "## 0.6.28 — 2026-12-31" in CHANGELOG
           and "## 0.6.27 — 2026-12-31" in CHANGELOG
           and "## 0.6.26 — 2026-12-31" in CHANGELOG
@@ -258,10 +264,13 @@ def test_docs_version():
           and "## 0.6.24 — 2026-12-31" in CHANGELOG
           and "## 0.6.23 — 2026-12-31" in CHANGELOG
           and "backdrop-filter" in CHANGELOG and "泛白" in CHANGELOG
+          and "系统盘 lane" in block32 and "--accent" in block32 and "is-free" in block32
+          and "系统盘 lane" in block31 and "--disk" in block31 and "is-free" in block31
+          and "读写" in block30 and "80px" in block30 and "data-topo-rw" in block30 and "繁忙度" in block30
           and "折叠" in block29 and "state.capVolsOpen" in block29
           and "存储拓扑" in block28 and "系统盘" in block28 and "磁盘仓" in block28
           and "0.6.27" in block27 and "覆盖安装" in block27,
-          "CHANGELOG 顶部记录 0.6.29（多存储空间折叠）并保留 0.6.28 / 0.6.27 / 0.6.26 / 0.6.25 / 0.6.24 / 0.6.23")
+          "CHANGELOG 顶部记录 0.6.32（系统盘 lane 品牌蓝）并保留 0.6.31 / 0.6.30 / 0.6.29 / 0.6.28 / 0.6.27 / 0.6.26 / 0.6.25 / 0.6.24 / 0.6.23")
     check("铃铛 `#bellDot` 恢复旧版角标口径" in SPEC
           and "7px 红色圆点" in SPEC
           and "统计卡 `.statstrip`" in SPEC
@@ -271,23 +280,32 @@ def test_docs_version():
           and "padding-top: 0" in SPEC
           and "背景模糊只保留给顶栏与浮层" in SPEC
           and "已休眠 / 休眠中" in DATA_DOC
-          and "0.6.29 已交付" in ROADMAP and "0.6.28 已交付" in ROADMAP and "0.6.27 已交付" in ROADMAP
+          and "0.6.32 已交付" in ROADMAP and "0.6.31 已交付" in ROADMAP
+          and "0.6.30 已交付" in ROADMAP
+          and "0.6.29 已交付" in ROADMAP and "0.6.28 已交付" in ROADMAP
+          and "0.6.27 已交付" in ROADMAP
           and "0.6.26 已交付" in ROADMAP
           and "0.6.25 已交付" in ROADMAP and "0.6.24 已交付" in ROADMAP
-          and "当前版本：**0.6.29**" in AGENTS
+          and "当前版本：**0.6.35**" in AGENTS
           and "界面修复（0.6.26）" in AGENTS and "界面修复（0.6.25）" in AGENTS
           and "存储显示与拓扑图（0.6.28）" in AGENTS
           and "多存储空间折叠与聚合（0.6.29）" in AGENTS
+          and "拓扑磁盘读写（0.6.30）" in AGENTS
+          and "拓扑系统盘 lane 配色（0.6.31–0.6.32）" in AGENTS
           and "存储拓扑图（0.6.28" in SPEC
+          and "0.6.30 起磁盘节点高度调整为 80px" in SPEC
+          and "0.6.32 起系统盘 lane 改用系统盘统一的品牌蓝" in SPEC
+          and "图标底板 / 连线 / 悬停高亮同步" in SPEC
           and "另有 N 个存储空间" in SPEC
           and "系统盘展示与拓扑（0.6.28）" in DATA_DOC
           and "多存储空间展示（0.6.29）" in DATA_DOC
+          and "拓扑每盘读写展示（0.6.30）" in DATA_DOC
           and "tests/test_0_6_ui_fix.py" in AGENTS,
-          "ui-spec / data-sources / roadmap / AGENTS 同步 0.6.24–0.6.29 各项修复与版本递增")
+          "ui-spec / data-sources / roadmap / AGENTS 同步 0.6.24–0.6.32 各项修复与版本递增")
 
 
 def main():
-    print("== 0.6.24–0.6.26 界面修复回归测试 ==")
+    print("== 0.6.24–0.6.32 界面修复回归测试 ==")
     test_bell_badge()
     test_font_balance()
     test_cpu_hover()

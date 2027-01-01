@@ -345,7 +345,7 @@ class AlertEngine:
             })
         return event_id
 
-    def _resolve_event(self, state, now, peak=None):
+    def _resolve_event(self, state, now, peak=None, emit=True):
         """调用方需已持有 self._lock。"""
         event_id = state.get("id")
         if not event_id:
@@ -357,11 +357,12 @@ class AlertEngine:
                     "UPDATE alert_events SET status='resolved', ended_at=?, peak=?, detail=? WHERE id=?",
                     (int(now), peak if peak is not None else state.get("peak"),
                      state.get("detail", ""), event_id))
-            row = self._conn.execute(
-                "SELECT id, rule, title, subject, kind, subject_id, severity, record_only, "
-                "started_at, ended_at FROM alert_events WHERE id=?", (event_id,)).fetchone()
-            if row is not None and not row["record_only"]:
-                info = dict(row)
+            if emit:
+                row = self._conn.execute(
+                    "SELECT id, rule, title, subject, kind, subject_id, severity, record_only, "
+                    "started_at, ended_at FROM alert_events WHERE id=?", (event_id,)).fetchone()
+                if row is not None and not row["record_only"]:
+                    info = dict(row)
         except sqlite3.Error as exc:
             log.warning("标记告警事件结束失败（#%s）：%s", event_id, exc)
         if info:
@@ -452,7 +453,7 @@ class AlertEngine:
         for ck in [k for k in self._cond if k[0] == rule_id]:
             self._cond.pop(ck, None)
         for ak in [k for k in self._active if k[0] == rule_id]:
-            self._resolve_event(self._active.pop(ak), now)
+            self._resolve_event(self._active.pop(ak), now, emit=False)
 
     def _eval_sustained(self, rule_id, key, condition, value, now, make_title,
                         make_detail, subject, kind, subject_id, threshold=None,
@@ -487,7 +488,8 @@ class AlertEngine:
                     active["unit"] = rule["unit"]
                     active["severity"] = sev
                     self._update_event_fields(active, title, thr, active.get("peak"), detail, sev)
-                    if (not record_only and old_sev in SEVERITY_RANK and sev in SEVERITY_RANK
+                    if (not active.get("record_only", record_only) and old_sev in SEVERITY_RANK
+                            and sev in SEVERITY_RANK
                             and SEVERITY_RANK[sev] > SEVERITY_RANK[old_sev]):
                         self._emit_hook("alert_escalate", {
                             "id": active.get("id"), "rule": rule_id, "title": title,
@@ -512,6 +514,7 @@ class AlertEngine:
                     "kind": kind, "subject_id": subject_id, "title": title,
                     "threshold": thr, "unit": rule["unit"],
                     "severity": self._severity_for(rule_id, title),
+                    "record_only": record_only,
                 }
         else:
             if cond_key in self._cond:
@@ -525,14 +528,11 @@ class AlertEngine:
         if cpu_t is None:
             return
         rule = self._rule_map["temp_high"]
-
         def title(_v, rule=rule):
             return "温度超过 %s°C · CPU 封装" % _fmt_rule_num(rule["threshold"])
-
         def detail(v):
             return "CPU 封装 当前 %.1f°C，按阈值 %d°C 判定；每 %d 分钟复核。" % (
                 v, rule["threshold"], rule["duration"] // 60)
-
         self._eval_sustained("temp_high", "cpu", cpu_t > rule["threshold"],
                              float(cpu_t), now, title, detail,
                              "CPU 封装", "温度", "temp")
@@ -545,38 +545,36 @@ class AlertEngine:
         for d in disks:
             name = d.get("name")
             temp = d.get("temp_c")
+            if name:
+                live_keys.add(("disk_temp", "disk:" + str(name)))
             if not name or temp is None:
                 continue
             nvme = "nvme" in str(name).lower() or d.get("type") == "NVMe SSD"
             tiers = rule.get("tiers") or {}
             if nvme:
                 warn_th, crit_th, cls = tiers.get("NVMe", (70.0, 80.0, "NVMe"))
-            elif d.get("rotational") or d.get("type") == "HDD":
+            elif d.get("rotational") or d.get("type") in ("HDD", "磁盘"):
                 warn_th, crit_th, cls = tiers.get("HDD", (45.0, 55.0, "HDD"))
             else:
                 warn_th, crit_th, cls = tiers.get("SSD", (60.0, 70.0, "SSD"))
             key = "disk:" + str(name)
-            live_keys.add(("disk_temp", key))
             cond = float(temp) >= warn_th
             tier_thr = crit_th if float(temp) >= crit_th else warn_th
             tier_word = "告警" if float(temp) >= crit_th else "留意"
-
             def title(_v, name=name, tier_word=tier_word):
                 return "硬盘温度%s · %s" % (tier_word, name)
-
             def detail(v, name=name, cls=cls, warn_th=warn_th, crit_th=crit_th, tier_word=tier_word):
                 return "%s（%s）当前 %.1f°C，达到%s阈值 %d°C；每 %d 分钟复核。" % (
                     name, cls, v, tier_word, crit_th if tier_word == "告警" else warn_th,
                     rule["duration"] // 60)
-
             self._eval_sustained("disk_temp", key, cond, float(temp), now, title, detail,
                                  "硬盘 · " + str(name), "硬盘", str(name),
                                  threshold=tier_thr, per_subject=True)
         for ck in list(self._cond.keys()):
-            if ck[0] == "disk_temp" and ck not in live_keys:
+            if ck[0] == "disk_temp" and ck not in live_keys and disks:
                 self._cond.pop(ck, None)
         for ak in list(self._active.keys()):
-            if ak[0] == "disk_temp" and ak not in live_keys:
+            if ak[0] == "disk_temp" and ak not in live_keys and disks:
                 self._resolve_event(self._active.pop(ak), now)
 
     def _eval_storage_cap(self, sample, now):
@@ -587,10 +585,11 @@ class AlertEngine:
         for v in vols:
             pct = v.get("pct")
             mount = v.get("mount")
+            if mount:
+                live_keys.add(("storage_cap", "vol:" + str(mount)))
             if pct is None or not mount:
                 continue
             key = "vol:" + str(mount)
-            live_keys.add(("storage_cap", key))
             label = v.get("label") or mount
             if v.get("kind") == "system":
                 subject = "系统盘（/）"
@@ -605,25 +604,20 @@ class AlertEngine:
             cond = float(pct) >= warn_th
             tier_thr = crit_th if float(pct) >= crit_th else warn_th
             tier_word = "告警" if float(pct) >= crit_th else "留意"
-
             def title(_v, short=short, tier_word=tier_word):
                 return "存储空间容量%s · %s" % (tier_word, short)
-
             def detail(x, subject=subject, tier_word=tier_word, v=v):
                 rule_thr = crit_th if tier_word == "告警" else warn_th
                 return "%s 已用 %.1f%%（%s / %s），达到%s阈值 %s%%；每 %d 分钟复核。" % (
                     subject, x, _fmt_bytes(v.get("used")), _fmt_bytes(v.get("total")),
                     tier_word, _fmt_rule_num(rule_thr), rule["duration"] // 60)
-
             self._eval_sustained("storage_cap", key, cond, round(float(pct), 2), now,
                                  title, detail, subject, kind, str(mount),
                                  threshold=tier_thr, per_subject=True)
         for ck in list(self._cond.keys()):
-            if ck[0] == "storage_cap" and ck not in live_keys:
+            if ck[0] == "storage_cap" and ck not in live_keys and vols:
                 self._cond.pop(ck, None)
-        for ak in list(self._active.keys()):
-            if ak[0] == "storage_cap" and ak not in live_keys:
-                self._resolve_event(self._active.pop(ak), now)
+        # 卷从采集结果消失可能是 statvfs 瞬时失败：保留活动事件，只有明确观测到低于阈值才结束
 
     def _eval_array_degraded(self, sample, now):
         storage = sample.get("storage") or {}
@@ -644,10 +638,8 @@ class AlertEngine:
                 missing_n = 1
             level_label = a.get("level_label") or a.get("level") or "阵列"
             subject = "%s（%s）" % (name, level_label)
-
             def title(_v, subject=subject):
                 return "阵列降级 · %s" % subject
-
             def detail(_v, a=a, faulty=faulty, missing_n=missing_n):
                 parts = []
                 if missing_n:
@@ -661,15 +653,14 @@ class AlertEngine:
                 extra = "；当前剩余容错 %s" % rem if rem is not None else ""
                 return "阵列 %s 处于降级状态（%s）%s。请优先备份并检查故障盘。" % (
                     a.get("name"), "，".join(parts), extra)
-
             self._eval_sustained("array_degraded", key, cond, float(max(1, missing_n)), now,
                                  title, detail, subject, "阵列", str(name),
                                  threshold=1, per_subject=True)
         for ck in list(self._cond.keys()):
-            if ck[0] == "array_degraded" and ck not in live_keys:
+            if ck[0] == "array_degraded" and ck not in live_keys and arrays:
                 self._cond.pop(ck, None)
         for ak in list(self._active.keys()):
-            if ak[0] == "array_degraded" and ak not in live_keys:
+            if ak[0] == "array_degraded" and ak not in live_keys and arrays:
                 self._resolve_event(self._active.pop(ak), now)
 
     def _eval_disk_health(self, sample, now):
@@ -677,12 +668,15 @@ class AlertEngine:
         smart = storage.get("smart") or {}
         smart_disks = smart.get("disks") or {}
         live_keys = set()
-        for d in (storage.get("disks") or []):
+        disks = storage.get("disks") or []
+        for d in disks:
             name = d.get("name")
             if not name:
                 continue
             info = smart_disks.get(name) or {}
-            # 仅在 SMART 可读时判定；无法读取保持沉默，不误报
+            key = "disk:" + str(name)
+            live_keys.add(("disk_health", key))
+            # 仅在 SMART 可读时判定；无法读取保持沉默，不误报也不误恢复
             if not info.get("ok"):
                 continue
             signals = []
@@ -701,26 +695,21 @@ class AlertEngine:
             if (info.get("media_errors") or 0) > 0:
                 signals.append("介质错误 %d" % info["media_errors"])
             cond = bool(signals)
-            key = "disk:" + str(name)
-            live_keys.add(("disk_health", key))
-
             def title(_v, name=name):
                 return "硬盘健康异常 · %s" % name
-
             def detail(_v, name=name, signals=signals):
                 return "%s：%s；请优先备份并检查该盘（SMART 健康判定）。" % (
                     name, "、".join(signals))
-
             self._eval_sustained("disk_health", key, cond,
                                  float(len(signals)) if cond else 0.0,
                                  now, title, detail,
                                  "硬盘 · " + str(name), "硬盘", str(name),
                                  threshold=1, per_subject=True)
         for ck in list(self._cond.keys()):
-            if ck[0] == "disk_health" and ck not in live_keys:
+            if ck[0] == "disk_health" and ck not in live_keys and disks:
                 self._cond.pop(ck, None)
         for ak in list(self._active.keys()):
-            if ak[0] == "disk_health" and ak not in live_keys:
+            if ak[0] == "disk_health" and ak not in live_keys and disks:
                 self._resolve_event(self._active.pop(ak), now)
 
     def _eval_mem(self, sample, now):
@@ -731,13 +720,10 @@ class AlertEngine:
             return
         avail_pct = avail / total * 100.0
         rule = self._rule_map["mem_low"]
-
         def title(_v, rule=rule):
             return "可用内存低于 %s%%" % _fmt_rule_num(rule["threshold"])
-
         def detail(v):
             return "可用内存仅占 %.1f%%（%.1f GB / %.1f GB）。" % (v, avail / GB, total / GB)
-
         self._eval_sustained("mem_low", "mem", avail_pct < float(rule["threshold"]),
                              round(avail_pct, 2), now, title, detail, "内存", "内存", "mem")
 
@@ -761,7 +747,9 @@ class AlertEngine:
                         "cpu": cpu,
                     })
         # 进程（取 CPU 前 15）
-        procs = (sample.get("processes") or {}).get("top_cpu") or []
+        pobj = sample.get("processes") or {}
+        procs = pobj.get("top_cpu") or []
+        has_procs = pobj.get("top_cpu") is not None and int(pobj.get("total", 1) or 0) > 0
         for p in procs:
             cpu = p.get("cpu_pct")
             if cpu is not None and cpu >= cpu_thr:
@@ -776,23 +764,22 @@ class AlertEngine:
         live_keys = set()
         for c in candidates:
             live_keys.add((("cpu_high", c["key"])))
-
             def title(_v, c=c):
                 return "%s 持续高占用 CPU" % c["name"]
-
             def detail(v, c=c, rule=rule):
                 return "%s 当前占用 %.1f%%（阈值 %s%%；单核 100%% = 1 个核），已持续判定 %d 分钟。" % (
                     c["name"], v, _fmt_rule_num(rule["threshold"]), rule["duration"] // 60)
-
             self._eval_sustained("cpu_high", c["key"], True, float(c["cpu"]), now,
                                  title, detail, c["subject"], c["kind"], c["subject_id"],
                                  per_subject=True)
-        # 不再超阈值的对象清零并结束
+        # 不再超阈值的对象清零并结束；数据源不可用时保留活动事件（无观测 ≠ 已恢复）
         for key in list(self._cond.keys()):
-            if key[0] == "cpu_high" and key not in live_keys:
+            if (key[0] == "cpu_high" and key not in live_keys
+                    and (containers is not None if key[1].startswith("c:") else has_procs)):
                 self._cond.pop(key, None)
         for key in list(self._active.keys()):
-            if key[0] == "cpu_high" and key not in live_keys:
+            if (key[0] == "cpu_high" and key not in live_keys
+                    and (containers is not None if key[1].startswith("c:") else has_procs)):
                 active = self._active.pop(key)
                 self._resolve_event(active, now)
 
@@ -866,11 +853,14 @@ class AlertEngine:
                         now, detail, now=now, record_only=record_only)
                     self._active[key] = {
                         "id": event_id, "started_at": now, "peak": round(value_gb, 2),
-                        "detail": detail, "rule": rule_id,
+                        "detail": detail, "rule": rule_id, "title": title,
                     }
                 return
             self._update_peak(active, round(value_gb, 2))
             active["detail"] = detail
+            if active.get("title") != title:
+                active["title"] = title
+                self._update_event_fields(active, title, rule["threshold"], active.get("peak"), detail)
         else:
             # 窗口逐步滑出阈值后，给事件标记结束（延迟 60 秒避免抖动）
             active = self._active.get(key)
@@ -899,7 +889,6 @@ class AlertEngine:
 
     def _severity_for(self, rule_id, title, stored=None):
         """严重程度：规则默认值（管理员可覆盖）＋ 两档规则的「告警」档升一级。
-
         合并时取更高等级（critical > severe > warning），不把管理员配置的
         高等级（例如把硬盘温度设为「故障」）降级。
         """
@@ -972,7 +961,6 @@ class AlertEngine:
 
     def set_event_state(self, event_id, state, now=None, user=None, snooze_minutes=None):
         """用户对告警的处置。
-
         - handled 已处理：移出待办，不再提醒（旧的 dismissed 同义）
         - watching 长期关注：留在待办顶部，不再弹框（旧的 pinned 同义）
         - snoozed 稍后提醒：不改处置状态，只推迟下一次提醒
@@ -983,11 +971,16 @@ class AlertEngine:
         if state not in ("handled", "watching", "snoozed", "cleared"):
             raise ValueError("state 只能是 handled / watching / snoozed / cleared")
         if state == "snoozed":
-            try:
-                minutes = int(snooze_minutes)
-            except (TypeError, ValueError):
+            if isinstance(snooze_minutes, bool):
                 raise ValueError("稍后提醒需要指定时长（分钟）")
-            if minutes not in SNOOZE_MINUTES:
+            if isinstance(snooze_minutes, str):
+                raw = snooze_minutes.strip()
+                if not (raw.isascii() and raw.isdigit()):
+                    raise ValueError("稍后提醒需要指定时长（分钟）")
+                snooze_minutes = int(raw)
+            if not isinstance(snooze_minutes, int):
+                raise ValueError("稍后提醒需要指定时长（分钟）")
+            if snooze_minutes not in SNOOZE_MINUTES:
                 raise ValueError("稍后提醒时长只能是 30 分钟 / 2 小时 / 明天")
         if isinstance(event_id, bool):
             raise ValueError("无效的告警编号")
@@ -1019,7 +1012,7 @@ class AlertEngine:
                             "INSERT INTO alert_snoozes(event_id, until_ts, created_at) VALUES (?,?,?) "
                             "ON CONFLICT(event_id) DO UPDATE SET until_ts=excluded.until_ts, "
                             "created_at=excluded.created_at",
-                            (eid, now + minutes * 60, now))
+                            (eid, now + snooze_minutes * 60, now))
                         self._conn.execute(
                             "INSERT OR IGNORE INTO alert_reads(event_id, read_at) VALUES (?,?)",
                             (eid, now))
@@ -1106,7 +1099,6 @@ class AlertEngine:
 
     def heatmap(self, year=None, now=None, monitored_since=None):
         """按自然年返回每日告警数（年度告警日历）。
-
         days 覆盖整年 1/1–12/31，每天带 monitored / future 标记：
         - monitored：处于监测期（系统最早有记录的一天之后），或当天本身有告警记录
         - future：晚于今天（未到），不计入统计
@@ -1263,6 +1255,15 @@ class AlertEngine:
             "AND (s.event_id IS NULL OR s.until_ts <= ?)", (int(now),)).fetchone()
         return int(row["n"]) if row and row["n"] is not None else 0
 
+    def _alert_watch_count_locked(self, now):
+        """持续中且未处理的告警数（不含待处理、已处理与仅记录）：长期关注 / 稍后提醒中。"""
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM alert_events e LEFT JOIN alert_acks a ON a.event_id=e.id "
+            "LEFT JOIN alert_snoozes s ON s.event_id=e.id WHERE e.status='ongoing' "
+            "AND COALESCE(e.record_only,0)=0 AND (a.state IN ('watching','pinned') OR "
+            "(a.event_id IS NULL AND s.event_id IS NOT NULL AND s.until_ts > ?))", (now,)).fetchone()
+        return int(row["n"] or 0) if row else 0
+
     def pending_count(self, now=None):
         now = int(now or time.time())
         try:
@@ -1405,7 +1406,6 @@ class AlertEngine:
         today_date = datetime.fromtimestamp(now).date()
         midnight_ts = int(datetime(today_date.year, today_date.month, today_date.day).timestamp())
         last24 = now - 86400
-
         # 记录筛选：按本地日期（当天开始的事件）、按月份与按规则分组
         day_start = day_end = None
         if date:
@@ -1461,7 +1461,6 @@ class AlertEngine:
         if only_call:
             where_parts.append("COALESCE(e.record_only, 0)=0")
         where_sql = " AND ".join(where_parts)
-
         events = []
         worth = []
         attention = []
@@ -1531,6 +1530,7 @@ class AlertEngine:
                     daily_counts[int(r["day_ts"])] = int(r["count"] or 0)
                 unread = self._unread_count_locked()
                 pending = self._pending_count_locked(now)
+                counts["watch"] = self._alert_watch_count_locked(now)
             for r in rows:
                 events.append(self._decorate(r, now))
             for r in worth_rows:
@@ -1543,7 +1543,6 @@ class AlertEngine:
             attention = []
             daily_counts = {}
             pending = 0
-
         # 近 N 天每日计数（本地日期，来自独立计数表，不受列表截断影响）
         daily = []
         for i in range(days - 1, -1, -1):
@@ -1576,6 +1575,7 @@ class AlertEngine:
             "attention": attention,
             "unread_count": unread,
             "pending_count": pending,
+            "alert_watch_count": counts.get("watch", 0),
             "recently_recovered": self.recently_recovered(now),
             "limit": limit,
             "offset": offset,

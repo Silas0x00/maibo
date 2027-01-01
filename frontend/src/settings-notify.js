@@ -299,7 +299,7 @@
       var fh = notifyLogFiltersHtml();
       if (filtersEl._html !== fh) {
         filtersEl._html = fh;
-        filtersEl.innerHTML = fh;
+        replaceHTML(filtersEl, fh);
       }
     }
     var filtered = (state.notifyLogChannel && state.notifyLogChannel !== 'all') ||
@@ -374,7 +374,7 @@
     }
     if (host._html !== html) {
       host._html = html;
-      host.innerHTML = html;
+      replaceHTML(host, html);
     }
   }
 
@@ -396,12 +396,12 @@
       } else {
         html = '<div class="gh-empty">正在读取通知设置…</div>';
       }
-      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      if (host._html !== html) { host._html = html; host._built = true; replaceHTML(host, html); }
       return;
     }
     if (!state.notify.admin) {
       html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道</div>';
-      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      if (host._html !== html) { host._html = html; host._built = true; replaceHTML(host, html); }
       return;
     }
     var n = state.notify;
@@ -443,7 +443,7 @@
     }
     html += '<div class="nblock">' +
       '<div class="nrow rseg-row">' +
-        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>仅记录模式的告警不会推送</span></div>' +
+        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>提醒方式为「仅记录」的告警不会推送</span></div>' +
         '<div class="rseg" id="notifySev" role="radiogroup" aria-label="推送级别">' + sevBtns + '</div>' +
       '</div>' +
       '<div class="nrow">' +
@@ -595,7 +595,7 @@
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.29",\n' +
+        '  "version": "0.6.35",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +
@@ -634,7 +634,7 @@
     }
     host._html = html;
     host._built = true;
-    host.innerHTML = html;
+    replaceHTML(host, html);
     renderNotifyLog();
   }
 
@@ -722,8 +722,9 @@
         return;
       }
       if (rev !== notifySaveRev) {
-        // 保存期间继续输入：保留草稿，等失焦 / 回车再保存，不打断输入
-        setNotifyState('', false);
+        // 保存期间继续输入：保留草稿并立即再保存一次，确保等待者（发送测试 / 授权）最终放行
+        state.notifyDirty = true;
+        saveNotify();
         return;
       }
       state.notifyDirty = false;

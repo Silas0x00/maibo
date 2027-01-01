@@ -106,6 +106,42 @@
   var root = document.documentElement;
   var params = new URLSearchParams(location.search);
   var themeBtn = byId('themeBtn');
+  var THEME_CACHE_KEY = 'maibo-theme';
+  var THEME_SYNC_KEY = 'maibo-theme-synced';
+  var themeSaveSeq = 0;
+  var themeConfirmed = 'light';
+  var themeSynced = false;
+  var hadStoredTheme = false;
+  var themeUrlOverride = false;
+
+  function isThemeValue(v) {
+    return v === 'light' || v === 'dark';
+  }
+
+  function currentTheme() {
+    return root.dataset.theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function markThemeSynced() {
+    if (themeSynced) return;
+    themeSynced = true;
+    try { localStorage.setItem(THEME_SYNC_KEY, '1'); } catch (e) {}
+  }
+
+  function rememberThemeCache(theme) {
+    try { localStorage.setItem(THEME_CACHE_KEY, theme); } catch (e) {}
+  }
+
+  function syncThemeControls() {
+    var seg = byId('setTheme');
+    if (!seg) return;
+    var cur = currentTheme();
+    $$('.rseg-btn', seg).forEach(function (b) {
+      var on = (b.dataset.themeOpt || 'light') === cur;
+      if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
 
   function setTheme(theme, persist) {
     root.dataset.theme = theme === 'dark' ? 'dark' : 'light';
@@ -124,18 +160,122 @@
         history.replaceState(history.state, '', u.pathname + u.search + u.hash);
       } catch (e) {}
     }
+    syncThemeControls();
   }
+
+  function putThemeSetting(theme, opts) {
+    opts = opts || {};
+    var next = isThemeValue(theme) ? theme : 'light';
+    if (!opts.force && next === currentTheme() && !themeUrlOverride) {
+      syncThemeControls();
+      return Promise.resolve(next);
+    }
+    var seq = ++themeSaveSeq;
+    setTheme(next, true);
+    themeUrlOverride = false;
+    if (state) {
+      if (state.settings) state.settings.theme = next;
+      state.themeGuardUntil = Date.now() + 6000;
+    }
+    var req = api('api/settings/theme', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: next })
+    }).then(function (res) {
+      var saved = isThemeValue(res && res.theme) ? res.theme : next;
+      if (seq !== themeSaveSeq) return saved;
+      themeConfirmed = saved;
+      if (state) {
+        if (state.settings) state.settings.theme = saved;
+        state.themeGuardUntil = Date.now() + 6000;
+      }
+      if (saved !== currentTheme()) setTheme(saved, true);
+      if (opts.flash) {
+        showFlash(saved === 'dark' ? '已切换到深色模式' : '已切换到浅色模式');
+      }
+      return saved;
+    }, function (err) {
+      if (seq !== themeSaveSeq) return currentTheme();
+      setTheme(themeConfirmed, true);
+      if (state) {
+        if (state.settings) state.settings.theme = themeConfirmed;
+        state.themeGuardUntil = Date.now() + 6000;
+      }
+      throw err;
+    });
+    return req;
+  }
+
+  function adoptServerTheme(theme, opts) {
+    opts = opts || {};
+    if (!isThemeValue(theme)) return false;
+    if (!opts.force && Date.now() < (state.themeGuardUntil || 0)) return false;
+    var next = theme;
+    if (themeUrlOverride) {
+      if (next === currentTheme()) {
+        themeUrlOverride = false;
+        markThemeSynced();
+        rememberThemeCache(next);
+        syncThemeControls();
+      } else if (!opts.force) {
+        return false;
+      } else {
+        themeUrlOverride = false;
+      }
+    }
+    if (!themeSynced && !opts.force && hadStoredTheme
+        && currentTheme() === 'dark' && next === 'light') {
+      // 旧版只把主题存在浏览器里：首次同步时若本地明确是深色，迁入应用设置
+      putThemeSetting('dark', { force: true }).then(function () {
+        markThemeSynced();
+      }, function () {
+        // 迁移失败保持本地深色，保护窗口结束后下次同步再试
+      });
+      return true;
+    }
+    themeConfirmed = next;
+    if (state.settings) state.settings.theme = next;
+    if (!themeSynced) markThemeSynced();
+    if (next === currentTheme()) {
+      rememberThemeCache(next);
+      syncThemeControls();
+      return false;
+    }
+    setTheme(next, true);
+    return true;
+  }
+
+  function syncThemeFromStorage(theme) {
+    if (!isThemeValue(theme)) return;
+    themeConfirmed = theme;
+    themeUrlOverride = false;
+    if (state) {
+      if (state.settings) state.settings.theme = theme;
+      state.themeGuardUntil = Date.now() + 6000;
+    }
+    setTheme(theme, true);
+  }
+
   (function initTheme() {
     var saved = null;
-    try { saved = localStorage.getItem('maibo-theme'); } catch (e) {}
+    try { saved = localStorage.getItem(THEME_CACHE_KEY); } catch (e) {}
+    hadStoredTheme = isThemeValue(saved);
+    try { themeSynced = localStorage.getItem(THEME_SYNC_KEY) === '1'; } catch (e) {}
     var urlTheme = params.get('theme');
-    if (urlTheme === 'dark' || urlTheme === 'light') setTheme(urlTheme, false);
-    else setTheme(saved === 'dark' ? 'dark' : 'light', false);
+    if (isThemeValue(urlTheme)) {
+      // 应用切换会把 ?theme= 写进 URL；与首屏缓存一致时视为应用写入，不作为显式预览阻止服务端同步
+      if (!(isThemeValue(saved) && saved === urlTheme)) themeUrlOverride = true;
+      setTheme(urlTheme, false);
+    } else {
+      setTheme(saved === 'dark' ? 'dark' : 'light', false);
+    }
+    themeConfirmed = currentTheme();
     if (themeBtn) {
       themeBtn.addEventListener('click', function () {
         var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-        setTheme(next);
-        showFlash(next === 'dark' ? '已切换到深色模式' : '已切换到浅色模式');
+        putThemeSetting(next, { flash: true }).catch(function (err) {
+          showFlash((err && err.message) || '保存失败');
+        });
       });
     }
   })();

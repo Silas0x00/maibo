@@ -1353,7 +1353,7 @@ def test_engine_context():
             # --- 一键体检 ---
             with patched(mon, snapshot=lambda: {"loading": True}):
                 loading = mon.healthcheck(now=123)
-            check(loading["loading"] is True and loading["version"] == "0.6.29"
+            check(loading["loading"] is True and loading["version"] == "0.6.35"
                   and loading["generated_at"] == 123, "快照加载中体检返回 loading")
 
             full_snap = {
@@ -1396,7 +1396,7 @@ def test_engine_context():
             with patched(mon, snapshot=lambda: full_snap):
                 hc = mon.healthcheck(now=456)
             check(hc["loading"] is False and hc["generated_at"] == 456
-                  and hc["version"] == "0.6.29" and hc["level"] == "notice"
+                  and hc["version"] == "0.6.35" and hc["level"] == "notice"
                   and hc["label"] == "需要留意"
                   and hc["statement"] == "CPU 负载偏高，2 项待处理。"
                   and hc["pending_count"] == 5 and hc["watch_count"] == 6,
@@ -1565,7 +1565,7 @@ class _FakeCtxMon:
 
     def healthcheck(self):
         self.calls.append(("healthcheck",))
-        return {"loading": False, "label": "状态良好", "version": "0.6.29"}
+        return {"loading": False, "label": "状态良好", "version": "0.6.35"}
 
     def replay(self, period="24h"):
         self.calls.append(("replay", period))
@@ -1925,12 +1925,12 @@ def test_frontend_static():
           and "传感与硬盘温度、容器与服务、通知中心与外部通知、设置与开始使用" in html,
           "设置 → 使用引导说明按语义分三行且不带句末标点")
 
-    check('id="aboutVersion">0.6.29<' in html, "关于版本显示 0.6.29")
-    check("ctx.snap.version || '0.6.29'" in js, "JS 版本回退值为 0.6.29")
-    check(any(line.strip() == "version                    = 0.6.29"
-              for line in manifest.splitlines()), "manifest 版本为 0.6.29")
-    check(any(line.startswith("changelog") and "0.6.29：" in line
-              for line in manifest.splitlines()), "manifest changelog 以 0.6.29：开头")
+    check('id="aboutVersion">0.6.35<' in html, "关于版本显示 0.6.32")
+    check("ctx.snap.version || '0.6.35'" in js, "JS 版本回退值为 0.6.32")
+    check(any(line.strip() == "version                    = 0.6.35"
+              for line in manifest.splitlines()), "manifest 版本为 0.6.32")
+    check(any(line.startswith("changelog") and "0.6.35：" in line
+              for line in manifest.splitlines()), "manifest changelog 以 0.6.32：开头")
 
     check("var COLLECT_LABELS = { sensors: '读取温度与风扇', containers: '读取容器与服务', history: '记录历史与聚合', wake_hdd: '允许唤醒休眠硬盘' };"
           in js, "COLLECT_LABELS 原有常量行保留并补充 wake_hdd 提示")
@@ -1941,7 +1941,7 @@ def test_frontend_static():
           "新样式不使用 is-more 类名")
     check("只读" not in _clean_readonly(js) and "只读" not in _clean_readonly(html),
           "新增前端文案不含定位性的「只读」（仅保留只读挂载状态）")
-    check(VERSION == "0.6.29", "后端 VERSION 为 0.6.29")
+    check(VERSION == "0.6.35", "后端 VERSION 为 0.6.32")
 
 
 def main():

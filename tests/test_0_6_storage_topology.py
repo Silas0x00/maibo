@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""0.6.28–0.6.29 磁盘显示补全、存储拓扑图与多存储空间折叠回归测试（静态断言）。
+"""0.6.28–0.6.32 磁盘显示补全、存储拓扑图、多存储空间折叠、拓扑每盘读写与系统盘 lane 配色回归测试（静态断言）。
 
 覆盖：
 1. 概览存储卡追加系统盘行与数据卷容量口径不变
@@ -7,8 +7,9 @@
 3. 图形化存储拓扑：模型（存储空间 / 系统盘 / 未挂载阵列 / 未分配磁盘）、多盘磁盘仓与响应式几何
 4. 动画、交互、无障碍、原位更新与签名缓存
 5. 样式边界：不重新引入 backdrop-filter、reduced-motion / forced-colors、无新 #id / !important
-6. 0.6.29 多存储空间折叠 / 聚合（概览前 3 + 汇总、容量卡前 4 + 展开 / 收起 / 限高滚动）
-7. 0.6.29 版本与文档同步
+6. 0.6.30 拓扑磁盘节点实时读写（节点高度 / 精简文案 / 悬停提示 / 原位更新）
+7. 0.6.29 多存储空间折叠 / 聚合（概览前 3 + 汇总、容量卡前 4 + 展开 / 收起 / 限高滚动）
+8. 0.6.29–0.6.32 版本与文档同步
 
 运行：python3 tests/test_0_6_storage_topology.py
 """
@@ -178,11 +179,19 @@ def test_topology_animation_interaction_live():
     check("backdrop-filter" not in topo_css and "!important" not in topo_css
           and re.search(r"(^|[,\s])#[A-Za-z]", topo_css) is None,
           "新增拓扑样式不含 backdrop-filter / !important / #id 选择器")
-    check(".tpo-lane.is-sys, .tpo-lane.is-free, .tpo-lane.is-orphan { --tpo-accent: var(--ink-3); --tpo-ink: var(--ink-2); }"
+    check(".tpo-lane.is-sys { --tpo-accent: var(--accent); --tpo-ink: var(--accent-ink); }"
           in topo_css
+          and ".tpo-lane.is-free, .tpo-lane.is-orphan { --tpo-accent: var(--ink-3); --tpo-ink: var(--ink-2); }"
+          in topo_css
+          and ".tpo-lane { --tpo-accent: var(--disk); --tpo-ink: var(--warn-ink); }" in topo_css
           and ".tpo-root { --tpo-accent: var(--disk); --tpo-ink: var(--warn-ink); }"
-          in topo_css,
-          "系统盘 / 未分配 lane 用中性灰强调色，默认沿用 --disk")
+          in topo_css
+          and ".tpo-lane.is-free .tpo-lane-bg { fill: color-mix(in srgb, var(--ink) 1.4%, transparent); }" in topo_css
+          and ".tpo-lane.is-sys .tpo-lane-bg" not in topo_css,
+          "0.6.32 系统盘 lane 使用品牌蓝 --accent / --accent-ink 与普通 lane 背景，数据存储空间沿用 --disk，中性灰只用于未挂载阵列 / 未分配磁盘")
+    check(".lg.volrow.is-sys i { background: var(--ink-3); }" in CSS
+          and ".dcap-row.is-sys .dcap-dot { background: var(--ink-3); }" in CSS,
+          "概览 / 容量卡系统盘行中性灰圆点保留（表达不计入数据合计）")
     check('data-jump-pool="' in TOPO
           and 'data-entity="' + "' + esc(ent('disk', d.name))" in TOPO
           and 'role="button" tabindex="0"' in TOPO
@@ -213,14 +222,50 @@ def test_topology_animation_interaction_live():
           and "entityLabelOf('disk', d.name, d.name)" in TOPO
           and "busy_pct" in TOPO and "read_mbps" in TOPO and "write_mbps" in TOPO,
           "磁盘节点沿用休眠 / 别名口径与活动 LED 判定")
-    check("悬停可查看数据通路与节点详情" in INFO_DICT
+    check("悬停可查看数据通路、读写速率、繁忙度与节点详情" in INFO_DICT
           and "多块磁盘收纳在磁盘仓分区中并按可用宽度自动换行" in INFO_DICT
           and "系统盘在存储页单独列出，概览存储卡明细末行也会显示系统盘占用" in INFO_DICT,
           "信息词典 pool / storage_topo 同步系统盘与图形化拓扑说明")
 
 
+def test_topology_disk_io():
+    print("[5] 0.6.30 拓扑磁盘实时读写")
+    check(TOPO.count("diskH: 80") == 2 and "diskH: 64" not in TOPO,
+          "宽屏 / 紧凑磁盘节点高度均由 64 调整为 80")
+    check("function topoDiskRwInfo(d)" in TOPO
+          and "if (diskSleepLabel(d)) return { text: '读写 —', muted: true, tip: null };" in TOPO
+          and "return { text: '读写 —', muted: true, tip: '—' };" in TOPO
+          and "return { text: '空闲', muted: true, tip: '空闲' };" in TOPO
+          and "' · 写 ' + (w != null ? fmtRateNum(w) : '—') + ' MB/s';" in TOPO
+          and "var tip = '读 ' + (r != null ? fmtRate(r) : '—') +" in TOPO,
+          "topoDiskRwInfo 输出节点紧凑读写、空闲、读写 — 与悬停完整速率")
+    check("var rw = topoDiskRwInfo(d);" in TOPO
+          and "var rwMax = Math.max(24, w - 16);" in TOPO
+          and "var rwTxt = topoTrunc(rw.text, rwMax, 10);" in TOPO
+          and "<text class=\"tpo-rw' + (rw.muted ? ' is-muted' : '') + '\" data-topo-rw=\"' + esc(d.name) +" in TOPO
+          and "'\" data-topo-rw-w=\"' + rwMax + '\" x=\"' + (x + 8) + '\" y=\"' + (y + 73) + '\">' + esc(rwTxt) + '</text>'" in TOPO,
+          "磁盘节点底部 y=73 绘制实时读写行并按宽度截断")
+    check("if (rw.tip) bits.push('读写：' + rw.tip);" in TOPO
+          and "if (!sleepTxt && d.busy_pct != null && !isNaN(d.busy_pct)) {" in TOPO
+          and "bits.push('繁忙度 ' + fmtPct1(d.busy_pct));" in TOPO,
+          "悬停提示补充读写与繁忙度，休眠盘不显示繁忙度")
+    check("collect('[data-topo-rw]', map.rw, 'data-topo-rw');" in TOPO
+          and "var rwEl = map.rw[d.name];" in TOPO
+          and "topoSetText(rwEl, topoTrunc(rw.text, rwMax, 10));" in TOPO
+          and "topoSetClass(rwEl, 'tpo-rw' + (rw.muted ? ' is-muted' : ''));" in TOPO,
+          "读写行通过 data-topo-rw 原位更新文本与弱化态，不重建节点")
+    check(".tpo-rw { font-family: var(--font-num); font-size: 10px; font-weight: 600; fill: var(--ink-2); font-variant-numeric: tabular-nums; }" in CSS
+          and ".tpo-rw.is-muted { fill: var(--ink-3); font-weight: 500; }" in CSS,
+          "读写行样式沿用数字字体与等宽数字，弱化态使用中性灰")
+    check("磁盘节点右上角显示温度，底部一行显示实时读写" in INFO_DICT
+          and "空闲显示「空闲」" in INFO_DICT
+          and "休眠或未读取显示「读写 —」" in INFO_DICT
+          and "读写速率、繁忙度" in INFO_DICT,
+          "信息词典 storage_topo 同步温度 / 实时读写 / 悬停繁忙度说明")
+
+
 def test_many_volumes_collapse():
-    print("[5] 0.6.29 多存储空间折叠与聚合")
+    print("[6] 0.6.29 多存储空间折叠与聚合")
     check("var OV_VOL_ROWS = 3;" in OVERVIEW
           and "vols.slice(0, OV_VOL_ROWS).forEach(function (v) {" in OVERVIEW
           and "var rest = ovRestHtml(vols.slice(OV_VOL_ROWS));" in OVERVIEW
@@ -278,18 +323,28 @@ def test_many_volumes_collapse():
 
 
 def test_docs_version():
-    print("[6] 0.6.29 版本与文档同步")
-    check("version                    = 0.6.29" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None,
-          "manifest 版本与 changelog 为 0.6.29")
-    check('VERSION = "0.6.29"' in INIT, "__init__.py 版本为 0.6.29")
-    check('id="aboutVersion">0.6.29<' in HTML, "index.html 关于版本为 0.6.29")
-    check("ctx.snap.version || '0.6.29'" in JS
-          and '"version": "0.6.29"' in JS,
-          "maibo.js 回退版本与 Webhook 示例版本为 0.6.29")
-    check("TRIM_APPVER:-0.6.29" in CMDM, "cmd/main 回退版本为 0.6.29")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31"),
-          "CHANGELOG 顶部记录 0.6.29（2026-12-31）")
+    print("[7] 0.6.32 版本与文档同步")
+    check("version                    = 0.6.35" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.35：", MANIFEST, re.M) is not None,
+          "manifest 版本与 changelog 为 0.6.32")
+    check('VERSION = "0.6.35"' in INIT, "__init__.py 版本为 0.6.32")
+    check('id="aboutVersion">0.6.35<' in HTML, "index.html 关于版本为 0.6.32")
+    check("ctx.snap.version || '0.6.35'" in JS
+          and '"version": "0.6.35"' in JS,
+          "maibo.js 回退版本与 Webhook 示例版本为 0.6.32")
+    check("TRIM_APPVER:-0.6.35" in CMDM, "cmd/main 回退版本为 0.6.32")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.35 — 2027-01-01"),
+          "CHANGELOG 顶部记录 0.6.32（2026-12-31）")
+    block32 = CHANGELOG.split("## 0.6.32", 1)[1].split("## 0.6.31", 1)[0]
+    check(all(x in block32 for x in ("--accent", "is-free", "is-orphan", "不入阵列", "待复验")),
+          "CHANGELOG 0.6.32 记录系统盘 lane 品牌蓝、数据空间橙 / 未使用灰与真机待复验")
+    block31 = CHANGELOG.split("## 0.6.31", 1)[1].split("## 0.6.30", 1)[0]
+    check(all(x in block31 for x in ("--disk", "is-free", "is-orphan", "不入阵列", "待复验")),
+          "CHANGELOG 0.6.31 记录系统盘 lane 板块色、中性灰范围与真机待复验")
+    block30 = CHANGELOG.split("## 0.6.30", 1)[1].split("## 0.6.29", 1)[0]
+    check(all(x in block30 for x in ("读 x · 写 y MB/s", "空闲", "读写 —", "80px",
+                                     "topoDiskTip", "data-topo-rw", "待复验")),
+          "CHANGELOG 0.6.30 记录拓扑磁盘实时读写、悬停繁忙度、节点高度与真机待复验")
     block29 = CHANGELOG.split("## 0.6.29", 1)[1].split("## 0.6.28", 1)[0]
     check(all(x in block29 for x in ("另有 N 个存储空间", "dcap-scroll", "state.capVolsOpen",
                                      "is-dense", "224px", "待复验")),
@@ -305,32 +360,42 @@ def test_docs_version():
           and "系统盘 · 不入阵列" in SPEC
           and "prefers-reduced-motion" in SPEC
           and "另有 N 个存储空间" in SPEC and "data-poolseg-rest" in SPEC
-          and "state.capVolsOpen" in SPEC and "限高 224px" in SPEC and ".is-dense" in SPEC,
-          "ui-spec 同步系统盘行、拓扑结构 / 响应式 / 动效与多存储空间折叠")
+          and "state.capVolsOpen" in SPEC and "限高 224px" in SPEC and ".is-dense" in SPEC
+          and "0.6.30 起磁盘节点高度调整为 80px" in SPEC and ".tpo-rw" in SPEC
+          and "data-topo-rw-w" in SPEC and "读写 —" in SPEC
+          and "0.6.32 起系统盘 lane 改用系统盘统一的品牌蓝" in SPEC
+          and "图标底板 / 连线 / 悬停高亮同步" in SPEC,
+          "ui-spec 同步系统盘行、拓扑结构 / 响应式 / 动效、多存储空间折叠与 0.6.30–0.6.32 拓扑读写 / 系统盘配色")
     check("系统盘展示与拓扑（0.6.28）" in DATA_DOC
           and "多存储空间展示（0.6.29）" in DATA_DOC and "前端展示层收敛" in DATA_DOC
-          and "不含系统盘" in DATA_DOC and "storagePoolUsage" in DATA_DOC,
-          "data-sources 同步系统盘展示、容量口径与多存储空间展示说明")
-    check("0.6.29 已交付" in ROADMAP and "0.6.28 已交付" in ROADMAP
+          and "不含系统盘" in DATA_DOC and "storagePoolUsage" in DATA_DOC
+          and "拓扑每盘读写展示（0.6.30）" in DATA_DOC and "不伪造 0" in DATA_DOC,
+          "data-sources 同步系统盘展示、容量口径、多存储空间与拓扑每盘读写说明")
+    check("0.6.32 已交付" in ROADMAP and "0.6.31 已交付" in ROADMAP
+          and "0.6.30 已交付" in ROADMAP
+          and "0.6.29 已交付" in ROADMAP and "0.6.28 已交付" in ROADMAP
           and "frontend/src/storage-topology.js" in ROADMAP
           and "test_0_6_storage_topology.py" in ROADMAP,
-          "roadmap 记录 0.6.28 与 0.6.29 交付与测试")
-    check("当前版本：**0.6.29**" in AGENTS
+          "roadmap 记录 0.6.28 / 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 交付与测试")
+    check("当前版本：**0.6.35**" in AGENTS
           and "存储显示与拓扑图（0.6.28）" in AGENTS
           and "多存储空间折叠与聚合（0.6.29）" in AGENTS
+          and "拓扑磁盘读写（0.6.30）" in AGENTS
+          and "拓扑系统盘 lane 配色（0.6.31–0.6.32）" in AGENTS
           and "frontend/src/*.js` 共 34 个分片" in AGENTS
           and "tests/test_0_6_storage_topology.py" in AGENTS,
-          "AGENTS 同步当前版本、34 分片、存储拓扑 / 多存储空间约定与测试命令")
-    check("python3 tests/test_0_6_storage_topology.py" in DEV and "0.6.29" in DEV,
-          "development 回归测试清单登记存储拓扑与多存储空间测试")
+          "AGENTS 同步当前版本、34 分片、存储拓扑 / 多存储空间 / 拓扑读写 / 系统盘 lane 配色约定与测试命令")
+    check("python3 tests/test_0_6_storage_topology.py" in DEV and "0.6.32" in DEV,
+          "development 回归测试清单登记存储拓扑、多存储空间、拓扑读写与系统盘 lane 配色测试")
 
 
 def main():
-    print("== 0.6.28–0.6.29 磁盘显示、存储拓扑与多存储空间回归测试 ==")
+    print("== 0.6.28–0.6.32 磁盘显示、存储拓扑、多存储空间、每盘读写与系统盘 lane 配色回归测试 ==")
     test_overview_system_row()
     test_storage_system_disk()
     test_topology_model_and_layout()
     test_topology_animation_interaction_live()
+    test_topology_disk_io()
     test_many_volumes_collapse()
     test_docs_version()
     print("ALL PASS (%d checks)" % PASS)

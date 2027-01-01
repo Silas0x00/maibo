@@ -158,7 +158,6 @@
   function markNotificationsRead(ids, all) {
     if (!all) {
       if (!ids || !ids.length) return Promise.resolve(null);
-      if (state.unreadCount <= 0) return Promise.resolve(null);
     }
     var body = all ? { all: true } : { ids: ids };
     return api('api/notifications/read', {
@@ -185,8 +184,15 @@
         }
       }
       if (state.snapshot && state.snapshot.alerts) state.snapshot.alerts.unread_count = state.unreadCount;
-      if (state.notifOpen) renderNotifications();
-      else updateBellUnread(state.unreadCount);
+      var readId = null;
+      if (!all && document.activeElement && document.activeElement.getAttribute) {
+        readId = document.activeElement.getAttribute('data-notif-read');
+      }
+      if (state.notifOpen) {
+        renderNotifications();
+        var openBtn = readId ? $('.notif-item[data-notif-id="' + readId + '"] .notif-open') : null;
+        if (openBtn && openBtn.focus) openBtn.focus();
+      } else updateBellUnread(state.unreadCount);
       return res;
     }).catch(function (err) {
       if (err && err.status === 403) {

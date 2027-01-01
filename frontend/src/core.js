@@ -202,6 +202,7 @@
     settings: null,
     settingsPending: false,
     settingsGuardUntil: 0,
+    themeGuardUntil: 0,
     settingsPane: 'general',
     dataStats: null,
     dataStatsAt: 0,
@@ -609,7 +610,11 @@
     'data-sens-chip-cat', 'data-poolseg',
     'data-notif-id', 'data-notif-read', 'data-alert-page', 'data-open-tab', 'data-port-toggle',
     'data-proc-toggle', 'data-drv-label', 'data-date', 'data-alias-edit', 'data-watch-toggle', 'data-container-logs',
-    'data-notify-log-channel', 'data-notify-log-result', 'data-notify-log-page', 'data-notify-log-event'];
+    'data-notify-log-channel', 'data-notify-log-result', 'data-notify-log-page', 'data-notify-log-event',
+    'data-notify-input', 'data-notify-enabled', 'data-notify-sev', 'data-notify-recovered', 'data-notify-test',
+    'data-notify-clear-secret', 'data-notify-retry', 'data-notify-log-refresh', 'data-notify-log-clear-filter',
+    'data-notify-dd-trigger', 'data-feishu-auth-start', 'data-feishu-auth-copy', 'data-feishu-auth-cancel',
+    'data-netbox-toggle'];
   function focusSigOf(el) {
     if (!el || !el.tagName) return '';
     var parts = [el.tagName];

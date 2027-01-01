@@ -85,10 +85,22 @@ def check_versions():
         ok = fail("cmd/main 版本回退值与 manifest 不一致：%s vs %s" % (
             m.group(1) if m else "未找到", version))
 
+    webhook_example = '"version": "%s"' % version
+    if webhook_example not in js:
+        ok = fail("maibo.js Webhook 示例版本与 manifest 不一致：需要 %s" % webhook_example)
+    changelog = man.get("changelog", "")
+    if not changelog.startswith(version + "："):
+        ok = fail("manifest changelog 应以 %s：开头" % version)
+    changelog_md = ROOT / "CHANGELOG.md"
+    if not changelog_md.is_file() or not changelog_md.read_text(encoding="utf-8").startswith(
+            "# Changelog\n\n## %s — " % version):
+        ok = fail("CHANGELOG.md 顶部应记录 %s" % version)
+
     if man.get("platform") != "x86":
         print("! 注意：platform = %s（aarch64 支持情况见 docs/roadmap.md）" % man.get("platform"))
     if ok:
-        print("✓ 版本一致性：%s（manifest / __init__.py / index.html / maibo.js / cmd/main）" % version)
+        print("✓ 版本一致性：%s（manifest / __init__.py / index.html / maibo.js / cmd/main / "
+              "Webhook 示例 / CHANGELOG）" % version)
     return ok
 
 
@@ -219,13 +231,22 @@ def check_js_syntax():
 def check_package_contents():
     ok = True
     pkg = ROOT / "package"
+    allowed_top = {"manifest", "app", "cmd", "config", "ui", "wizard",
+                   "LICENSE", "ICON.PNG", "ICON_256.PNG"}
+    for child in sorted(pkg.iterdir()):
+        if child.name not in allowed_top:
+            ok = fail("package/ 顶层存在未允许内容：%s" % child.name)
+    for path in pkg.rglob("*"):
+        if path.is_file() and path.name.startswith(".") and path.name != ".gitkeep":
+            ok = fail("package/ 内不应包含隐藏文件：%s" % path.relative_to(pkg))
     for name in ("ICON.PNG", "ICON_256.PNG"):
-        if not (pkg / "ui" / name).is_file():
-            # ICON 也可能在 package 根（以实际结构为准）
-            alt = list(pkg.glob("**/" + name))
-            if not alt:
-                ok = fail("缺少图标文件：%s" % name)
-    for bad in ("developer.crt", ".tmp", "tests", "docs"):
+        candidates = [pkg / "ui" / name] + list(pkg.glob("**/" + name))
+        found = next((p for p in candidates if p.is_file()), None)
+        if found is None:
+            ok = fail("缺少图标文件：%s" % name)
+        elif found.stat().st_size > 1024 * 1024:
+            ok = fail("图标文件超过 1024 KB：%s" % found.relative_to(pkg))
+    for bad in ("developer.crt", ".tmp", "tests", "docs", "scripts"):
         if (pkg / bad).exists():
             ok = fail("package/ 内不应包含 %s" % bad)
     priv = pkg / "config" / "privilege"
@@ -235,8 +256,14 @@ def check_package_contents():
         text = priv.read_text(encoding="utf-8")
         if '"run-as"' in text and '"package"' not in text:
             ok = fail("config/privilege 必须保持 run-as=package（root 服务不能上架）")
+        m = re.search(r'"join-groups"\s*:\s*\[([^\]]*)\]', text)
+        groups = []
+        if m:
+            groups = [g.strip().strip('"') for g in m.group(1).split(",") if g.strip()]
+        if groups != ["docker"]:
+            ok = fail("config/privilege join-groups 仅允许 docker，当前：%s" % groups)
     if ok:
-        print("✓ 包内容检查")
+        print("✓ 包内容检查（顶层白名单 / 图标 / 权限边界）")
     return ok
 
 

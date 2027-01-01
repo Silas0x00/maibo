@@ -358,8 +358,11 @@ def test_frontend_static():
 # ---------- [5] 文档与版本同步 ----------
 
 def test_docs_and_release():
-    print("[5] 文档与 0.6.29 版本同步")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31")
+    print("[5] 文档与 0.6.32 版本同步")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.35 — 2027-01-01")
+          and "## 0.6.31 — 2026-12-31" in CHANGELOG
+          and "## 0.6.30 — 2026-12-31" in CHANGELOG
+          and "## 0.6.29 — 2026-12-31" in CHANGELOG
           and "## 0.6.28 — 2026-12-31" in CHANGELOG
           and "## 0.6.27 — 2026-12-31" in CHANGELOG
           and "## 0.6.26 — 2026-12-31" in CHANGELOG
@@ -374,16 +377,16 @@ def test_docs_and_release():
           and "## 0.6.7 — 2026-12-30" in CHANGELOG
           and "## 0.6.6 — 2026-12-30" in CHANGELOG
           and "## 0.6.5 — 2026-12-30" in CHANGELOG,
-          "CHANGELOG 顶部记录 0.6.29（2026-12-31）并保留 0.6.28 / 0.6.27 / 0.6.26 / 0.6.21 / 0.6.19 / 0.6.17 / 0.6.16 / 0.6.11 / 0.6.10 / 0.6.9 / 0.6.8 / 0.6.7 / 0.6.6 / 0.6.5")
-    check("version                    = 0.6.29" in MANIFEST
-          and re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None
-          and 'VERSION = "0.6.29"' in INIT and VERSION == "0.6.29"
-          and 'id="aboutVersion">0.6.29<' in HTML
-          and "ctx.snap.version || '0.6.29'" in JS
-          and '"version": "0.6.29"' in JS
-          and "TRIM_APPVER:-0.6.29" in CMDM,
-          "五处版本与 Webhook 示例版本同步为 0.6.29")
-    check("当前版本：**0.6.29**" in AGENTS
+          "CHANGELOG 顶部记录 0.6.32（2026-12-31）并保留 0.6.31 / 0.6.30 / 0.6.29 / 0.6.28 / 0.6.27 / 0.6.26 / 0.6.21 / 0.6.19 / 0.6.17 / 0.6.16 / 0.6.11 / 0.6.10 / 0.6.9 / 0.6.8 / 0.6.7 / 0.6.6 / 0.6.5")
+    check("version                    = 0.6.35" in MANIFEST
+          and re.search(r"^changelog\s+= 0\.6\.35：", MANIFEST, re.M) is not None
+          and 'VERSION = "0.6.35"' in INIT and VERSION == "0.6.35"
+          and 'id="aboutVersion">0.6.35<' in HTML
+          and "ctx.snap.version || '0.6.35'" in JS
+          and '"version": "0.6.35"' in JS
+          and "TRIM_APPVER:-0.6.35" in CMDM,
+          "五处版本与 Webhook 示例版本同步为 0.6.32")
+    check("当前版本：**0.6.35**" in AGENTS
           and "tests/test_0_6_notify_log.py" in AGENTS
           and "群机器人 Webhook 为备选" in AGENTS
           and "发送测试与飞书一键授权前先自动保存当前修改" in AGENTS
@@ -442,7 +445,7 @@ def main():
     test_event_deliveries_fields()
     test_frontend_static()
     test_docs_and_release()
-    print("\n✓ 0.6.6 通知模块 / 0.6.7–0.6.29 回归测试通过：%d checks" % PASS)
+    print("\n✓ 0.6.6 通知模块 / 0.6.7–0.6.32 回归测试通过：%d checks" % PASS)
 
 
 if __name__ == "__main__":

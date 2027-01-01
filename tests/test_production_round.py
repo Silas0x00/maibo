@@ -3795,14 +3795,14 @@ def test_0_1_33_copy_no_readonly():
           "前端页面与脚本（含引导 / 权限说明 / 各页来源说明 / 抽屉 / 能力项）不再出现定位性的「只读」字样（0.2.0 只读挂载状态除外）")
     check('<p class="sd">面向飞牛 fnOS 的系统监控应用。</p>' not in html
           and "本机运行，界面内置于应用" in html
-          and 'id="aboutVersion">0.6.29<' in html
+          and 'id="aboutVersion">0.6.35<' in html
           and 'id="repoLink" href="https://github.com/Silas0x00/maibo"' in html
           and "项目开源地址" in html and "GitHub 仓库" in html
           and "源码、版本发布与手动安装包" in html
           and "非应用中心版本可从这里下载" in html
           and 'id="aboutTour"' not in html and 'id="readmeLink"' not in html
           and "脉搏 Maibo · 系统监控" in html,
-          "设置 → 关于移除对外标语 / 旧引导 / README 行，新增项目开源地址并显示版本 0.6.29")
+          "设置 → 关于移除对外标语 / 旧引导 / README 行，新增项目开源地址并显示版本 0.6.32")
     check('id="docsLink" href="https://developer.fnnas.com/docs/guide/" target="_blank" rel="noopener noreferrer"' in html
           and "飞牛应用开放平台开发文档" in html,
           "设置 → 关于「文档依据」提供飞牛应用开放平台开发文档跳转链接")

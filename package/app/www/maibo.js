@@ -202,6 +202,7 @@
     settings: null,
     settingsPending: false,
     settingsGuardUntil: 0,
+    themeGuardUntil: 0,
     settingsPane: 'general',
     dataStats: null,
     dataStatsAt: 0,
@@ -609,7 +610,11 @@
     'data-sens-chip-cat', 'data-poolseg',
     'data-notif-id', 'data-notif-read', 'data-alert-page', 'data-open-tab', 'data-port-toggle',
     'data-proc-toggle', 'data-drv-label', 'data-date', 'data-alias-edit', 'data-watch-toggle', 'data-container-logs',
-    'data-notify-log-channel', 'data-notify-log-result', 'data-notify-log-page', 'data-notify-log-event'];
+    'data-notify-log-channel', 'data-notify-log-result', 'data-notify-log-page', 'data-notify-log-event',
+    'data-notify-input', 'data-notify-enabled', 'data-notify-sev', 'data-notify-recovered', 'data-notify-test',
+    'data-notify-clear-secret', 'data-notify-retry', 'data-notify-log-refresh', 'data-notify-log-clear-filter',
+    'data-notify-dd-trigger', 'data-feishu-auth-start', 'data-feishu-auth-copy', 'data-feishu-auth-cancel',
+    'data-netbox-toggle'];
   function focusSigOf(el) {
     if (!el || !el.tagName) return '';
     var parts = [el.tagName];
@@ -1078,7 +1083,7 @@
       title: '存储拓扑',
       what: '以「本机存储 → 存储空间 → 阵列 → 成员磁盘」层级绘制拓扑图，展示各存储空间与系统盘、阵列状态及成员磁盘。',
       why: '用于快速确认某个存储空间由哪些硬盘组成、系统盘位于哪块硬盘，以及阵列成员状态。',
-      how: '悬停可查看数据通路与节点详情，点击存储空间会跳到下方对应详情卡，点击磁盘打开磁盘抽屉；多块磁盘收纳在磁盘仓分区中并按可用宽度自动换行。系统盘为直通，标注「系统盘 · 不入阵列」。只读挂载、阵列一致性差异与成员读取错误会在对应节点标注；阵列同步或校验时显示进度并加快流动。成员编号是阵列内部编号，不代表机箱背板的物理槽位。'
+      how: '悬停可查看数据通路、读写速率、繁忙度与节点详情，点击存储空间会跳到下方对应详情卡，点击磁盘打开磁盘抽屉；多块磁盘收纳在磁盘仓分区中并按可用宽度自动换行。磁盘节点右上角显示温度，底部一行显示实时读写（空闲显示「空闲」，休眠或未读取显示「读写 —」）。系统盘为直通，标注「系统盘 · 不入阵列」。只读挂载、阵列一致性差异与成员读取错误会在对应节点标注；阵列同步或校验时显示进度并加快流动。成员编号是阵列内部编号，不代表机箱背板的物理槽位。'
     },
     container_totals: {
       title: '容器合计资源',
@@ -1381,6 +1386,42 @@
   var root = document.documentElement;
   var params = new URLSearchParams(location.search);
   var themeBtn = byId('themeBtn');
+  var THEME_CACHE_KEY = 'maibo-theme';
+  var THEME_SYNC_KEY = 'maibo-theme-synced';
+  var themeSaveSeq = 0;
+  var themeConfirmed = 'light';
+  var themeSynced = false;
+  var hadStoredTheme = false;
+  var themeUrlOverride = false;
+
+  function isThemeValue(v) {
+    return v === 'light' || v === 'dark';
+  }
+
+  function currentTheme() {
+    return root.dataset.theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function markThemeSynced() {
+    if (themeSynced) return;
+    themeSynced = true;
+    try { localStorage.setItem(THEME_SYNC_KEY, '1'); } catch (e) {}
+  }
+
+  function rememberThemeCache(theme) {
+    try { localStorage.setItem(THEME_CACHE_KEY, theme); } catch (e) {}
+  }
+
+  function syncThemeControls() {
+    var seg = byId('setTheme');
+    if (!seg) return;
+    var cur = currentTheme();
+    $$('.rseg-btn', seg).forEach(function (b) {
+      var on = (b.dataset.themeOpt || 'light') === cur;
+      if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
 
   function setTheme(theme, persist) {
     root.dataset.theme = theme === 'dark' ? 'dark' : 'light';
@@ -1399,18 +1440,122 @@
         history.replaceState(history.state, '', u.pathname + u.search + u.hash);
       } catch (e) {}
     }
+    syncThemeControls();
   }
+
+  function putThemeSetting(theme, opts) {
+    opts = opts || {};
+    var next = isThemeValue(theme) ? theme : 'light';
+    if (!opts.force && next === currentTheme() && !themeUrlOverride) {
+      syncThemeControls();
+      return Promise.resolve(next);
+    }
+    var seq = ++themeSaveSeq;
+    setTheme(next, true);
+    themeUrlOverride = false;
+    if (state) {
+      if (state.settings) state.settings.theme = next;
+      state.themeGuardUntil = Date.now() + 6000;
+    }
+    var req = api('api/settings/theme', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: next })
+    }).then(function (res) {
+      var saved = isThemeValue(res && res.theme) ? res.theme : next;
+      if (seq !== themeSaveSeq) return saved;
+      themeConfirmed = saved;
+      if (state) {
+        if (state.settings) state.settings.theme = saved;
+        state.themeGuardUntil = Date.now() + 6000;
+      }
+      if (saved !== currentTheme()) setTheme(saved, true);
+      if (opts.flash) {
+        showFlash(saved === 'dark' ? '已切换到深色模式' : '已切换到浅色模式');
+      }
+      return saved;
+    }, function (err) {
+      if (seq !== themeSaveSeq) return currentTheme();
+      setTheme(themeConfirmed, true);
+      if (state) {
+        if (state.settings) state.settings.theme = themeConfirmed;
+        state.themeGuardUntil = Date.now() + 6000;
+      }
+      throw err;
+    });
+    return req;
+  }
+
+  function adoptServerTheme(theme, opts) {
+    opts = opts || {};
+    if (!isThemeValue(theme)) return false;
+    if (!opts.force && Date.now() < (state.themeGuardUntil || 0)) return false;
+    var next = theme;
+    if (themeUrlOverride) {
+      if (next === currentTheme()) {
+        themeUrlOverride = false;
+        markThemeSynced();
+        rememberThemeCache(next);
+        syncThemeControls();
+      } else if (!opts.force) {
+        return false;
+      } else {
+        themeUrlOverride = false;
+      }
+    }
+    if (!themeSynced && !opts.force && hadStoredTheme
+        && currentTheme() === 'dark' && next === 'light') {
+      // 旧版只把主题存在浏览器里：首次同步时若本地明确是深色，迁入应用设置
+      putThemeSetting('dark', { force: true }).then(function () {
+        markThemeSynced();
+      }, function () {
+        // 迁移失败保持本地深色，保护窗口结束后下次同步再试
+      });
+      return true;
+    }
+    themeConfirmed = next;
+    if (state.settings) state.settings.theme = next;
+    if (!themeSynced) markThemeSynced();
+    if (next === currentTheme()) {
+      rememberThemeCache(next);
+      syncThemeControls();
+      return false;
+    }
+    setTheme(next, true);
+    return true;
+  }
+
+  function syncThemeFromStorage(theme) {
+    if (!isThemeValue(theme)) return;
+    themeConfirmed = theme;
+    themeUrlOverride = false;
+    if (state) {
+      if (state.settings) state.settings.theme = theme;
+      state.themeGuardUntil = Date.now() + 6000;
+    }
+    setTheme(theme, true);
+  }
+
   (function initTheme() {
     var saved = null;
-    try { saved = localStorage.getItem('maibo-theme'); } catch (e) {}
+    try { saved = localStorage.getItem(THEME_CACHE_KEY); } catch (e) {}
+    hadStoredTheme = isThemeValue(saved);
+    try { themeSynced = localStorage.getItem(THEME_SYNC_KEY) === '1'; } catch (e) {}
     var urlTheme = params.get('theme');
-    if (urlTheme === 'dark' || urlTheme === 'light') setTheme(urlTheme, false);
-    else setTheme(saved === 'dark' ? 'dark' : 'light', false);
+    if (isThemeValue(urlTheme)) {
+      // 应用切换会把 ?theme= 写进 URL；与首屏缓存一致时视为应用写入，不作为显式预览阻止服务端同步
+      if (!(isThemeValue(saved) && saved === urlTheme)) themeUrlOverride = true;
+      setTheme(urlTheme, false);
+    } else {
+      setTheme(saved === 'dark' ? 'dark' : 'light', false);
+    }
+    themeConfirmed = currentTheme();
     if (themeBtn) {
       themeBtn.addEventListener('click', function () {
         var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-        setTheme(next);
-        showFlash(next === 'dark' ? '已切换到深色模式' : '已切换到浅色模式');
+        putThemeSetting(next, { flash: true }).catch(function (err) {
+          showFlash((err && err.message) || '保存失败');
+        });
       });
     }
   })();
@@ -3564,6 +3709,8 @@
       // 刚写入设置后的几秒内以本地为准，避免在途的旧响应把开关拨回去
       if (res && res.settings && !state.settingsPending && Date.now() > state.settingsGuardUntil) {
         state.settings = res.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
       }
       if (res && res.alert_profiles) state.alertProfiles = res.alert_profiles;
       if (res && res.admin !== undefined) state.admin = !!res.admin;
@@ -3618,6 +3765,8 @@
       if (snap.alerts && snap.alerts.rule_stats) state.ruleStats = ruleStatsMap(snap.alerts.rule_stats);
       if (!state.settingsPending && snap.settings && Date.now() > state.settingsGuardUntil) {
         state.settings = snap.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
       }
       renderSnapshot(snap);
       if (wasOffline) {
@@ -6351,7 +6500,7 @@
   function dcapRowHtml(v) {
     return '<button type="button" class="dcap-row" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看 ' + esc(v.label || v.mount || '') + (v.readonly ? '（只读挂载）' : '') + ' 详情">' +
       '<span class="dcap-dot"></span><b>' + esc(v.label || v.mount || '存储空间') + '</b>' +
-      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读挂载' : '')) + '</span>' +
       '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
       '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
       '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
@@ -6360,7 +6509,7 @@
   function dcapSysRowHtml(v) {
     return '<button type="button" class="dcap-row is-sys" data-jump-pool="' + esc(v.id || v.mount || '') + '" title="查看' + esc(v.label || '系统盘') + '详情（不计入上方容量合计）' + (v.readonly ? ' · 只读挂载' : '') + '">' +
       '<span class="dcap-dot"></span><b>' + esc(v.label || '系统盘') + '</b>' +
-      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读' : '')) + '</span>' +
+      '<span class="dcap-mnt">' + esc((v.mount || '') + (v.readonly ? ' · 只读挂载' : '')) + '</span>' +
       '<span class="dcap-usage">' + esc(fmtBytes(v.used) + ' / ' + fmtBytes(v.total)) + '</span>' +
       '<span class="dcap-pct ' + capacityClass(v.pct) + '">' + esc(fmtPct1(v.pct)) + '</span>' +
       '<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>';
@@ -7217,13 +7366,13 @@
     if (W < 560) {
       return {
         wide: false, W: W, pad: 10, diskGap: 10, diskBayPad: 8,
-        diskH: 64, volH: 80, arrH: 58, diskMin: 128, diskMax: 280
+        diskH: 80, volH: 80, arrH: 58, diskMin: 128, diskMax: 280
       };
     }
     var pad = W >= 820 ? 14 : (W >= 640 ? 12 : 10);
     return {
       wide: true, W: W, pad: pad, diskGap: 10,
-      diskBayPad: 8, diskH: 64, volH: 80, arrH: 58, diskMin: W >= 820 ? 150 : 130,
+      diskBayPad: 8, diskH: 80, volH: 80, arrH: 58, diskMin: W >= 820 ? 150 : 130,
       diskMax: W >= 820 ? 220 : 205,
       volW: W >= 820 ? 190 : (W >= 640 ? 176 : 168),
       arrW: W >= 820 ? 148 : (W >= 640 ? 134 : 120),
@@ -7571,11 +7720,35 @@
     return html + '</g>';
   }
 
+  function topoDiskRwInfo(d) {
+    if (diskSleepLabel(d)) return { text: '读写 —', muted: true, tip: null };
+    if (d.read_mbps == null && d.write_mbps == null) {
+      return { text: '读写 —', muted: true, tip: '—' };
+    }
+    var r = d.read_mbps == null ? null : Number(d.read_mbps);
+    var w = d.write_mbps == null ? null : Number(d.write_mbps);
+    if (r != null && w != null && r <= 0 && w <= 0) {
+      return { text: '空闲', muted: true, tip: '空闲' };
+    }
+    var text = '读 ' + (r != null ? fmtRateNum(r) : '—') +
+      ' · 写 ' + (w != null ? fmtRateNum(w) : '—') + ' MB/s';
+    var tip = '读 ' + (r != null ? fmtRate(r) : '—') +
+      ' · 写 ' + (w != null ? fmtRate(w) : '—');
+    return { text: text, muted: false, tip: tip };
+  }
+
   function topoDiskTip(d) {
     var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c)
       : (diskAsleep(d) ? '已休眠' : (diskTempSkipped(d) ? '休眠中' : '—'));
+    var sleepTxt = diskSleepLabel(d);
+    var rw = topoDiskRwInfo(d);
     var bits = [d.name, d.model || '—', fmtBytes(d.size_bytes), d.type || '',
-      '温度 ' + tempTxt, diskState(d).label, '点击查看详情'];
+      '温度 ' + tempTxt];
+    if (rw.tip) bits.push('读写：' + rw.tip);
+    if (!sleepTxt && d.busy_pct != null && !isNaN(d.busy_pct)) {
+      bits.push('繁忙度 ' + fmtPct1(d.busy_pct));
+    }
+    bits.push(diskState(d).label, '点击查看详情');
     return bits.join(' · ');
   }
 
@@ -7587,9 +7760,9 @@
       return '<g class="tpo-node tpo-disk is-missing">' +
         '<title>' + esc(nm + ' · ' + meta) + '</title>' +
         '<rect class="tpo-node-bg" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + TOPO_NODE_R + '"/>' +
-        '<text class="tpo-dev" x="' + (x + 10) + '" y="' + (y + 25) + '">' + esc(topoTrunc(nm, w - 20, 11.5)) + '</text>' +
-        '<text class="tpo-sub" x="' + (x + 10) + '" y="' + (y + 43) + '">' + esc(topoTrunc(meta, w - 20, 10)) + '</text>' +
-        '<text class="tpo-state is-bad" x="' + (x + 10) + '" y="' + (y + 58) + '">未检测到</text>' +
+        '<text class="tpo-dev" x="' + (x + 10) + '" y="' + (y + 29) + '">' + esc(topoTrunc(nm, w - 20, 11.5)) + '</text>' +
+        '<text class="tpo-sub" x="' + (x + 10) + '" y="' + (y + 49) + '">' + esc(topoTrunc(meta, w - 20, 10)) + '</text>' +
+        '<text class="tpo-state is-bad" x="' + (x + 10) + '" y="' + (y + 68) + '">未检测到</text>' +
         '</g>';
     }
     var d = item.disk;
@@ -7604,6 +7777,9 @@
     var modelTxt = topoTrunc(d.model || '—', w - 16, 10);
     var stateW = topoMeasure(stt.label, 10);
     var capTxt = topoTrunc(fmtBytes(d.size_bytes) + ' · ' + typeShort, Math.max(20, w - 16 - stateW - 6), 10);
+    var rw = topoDiskRwInfo(d);
+    var rwMax = Math.max(24, w - 16);
+    var rwTxt = topoTrunc(rw.text, rwMax, 10);
     var aria = '查看 ' + d.name + ' 详情：' + (d.model || '—') + '，' + fmtBytes(d.size_bytes) + '，' + stt.label;
     return '<g class="tpo-node tpo-disk is-link" data-entity="' + esc(ent('disk', d.name)) +
       '" data-topo-disk="' + esc(d.name) + '" role="button" tabindex="0" aria-label="' + esc(aria) + '">' +
@@ -7618,6 +7794,8 @@
       '<text class="tpo-sub" x="' + (x + 8) + '" y="' + (y + 57) + '">' + esc(capTxt) + '</text>' +
       '<text class="tpo-state is-' + esc(stt.cls) + '" data-topo-state="' + esc(d.name) + '" x="' + (x + w - 8) +
         '" y="' + (y + 57) + '" text-anchor="end">' + esc(stt.label) + '</text>' +
+      '<text class="tpo-rw' + (rw.muted ? ' is-muted' : '') + '" data-topo-rw="' + esc(d.name) +
+        '" data-topo-rw-w="' + rwMax + '" x="' + (x + 8) + '" y="' + (y + 73) + '">' + esc(rwTxt) + '</text>' +
       '</g>';
   }
 
@@ -7701,7 +7879,7 @@
   function topoIndexLive(host) {
     var map = {
       vpct: {}, vbar: {}, vused: {}, vtitle: {},
-      temp: {}, state: {}, led: {}, dtitle: {}, arrpct: {}, syncbar: {}
+      temp: {}, state: {}, led: {}, rw: {}, dtitle: {}, arrpct: {}, syncbar: {}
     };
     function collect(sel, bucket, attr) {
       $$(sel, host).forEach(function (el) {
@@ -7716,6 +7894,7 @@
     collect('[data-topo-temp]', map.temp, 'data-topo-temp');
     collect('[data-topo-state]', map.state, 'data-topo-state');
     collect('[data-topo-led]', map.led, 'data-topo-led');
+    collect('[data-topo-rw]', map.rw, 'data-topo-rw');
     collect('[data-topo-dtitle]', map.dtitle, 'data-topo-dtitle');
     collect('[data-topo-arrpct]', map.arrpct, 'data-topo-arrpct');
     collect('[data-topo-syncbar]', map.syncbar, 'data-topo-syncbar');
@@ -7773,8 +7952,9 @@
       var tempEl = map.temp[d.name];
       var ledEl = map.led[d.name];
       var stateEl = map.state[d.name];
+      var rwEl = map.rw[d.name];
       var titleEl = map.dtitle[d.name];
-      if (!tempEl && !ledEl && !stateEl && !titleEl) return;
+      if (!tempEl && !ledEl && !stateEl && !titleEl && !rwEl) return;
       var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c) : '—';
       var tempCls = 'tpo-temp' + (diskTempTier(d) ? ' is-hot'
         : ((diskAsleep(d) || diskTempSkipped(d)) ? ' is-muted' : ''));
@@ -7783,6 +7963,12 @@
       var stt = diskState(d);
       topoSetText(stateEl, stt.label);
       topoSetClass(stateEl, 'tpo-state is-' + stt.cls);
+      if (rwEl) {
+        var rw = topoDiskRwInfo(d);
+        var rwMax = Number(rwEl.getAttribute('data-topo-rw-w')) || 96;
+        topoSetText(rwEl, topoTrunc(rw.text, rwMax, 10));
+        topoSetClass(rwEl, 'tpo-rw' + (rw.muted ? ' is-muted' : ''));
+      }
       var busy = d.busy_pct != null && !isNaN(d.busy_pct) ? Number(d.busy_pct) : 0;
       var active = !diskAsleep(d) && !diskTempSkipped(d) && !d.faulty &&
         (busy > 1.5 || Number(d.read_mbps) > 0.2 || Number(d.write_mbps) > 0.2);
@@ -12474,7 +12660,6 @@
   function markNotificationsRead(ids, all) {
     if (!all) {
       if (!ids || !ids.length) return Promise.resolve(null);
-      if (state.unreadCount <= 0) return Promise.resolve(null);
     }
     var body = all ? { all: true } : { ids: ids };
     return api('api/notifications/read', {
@@ -12501,8 +12686,15 @@
         }
       }
       if (state.snapshot && state.snapshot.alerts) state.snapshot.alerts.unread_count = state.unreadCount;
-      if (state.notifOpen) renderNotifications();
-      else updateBellUnread(state.unreadCount);
+      var readId = null;
+      if (!all && document.activeElement && document.activeElement.getAttribute) {
+        readId = document.activeElement.getAttribute('data-notif-read');
+      }
+      if (state.notifOpen) {
+        renderNotifications();
+        var openBtn = readId ? $('.notif-item[data-notif-id="' + readId + '"] .notif-open') : null;
+        if (openBtn && openBtn.focus) openBtn.focus();
+      } else updateBellUnread(state.unreadCount);
       return res;
     }).catch(function (err) {
       if (err && err.status === 403) {
@@ -14057,6 +14249,7 @@
   function renderSettingsState() {
     // 设置弹层关闭时不重写隐藏控件；打开设置时由 openSettings 立即同步一次
     if (!settingsOpen) return;
+    syncThemeControls();
     if (state.settingsPending) return;
     var s = currentSettings();
     var r = s.refresh_interval || 2;
@@ -14079,6 +14272,7 @@
         : !(s.collect && s.collect[key] === false);
       if (sw.classList.contains('on') !== on) sw.classList.toggle('on', on);
       setAttrIf(sw, 'aria-checked', on ? 'true' : 'false');
+      if (sw.disabled !== admin) sw.disabled = admin;
       var swTip = admin ? '需要管理员权限才能修改' : '';
       if (sw.title !== swTip) sw.title = swTip;
     });
@@ -14265,7 +14459,7 @@
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.29');
+    setText('aboutVersion', ctx.snap.version || '0.6.35');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -14287,7 +14481,11 @@
       body: JSON.stringify(patch)
     }).then(function (res) {
       state.settingsPending = false;
-      if (res && res.settings) state.settings = res.settings;
+      if (res && res.settings) {
+        state.settings = res.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
+      }
       state.settingsGuardUntil = Date.now() + 6000;
       if (res && res.admin !== undefined) state.admin = !!res.admin;
       renderSettingsState();
@@ -14387,7 +14585,7 @@
     },
     local: {
       title: '重置本机显示偏好', confirm: '重置偏好', danger: false,
-      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
+      html: '<p>存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
         '<p>不影响服务端设置、告警记录与历史采样</p>'
     }
   };
@@ -14556,7 +14754,7 @@
   }
 
   function clearLocalPrefs() {
-    ['maibo-theme', 'maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY].forEach(function (k) {
+    ['maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
     showFlash('本机显示偏好已重置，正在重新加载…');
@@ -14579,6 +14777,7 @@
       body: JSON.stringify({
         refresh_interval: 2,
         alert_profile: 'quiet',
+        theme: 'light',
         collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
         watchlist: [],
         aliases: {},
@@ -14590,6 +14789,7 @@
       state.settingsPending = false;
       if (res && res.settings) state.settings = res.settings;
       state.settingsGuardUntil = Date.now() + 6000;
+      if (res && res.settings) adoptServerTheme(res.settings.theme, { force: true });
       state.rulesDirty = false;
       state.rules = null;
       renderSettingsState();
@@ -14906,7 +15106,7 @@
       var fh = notifyLogFiltersHtml();
       if (filtersEl._html !== fh) {
         filtersEl._html = fh;
-        filtersEl.innerHTML = fh;
+        replaceHTML(filtersEl, fh);
       }
     }
     var filtered = (state.notifyLogChannel && state.notifyLogChannel !== 'all') ||
@@ -14981,7 +15181,7 @@
     }
     if (host._html !== html) {
       host._html = html;
-      host.innerHTML = html;
+      replaceHTML(host, html);
     }
   }
 
@@ -15003,12 +15203,12 @@
       } else {
         html = '<div class="gh-empty">正在读取通知设置…</div>';
       }
-      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      if (host._html !== html) { host._html = html; host._built = true; replaceHTML(host, html); }
       return;
     }
     if (!state.notify.admin) {
       html = '<div class="gh-empty">只有管理员可以查看和配置外部通知渠道</div>';
-      if (host._html !== html) { host._html = html; host._built = true; host.innerHTML = html; }
+      if (host._html !== html) { host._html = html; host._built = true; replaceHTML(host, html); }
       return;
     }
     var n = state.notify;
@@ -15050,7 +15250,7 @@
     }
     html += '<div class="nblock">' +
       '<div class="nrow rseg-row">' +
-        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>仅记录模式的告警不会推送</span></div>' +
+        '<div class="st"><b>推送级别</b><span>达到所选严重程度才推送到外部渠道（默认故障与严重）</span><span>提醒方式为「仅记录」的告警不会推送</span></div>' +
         '<div class="rseg" id="notifySev" role="radiogroup" aria-label="推送级别">' + sevBtns + '</div>' +
       '</div>' +
       '<div class="nrow">' +
@@ -15202,7 +15402,7 @@
         '<pre class="ncode">' +
         '{\n' +
         '  "source": "maibo",\n' +
-        '  "version": "0.6.29",\n' +
+        '  "version": "0.6.35",\n' +
         '  "event": "alert_trigger",\n' +
         '  "event_label": "告警触发",\n' +
         '  "kind": "alert",\n' +
@@ -15241,7 +15441,7 @@
     }
     host._html = html;
     host._built = true;
-    host.innerHTML = html;
+    replaceHTML(host, html);
     renderNotifyLog();
   }
 
@@ -15329,8 +15529,9 @@
         return;
       }
       if (rev !== notifySaveRev) {
-        // 保存期间继续输入：保留草稿，等失焦 / 回车再保存，不打断输入
-        setNotifyState('', false);
+        // 保存期间继续输入：保留草稿并立即再保存一次，确保等待者（发送测试 / 授权）最终放行
+        state.notifyDirty = true;
+        saveNotify();
         return;
       }
       state.notifyDirty = false;
@@ -18069,6 +18270,20 @@
   }
 
   function bindModeControls() {
+    // 外观主题：与顶栏月亮 / 太阳按钮共用同一写入入口，所有登录用户可切换
+    var themeSeg = byId('setTheme');
+    if (themeSeg) {
+      themeSeg.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
+        if (!btn || !themeSeg.contains(btn) || btn.disabled) return;
+        var next = btn.dataset.themeOpt === 'dark' ? 'dark' : 'light';
+        if (next === currentTheme() && !themeUrlOverride) return;
+        putThemeSetting(next, { flash: true }).catch(function (err) {
+          showFlash((err && err.message) || '保存失败');
+        });
+      });
+    }
+
     var settingsModeSeg = byId('setStorageMode');
     if (settingsModeSeg) {
       settingsModeSeg.addEventListener('click', function (e) {
@@ -18621,25 +18836,44 @@
         showFlash((err && err.message) || '导出失败');
       });
     });
-    // 设置 → 数据：导出历史聚合（分钟 / 小时 / 日）
-    $$('[data-export-history]').forEach(function (hbtn) {
-      hbtn.addEventListener('click', function () {
-        if (hbtn.disabled) return;
-        var g = hbtn.dataset.exportHistory;
+    // 设置 → 数据：导出历史聚合（先选粒度，再点导出 CSV）
+    var grainSeg = byId('exportGrain');
+    var exportHistoryBtn = byId('exportHistoryBtn');
+    var exportGrain = 'hour';
+    if (grainSeg) {
+      var grainOn = $('.rseg-btn.on', grainSeg);
+      if (grainOn && grainOn.dataset.exportGrain) exportGrain = grainOn.dataset.exportGrain;
+      grainSeg.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
+        if (!btn || !grainSeg.contains(btn) || btn.disabled) return;
+        var g = btn.dataset.exportGrain;
+        if (g !== 'minute' && g !== 'hour' && g !== 'day') return;
+        exportGrain = g;
+        $$('.rseg-btn', grainSeg).forEach(function (b) {
+          var on = b === btn;
+          if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+      });
+    }
+    if (exportHistoryBtn) {
+      exportHistoryBtn.addEventListener('click', function () {
+        if (exportHistoryBtn.disabled) return;
+        var g = exportGrain;
         var gLabel = g === 'minute' ? '分钟聚合' : (g === 'day' ? '日聚合' : '小时聚合');
-        hbtn.disabled = true;
+        exportHistoryBtn.disabled = true;
         fetchCsv('api/history/export?granularity=' + encodeURIComponent(g)).then(function (res) {
-          hbtn.disabled = false;
+          exportHistoryBtn.disabled = false;
           downloadBlob(res.blob, res.filename);
-          doneMark(hbtn, '已导出');
+          doneMark(exportHistoryBtn, '已导出');
           showFlash(res.truncated ? ('已导出前 ' + res.rows + ' 行（达到上限）')
             : ('已导出 ' + res.rows + ' 行' + gLabel));
         }).catch(function (err) {
-          hbtn.disabled = false;
+          exportHistoryBtn.disabled = false;
           showFlash((err && err.message) || '导出失败');
         });
       });
-    });
+    }
   }
 
   function bindNotificationCenter() {
@@ -19736,7 +19970,7 @@
     window.addEventListener('storage', function (e) {
       if (!e || !e.key) return;
       if (e.key === 'maibo-theme') {
-        if (e.newValue === 'dark' || e.newValue === 'light') setTheme(e.newValue, false);
+        syncThemeFromStorage(e.newValue);
       } else if (e.key === 'maibo-storage-mode') {
         setStorageMode(e.newValue === 'simple' ? 'simple' : 'pro', false);
       } else if (e.key === 'maibo-alert-range') {

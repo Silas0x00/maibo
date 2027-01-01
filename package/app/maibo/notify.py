@@ -103,14 +103,11 @@ DEFAULT_NOTIFY_CONFIG = {
     },
 }
 
-
 class NotifyError(Exception):
     """通知发送失败（消息面向用户，不含地址与凭据）。"""
 
-
 def _clone(obj):
     return json.loads(json.dumps(obj))
-
 
 def _empty_channel_secrets(channel):
     if channel == "feishu":
@@ -122,10 +119,8 @@ def _empty_channel_secrets(channel):
         return {"url": "", "secret": ""}
     return {}
 
-
 def _empty_secrets():
     return {ch: _empty_channel_secrets(ch) for ch in CHANNELS}
-
 
 def parse_recipients(raw):
     """把逗号 / 分号 / 换行分隔的收件人文本拆为去空白地址列表。"""
@@ -239,7 +234,7 @@ def validate_feishu_url(url):
     if not isinstance(url, str):
         raise ValueError("飞书 Webhook 地址格式不正确")
     url = url.strip()
-    if not url or len(url) > MAX_URL_LEN:
+    if not url or len(url) > MAX_URL_LEN or any(ord(c) < 33 or ord(c) == 127 for c in url):
         raise ValueError("飞书 Webhook 地址格式不正确")
     try:
         parts = urlsplit(url)
@@ -261,7 +256,7 @@ def validate_webhook_url(url):
     if not isinstance(url, str):
         raise ValueError("Webhook 地址格式不正确")
     url = url.strip()
-    if not url or len(url) > MAX_URL_LEN:
+    if not url or len(url) > MAX_URL_LEN or any(ord(c) < 33 or ord(c) == 127 for c in url):
         raise ValueError("Webhook 地址格式不正确")
     try:
         parts = urlsplit(url)
@@ -401,9 +396,8 @@ def _apply_secrets_patch(channel, patch, target):
                 if val:
                     target["username"] = val
             else:
+                val = _check_secret_text(val, "邮箱密码", max_len=512, allow_space=True)
                 if val:
-                    if len(val) > 512:
-                        raise ValueError("邮箱密码过长")
                     target["password"] = val
     if channel == "email":
         has_user = bool(target.get("username"))
@@ -603,8 +597,8 @@ def feishu_registration_poll(device_code, brand="feishu"):
     if tenant_brand not in ("feishu", "lark"):
         tenant_brand = "feishu" if brand == "lark" else (brand or "feishu")
     open_id = str(info.get("open_id") or "")
-    if not (client_id and client_secret):
-        if tenant_brand == "lark" and brand != "lark":
+    if not (client_id and client_secret and open_id):
+        if not (client_id and client_secret) and tenant_brand == "lark" and brand != "lark":
             # 国际版租户：改走 Lark 账号端点重试
             return {"status": "retry_lark"}
         return {"status": "error", "error": "飞书授权返回不完整，请重试"}
@@ -1179,14 +1173,20 @@ class Notifier:
                 sess["status"] = "error" if status not in ("denied", "expired") else status
                 sess["error"] = res.get("error") or "飞书授权未完成"
                 return self._feishu_auth_public(sess, now)
-
-        # 授权完成：先写 0600 凭据文件，再写入配置并启用渠道；配置失败则回滚凭据
+        # 授权完成：先校验凭据完整，再写 0600 凭据文件与配置并启用渠道；配置失败则回滚凭据
+        cid, csec = str(res.get("client_id") or ""), str(res.get("client_secret") or "")
+        oid = str(res.get("open_id") or "")
+        if not (cid and csec and oid):
+            with self._feishu_auth_lock:
+                if self._feishu_auth is sess:
+                    sess["status"], sess["error"] = "error", "飞书授权返回不完整，请重试"
+                return self._feishu_auth_public(self._feishu_auth, now)
         old_secrets = self.secrets.load()
         new_secrets = _clone(old_secrets)
         fe = new_secrets.setdefault("feishu", _empty_channel_secrets("feishu"))
-        fe["app_id"] = str(res.get("client_id") or "")[:128]
-        fe["app_secret"] = str(res.get("client_secret") or "")[:512]
-        fe["open_id"] = str(res.get("open_id") or "")[:128]
+        fe["app_id"] = cid[:128]
+        fe["app_secret"] = csec[:512]
+        fe["open_id"] = oid[:128]
         fe["brand"] = res.get("tenant_brand") if res.get("tenant_brand") in ("feishu", "lark") else "feishu"
         cfg = self._config_copy()
         cfg["channels"]["feishu"]["enabled"] = True
@@ -1279,12 +1279,10 @@ class Notifier:
         cur_secrets = self.secrets.load()
         new_cfg = cur_cfg
         new_secrets = _clone(cur_secrets)
-
         if "config" in data:
             if not isinstance(data["config"], dict):
                 raise ValueError("通知配置必须是对象")
             new_cfg = sanitize_notify_config(data["config"], base=cur_cfg)
-
         clear = data.get("clear_secrets")
         if clear is not None:
             if not isinstance(clear, list):
@@ -1298,7 +1296,6 @@ class Notifier:
                     new_cfg["channels"]["email"]["enabled"] = False
                 else:
                     new_cfg["channels"][ch]["enabled"] = False
-
         if "secrets" in data:
             patch = data["secrets"]
             if not isinstance(patch, dict):
@@ -1309,12 +1306,10 @@ class Notifier:
             # 校验顺序与合并无关，先合并再整体校验
             for ch, val in patch.items():
                 _apply_secrets_patch(ch, val, new_secrets[ch])
-
         for ch in CHANNELS:
             if new_cfg["channels"][ch].get("enabled"):
                 if not _is_configured(ch, new_cfg["channels"][ch], new_secrets[ch]):
                     raise ValueError(_missing_message(ch))
-
         # 先写凭据，再写配置；配置写失败则回滚凭据
         self.secrets.save(new_secrets)
         try:
@@ -1398,6 +1393,8 @@ class Notifier:
                     return 0
             count = 0
             for row in rows:
+                if self._epoch != epoch:
+                    break
                 try:
                     self._process_job(dict(row), cfg, secrets, now_i, epoch=epoch)
                 except Exception:
@@ -1425,8 +1422,9 @@ class Notifier:
 
     def _process_job(self, job, cfg, secrets, now_i, epoch=None):
         job_id = job.get("id")
-        if epoch is None:
-            epoch = self._epoch
+        epoch = self._epoch if epoch is None else epoch
+        if self._epoch != epoch:
+            return
         active = self._active_channels(cfg, secrets)
         if not active:
             with self._lock:
@@ -1450,6 +1448,8 @@ class Notifier:
         for ch in active:
             if ch in delivered:
                 continue
+            if self._epoch != epoch:
+                return
             ch_cfg = cfg["channels"].get(ch) or {}
             ch_secrets = secrets.get(ch) or {}
             err = None

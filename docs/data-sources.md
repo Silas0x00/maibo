@@ -112,6 +112,7 @@
 - **只读挂载与阵列健康**：卷挂载选项含 `ro` 时下发 `storage.volumes[].readonly`，存储页拓扑与摘要单独标注「只读挂载」；阵列 `mismatch_cnt` 非 0 时在详情与拓扑标注「一致性差异 N」；块成员 `errors > 0` 标注「块成员有读取错误」。只读状态仍按真实挂载选项展示，不做猜测。
 - **系统盘展示与拓扑（0.6.28）**：数据卷容量合计与容量告警仍只统计数据存储空间、不含系统盘（`storage.volumes[].kind === "system"` 的卷不计入 `storagePoolUsage`、概览存储卡主读数 / 分段条与分段比例）；系统盘在概览存储卡明细末行 `.lg.volrow.is-sys`、存储页容量卡 `.dcap-row.is-sys`（标注不计入上方容量合计）、汇总 chips「N 块系统盘」与存储拓扑「直通 · 系统盘 · 不入阵列」中单独展示。存储拓扑完全由 `/api/snapshot` 现有 `storage.volumes` / `arrays` / `disks` 推导（未挂载阵列与未分配磁盘分别成 lane），不新增接口或字段。
 - **多存储空间展示（0.6.29）**：`/api/snapshot` 仍返回全部 `storage.volumes`；概览存储卡只列前 3 个数据存储空间、存储页容量卡只列前 4 个，其余合并为「另有 N 个存储空间」属于前端展示层收敛，不改变 `storagePoolUsage`、容量主读数、分段比例与容量告警口径；每个存储空间仍完整列在存储页下方「存储空间」卡片中。
+- **拓扑每盘读写展示（0.6.30）**：存储拓扑磁盘节点新增每盘实时读写一行，数据取 `/api/snapshot` 既有 `storage.disks[].read_mbps` / `write_mbps`（`/proc/diskstats` 差分，首采样 / 不可读为 `null`）与 `busy_pct`（仅悬停提示），不新增接口或字段；机械盘休眠 / 未活跃时受休眠保护默认不读盘，界面显示「读写 —」且不伪造 0；温度仍为节点右上角既有展示。
 - **容量十进制**：全站容量与内存按 `1 GB = 1000³ B` 换算（与硬盘厂商标称及 `MemTotal` 口径一致）；16 GB 机器（`MemTotal = 16018812928` B）显示「16 GB」；速率类单位（MB/s 等）不变。
 
 ## 历史与聚合
@@ -127,7 +128,7 @@
 
 ## 状态结论与系统事件
 
-- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，仅记录事件不计入；`todo`（≤3 条，只来自待处理告警；`pending_count` 为真实总数）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，已列入 `settings.ignored_services` 的失败服务不计入；`watch_count` 为真实总数，不因列表截断而减少；其中 `source=service` 的失败服务同时由前端并入概览「值得关注」面板）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
+- 快照附带 `judgment`（答案层唯一真源）：`level` 为 `action`（需要处理）/ `notice`（留意）/ `ok`（正常）；`pending_count` 与 `alerts.pending_count`、铃铛计数同源，仅记录事件不计入；`todo`（≤3 条，只来自待处理告警；`pending_count` 为真实总数）、`watch`（≤5 条，来自长期关注 / 稍后提醒的持续告警与 systemd 失败服务，已列入 `settings.ignored_services` 的失败服务不计入；`watch_count` 为真实总数，不因列表截断而减少（0.6.33 起告警部分由 `alerts.alert_watch_count` 单独统计后与失败服务数相加）；其中 `source=service` 的失败服务同时由前端并入概览「值得关注」面板）、`reasons`（依据，≤20 条）、`blind_spots`（只列相关盲区：SMART / 传感器 / 压力 / 容器 / 服务；风扇转到平台内部管理时不作为盲区展示）、`recent_changes`（≤5 条，来自系统事件，过滤掉已在待办 / 留意中列出的告警触发事件）、`recently_recovered`、`monitored_seconds` 与 `first_sample_ts`。
 - 系统事件表 `system_events`：写入告警触发 / 升级 / 恢复（由告警钩子产生）、意外重启（boot time 与上次记录对比）、阵列降级 / 恢复 / 同步开始 / 完成（状态变化时）与容器事件（`docker_start` / `docker_die` / `docker_stop` / `docker_restart` / `docker_oom` / `docker_health`，来自 Docker 事件轮询）；仅记录模式的告警事件不写入。保留 365 天且最多 1000 条；清空系统事件只清 `system_events`，不影响告警记录与历史。
 
 ## 告警规则与处置
@@ -137,11 +138,11 @@
 | 规则 | 判定 | 默认严重程度 |
 | --- | --- | --- |
 | CPU 温度过高 | CPU 封装温度 > 90°C，持续 3 分钟；设置中附通用建议 | 严重 |
-| CPU 占用超过 | 单个容器 / 进程 CPU > 1 个核（100%），持续 10 分钟 | 警告 |
+| CPU 占用超过 | 单个容器 / 进程 CPU ≥ 1 个核（100%，含阈值边界），持续 10 分钟 | 警告 |
 | 内存不足 | 可用内存 < 5%，持续 5 分钟 | 严重 |
 | 写入磁盘 | 10 分钟内累计写入 ≥ 5 GB | 警告 |
 | 发送或接收 | 10 分钟内累计发送或接收 ≥ 1 GB | 警告 |
-| 硬盘温度 | 单盘两档：HDD ≥ 45 / ≥ 55°C、NVMe ≥ 70 / ≥ 80°C、SSD ≥ 60 / ≥ 70°C（留意 / 告警），持续 5 分钟；留意升告警时更新同一事件 | 警告（达告警档升为严重） |
+| 硬盘温度 | 单盘两档：HDD ≥ 45 / ≥ 55°C、NVMe ≥ 70 / ≥ 80°C、SSD ≥ 60 / ≥ 70°C（留意 / 告警），持续 5 分钟；留意升告警时更新同一事件；类型未知的磁盘按 HDD 阈值保守处理 | 警告（达告警档升为严重） |
 | 存储空间容量 | 单个卷（含系统盘）≥ 85% 留意 / ≥ 95% 告警，持续 5 分钟 | 警告（达告警档升为严重） |
 | 阵列降级 | 任一 md 阵列降级或成员故障，立即记录；持续期间不重复 | 故障 |
 | 硬盘健康 | 单块盘（SMART 可读时）健康失败，或重映射 / 待映射 / 离线不可修正 / 报告不可修正 / 介质错误 / 严重警告任一 > 0，立即记录；同盘每小时最多 1 条；恢复后自动结束；SMART 不可读不误报 | 故障 |
@@ -149,24 +150,26 @@
 严重程度为展示层分级（故障 `critical` / 严重 `severe` / 警告 `warning`），管理员可在设置中覆盖；默认分级见上表，规则级默认定义在 `rules.py`。分级不改变触发阈值、冷却与记录逻辑。
 
 - 窗口规则使用 `GB = 1000 ** 3`（与全站十进制容量口径一致），告警详情中的字节数按十进制格式化。
+- 恢复判定（0.6.33）：遵循「无观测 ≠ 已恢复」——采集值缺失或该项被跳过时保留进行中的事件：CPU 温度 / 磁盘温度缺失（含机械盘休眠跳过）、SMART 被跳过或不可读、存储容量为 `null`、`storage.volumes` / `storage.arrays` 为空、Docker 不可用、进程无观测（`processes.top_cpu` 缺失或 `total` 为 0）均不判定恢复；存储卷从采集结果中消失不直接结束容量事件，只有明确观测到低于阈值才恢复；容器 / 进程仅在对应数据源明确可用且对象不在活跃列表时结束。
 - 同一规则（按对象）每小时最多记录 1 次；仅记录模式冷却为 6 小时；`cpu_high` 按进程 / 容器主体独立冷却；事件保留近 1 年（365 天）、最多 5000 条；应用启动时把遗留的「持续中」事件标为已结束。
 - 规则覆盖只保存与默认值的差异并做范围 / 跨字段校验（如 `warn < crit`）；规则名与事件标题统一，读取旧库时按规则归一化历史标题（如「写入磁盘量突增」→「磁盘写入量突增」）。
 
 ### 提醒模式与提醒方式
 
 - 提醒模式 `alert_profile` 存在 `config.json`（`config_version = 4`）：`quiet` 安静（默认）与 `standard` 标准。设置中只暴露这两种模式；档位只决定未单独修改过的规则的默认提醒方式，已单独修改的规则不受影响，界面显示当前生效的提醒方式。
+- 外观主题 `theme`（0.6.34）存在 `config.json`（`config_version` 保持 4）：`light` 浅色（默认）/ `dark` 深色；非字符串或不在取值内返回 400「外观主题只能是 浅色 / 深色」，旧配置缺省时读回自动补 `light`。新增 `PUT /api/settings/theme`，请求体必须严格为 `{"theme": "light|dark"}`（多余字段返回 400「外观主题接口只接受 theme 字段」），对所有登录用户开放（未登录 401），成功返回 `{"theme": "..."}` 并持久化，写盘失败返回 500「写入外观主题失败」；管理员 `PUT /api/settings` 仍可写入 `theme`（设置恢复默认写入 `theme: "light"`）。`settings.theme` 随 `GET /api/settings` 与 `/api/snapshot` 下发给所有登录用户。
 - 每条规则有提醒方式 `mode`（字段标签「提醒方式」）：`call` 主动提醒 / `record` 仅记录 / `off` 停用。安静模式下 `disk_write`（磁盘写入量）与 `net_io`（网络流量）默认 `record`，其余规则默认 `call`；标准模式全部默认 `call`。历史 `enabled: false` 仍兼容并映射为 `off`。
 - 仅记录（`record`）的告警写入告警记录并标 `record_only=1`、在告警页显示「仅记录」标签，但不进入 `pending_count`、铃铛、紧急弹框、「值得关注」、通知、最近恢复与系统事件；`pending_count` 与铃铛计数只统计 `call` 规则产生的待处理事件。告警页提供「仅看主动提醒」筛选（`call=1`），导出也沿用该筛选。
 
 ### 四态处置与稍后提醒
 
 - 事件生命周期：`ongoing` 持续中 / `resolved` 已恢复。处置状态为第二维度：`pending` 待处理 / `watching` 长期关注 / `handled` 已处理 / `recovered` 已恢复。判定优先级：`status='resolved'` → 已恢复；否则 `ack_state='handled'` → 已处理；`ack_state='watching'` → 长期关注；否则待处理。旧值 `dismissed` / `pinned` 仍被接口接受并映射为已处理 / 长期关注。
-- 处置落库 `alert_acks(event_id, state, updated_at, updated_by)`；稍后提醒落库 `alert_snoozes(event_id, until_ts, created_at)`，**不改处置状态**，只推迟下一次打断；允许时长固定三档 30 / 120 / 1440 分钟（30 分钟 / 2 小时 / 明天）。
+- 处置落库 `alert_acks(event_id, state, updated_at, updated_by)`；稍后提醒落库 `alert_snoozes(event_id, until_ts, created_at)`，**不改处置状态**，只推迟下一次打断；允许时长固定三档 30 / 120 / 1440 分钟（30 分钟 / 2 小时 / 明天）；0.6.33 起接口严格校验，拒绝布尔、浮点、Infinity 与非纯 ASCII 数字字符串（不做截断）。
 - `handled` / `watching` / `snoozed` 都会写入 `alert_reads`；`cleared` 只清处置与稍后提醒，不伪造已读。
 - `pending_count`（需要处理 N）= 持续中 + 未处置（既非已处理也非长期关注）+ 未处于未过期的稍后提醒；稍后提醒到期自动重新计入。
 - `recently_recovered`（恢复回音）= 最近 180 秒内结束的事件，最多 5 条，按结束时间倒序，附 `duration_seconds` 与严重程度；前端首次快照静默登记，之后新出现的恢复才提示。
 - 主动作映射由前端按规则执行，不改变处置状态：阵列降级 → 存储页定位该阵列；硬盘健康 / 硬盘温度 → 该盘详情抽屉；存储空间容量 → 定位该空间；温度过高 → 传感页；内存不足 → 内存页；CPU 占用 → CPU 页；磁盘写入 → 存储页；网络收发 → 网络页；其余 → 告警页。
-- 权限（D4）：所有登录用户可查看全部监控、告警、通知、服务目录、一键体检、事件回放与时段画像并导出 CSV；只有管理员能改变告警的共享状态（`POST /api/alerts/state` 非管理员返回 403「需要管理员权限才能处置告警」）、修改关注与别名（`PUT /api/settings` 非管理员 403）；容器配置详情（`GET /api/entity/container/<id>` 的 `inspect`）与按需日志（`GET /api/container/logs`，非管理员 403）仅管理员可见；通知已读（`POST /api/notifications/read`）只是阅读标记，所有登录用户可用；外部通知的配置、开启、测试与发送记录仅管理员可用（非管理员 `GET /api/notify` 只返回 `{admin:false}`）。前端对非管理员禁用处置按钮、关注 / 别名按钮与容器日志按钮并标明原因、不自动弹出紧急告警框，收到 403 时显示中文提示。
+- 权限（D4）：所有登录用户可查看全部监控、告警、通知、服务目录、一键体检、事件回放与时段画像并导出 CSV；只有管理员能改变告警的共享状态（`POST /api/alerts/state` 非管理员返回 403「需要管理员权限才能处置告警」）、修改关注与别名与其余设置（`PUT /api/settings` 非管理员 403）；唯一例外是外观主题 `PUT /api/settings/theme` 对所有登录用户开放（与顶栏主题切换一致）；容器配置详情（`GET /api/entity/container/<id>` 的 `inspect`）与按需日志（`GET /api/container/logs`，非管理员 403）仅管理员可见；通知已读（`POST /api/notifications/read`）只是阅读标记，所有登录用户可用；外部通知的配置、开启、测试与发送记录仅管理员可用（非管理员 `GET /api/notify` 只返回 `{admin:false}`）。前端对非管理员禁用处置按钮、关注 / 别名按钮与容器日志按钮并标明原因、不自动弹出紧急告警框，收到 403 时显示中文提示。
 - 清理告警记录同时清理 `alert_events` / `alert_daily` / `alert_reads` / `alert_acks` / `alert_snoozes`；每日聚合重建时清理孤儿稍后提醒。
 
 ### 外部通知渠道（0.3.0）
@@ -174,13 +177,13 @@
 - 用途：把应用内告警（触发 / 升级 / 恢复）与容器事件（退出 / 重启 / OOM / 健康异常，动作 `docker_die` / `docker_restart` / `docker_oom` / `docker_health`，类别显示「容器事件」）推送到管理员配置的外部渠道：飞书（`feishu`：一键授权应用私聊为主，群自定义机器人 Webhook 为备选）、邮件 SMTP（`email`）与通用 Webhook（`webhook`）。外部渠道**默认全部关闭**；只有管理员可在 设置 → 通知 中配置并开启，非管理员只看到无权限说明；`settings.notify` 不再出现在 `/api/snapshot` 与 `/api/settings`，`PUT /api/settings` 携带 `notify` 一律返回 400「通知配置请通过通知设置接口保存」。
 - 推送策略：`notify.min_severity` 取 `critical`（仅故障）/ `severe`（故障与严重，默认）/ `warning`（全部告警），等于或高于门槛才推送；`notify.recovered` 控制是否发送恢复通知；仅记录模式（`record_only`）的告警不推送；同一事件动作严重程度按 `job_key = event_id|action|severity` 去重。
 - 渠道配置与校验：
-  - 飞书一键授权（设备流，推荐）：管理员 `POST /api/notify/feishu/auth/start` 由后端向 `https://accounts.feishu.cn/oauth/v1/app/registration`（Lark 为 `https://accounts.larksuite.com/oauth/v1/app/registration`）发送表单 `action=begin&archetype=PersonalAgent&auth_method=client_secret&request_user_info=open_id tenant_brand`，返回 `verification_uri_complete` / `user_code` / `expires_in` / `interval` 并只保存在进程内存（重启后需重新发起）；前端按 `interval` 轮询管理员接口 `GET /api/notify/feishu/auth/status`，后端以 `action=poll&device_code=…` 换取结果：`authorization_pending` 继续等待、`slow_down` 增大间隔、`access_denied` / `expired_token` 结束并给出中文原因；成功后把 `{app_id, app_secret, open_id, brand}` 写入 `notify-secrets.json`（0600）并在 `config.json` 启用飞书渠道，配置写入失败会回滚凭据文件；`tenant_brand=lark` 且缺凭据时自动改走 Lark 端点重试一次。应用凭据只能由该流程写入，通用 `PUT /api/notify` 拒绝注入 `app_id` / `app_secret` / `open_id`。
+  - 飞书一键授权（设备流，推荐）：管理员 `POST /api/notify/feishu/auth/start` 由后端向 `https://accounts.feishu.cn/oauth/v1/app/registration`（Lark 为 `https://accounts.larksuite.com/oauth/v1/app/registration`）发送表单 `action=begin&archetype=PersonalAgent&auth_method=client_secret&request_user_info=open_id tenant_brand`，返回 `verification_uri_complete` / `user_code` / `expires_in` / `interval` 并只保存在进程内存（重启后需重新发起）；前端按 `interval` 轮询管理员接口 `GET /api/notify/feishu/auth/status`，后端以 `action=poll&device_code=…` 换取结果：`authorization_pending` 继续等待、`slow_down` 增大间隔、`access_denied` / `expired_token` 结束并给出中文原因；成功后把 `{app_id, app_secret, open_id, brand}` 写入 `notify-secrets.json`（0600）并在 `config.json` 启用飞书渠道，配置写入失败会回滚凭据文件；`tenant_brand=lark` 且缺凭据时自动改走 Lark 端点重试一次；仅当返回完整的 `app_id` / `app_secret` / `open_id` 时才写入凭据并启用渠道，缺任一项则授权失败并提示重试。应用凭据只能由该流程写入，通用 `PUT /api/notify` 拒绝注入 `app_id` / `app_secret` / `open_id`。
   - 飞书发送：已授权应用时优先用应用私聊——先调 `POST {open.feishu.cn|open.larksuite.com}/open-apis/auth/v3/tenant_access_token/internal` 换取并内存缓存 `tenant_access_token`（约 2 小时，提前 60 秒刷新，不落盘），再 `POST /open-apis/im/v1/messages?receive_id_type=open_id`，`msg_type="interactive"`、`content` 为交互卡片 JSON（标题、对象、严重程度、时间、详情与页脚注）；遇到 token 失效错误码（99991661 / 99991663 / 99991664 / 99991668）强制刷新后重试一次。
   - 飞书群机器人 Webhook（备选）：地址必须是 `https://open.feishu.cn/open-apis/bot/v2/hook/…` 或 `https://open.larksuite.com/…`，不含查询参数与账号信息；签名密钥可选。请求体为 `msg_type: "interactive"` + `card`（与应用私聊同一张卡片结构），设置密钥时加 `timestamp` 与 `sign`（`string_to_sign = "{timestamp}\n{secret}"`，空消息 HMAC-SHA256 后 Base64）；响应 `code` 或 `StatusCode` 非 0 视为失败；未授权应用时才使用 Webhook。
-  - 邮件：SMTP 服务器、端口（1–65535）、加密方式 `ssl`（默认，通常 465）或 `starttls`（通常 587）、发件人、1–10 个收件人（逗号 / 分号分隔）；SMTP 账号与密码同时填写或同时留空（支持不认证中继）；使用标准库 `smtplib` 与 `EmailMessage`，超时 10 秒。
-  - 通用 Webhook：`http://` 或 `https://` 地址，POST JSON（含 `source` / `version` / `event` / `event_id` / `severity` / `title` / `subject` / `detail` / `triggered_at` / `sent_at` / `text`）；设置签名密钥时带请求头 `X-Maibo-Signature: sha256=<HMAC-SHA256(密钥, 原始请求体) 十六进制>`。
+  - 邮件：SMTP 服务器、端口（1–65535）、加密方式 `ssl`（默认，通常 465）或 `starttls`（通常 587）、发件人、1–10 个收件人（逗号 / 分号分隔）；SMTP 账号与密码同时填写或同时留空（支持不认证中继），账号 ≤ 255 字符，密码 1–512 字符、允许空格、拒绝换行 / 控制字符；使用标准库 `smtplib` 与 `EmailMessage`，超时 10 秒。
+  - 通用 Webhook：`http://` 或 `https://` 地址（0.6.33 起与飞书群机器人地址一致：去除首尾空白后长度 ≤ 2048，拒绝内部空白、换行、NUL 与控制字符），POST JSON（含 `source` / `version` / `event` / `event_id` / `severity` / `title` / `subject` / `detail` / `triggered_at` / `sent_at` / `text`）；设置签名密钥时带请求头 `X-Maibo-Signature: sha256=<HMAC-SHA256(密钥, 原始请求体) 十六进制>`。
 - 凭据与边界：飞书应用凭据（`app_id` / `app_secret` / `open_id` / `brand`）、Webhook 地址与密钥、邮箱账号密码、通用 Webhook 地址与密钥只保存在 `${TRIM_PKGETC}/notify-secrets.json`（权限 0600），不写入 `config.json`；`GET /api/notify`（仅管理员）只返回 `configured` / `webhook_url_set` / `secret_set` / `app_set` / `open_id_set` / `brand` / `mode`（`app` 或 `webhook`）/ `auth_set` 等标志，绝不回显凭据；保存凭据时留空表示保持不变，`clear_secrets` 清除该渠道全部凭据（含飞书授权凭据）并自动关闭渠道。发送记录只写渠道、事件、标题 / 对象、结果与中文错误摘要，不记录地址与凭据；日志同样不打印凭据。
-- 投递与重试：告警钩子只提交本地任务（`notify_jobs`），独立后台线程 `maibo-notify` 发送，不阻塞采样；每次渠道尝试写 `notify_log`（保留 365 天、最多 1000 条）；渠道失败最多尝试 3 次，退避 60 秒 / 5 分钟，重试只发送上次未成功的渠道；部分渠道成功时已送达渠道记入 `delivered`，重启后仅恢复未完成任务；已完成任务保留 30 天。单次 HTTP / 飞书请求超时 8 秒（授权设备流 10 秒）。清空通知记录时递增清理代次（epoch）：正在发送中的任务或发送测试返回后检测到代次变化会直接放弃写回，不会把记录或任务写回刚清空的表。
+- 投递与重试：告警钩子只提交本地任务（`notify_jobs`），独立后台线程 `maibo-notify` 发送，不阻塞采样；每次渠道尝试写 `notify_log`（保留 365 天、最多 1000 条）；渠道失败最多尝试 3 次，退避 60 秒 / 5 分钟，重试只发送上次未成功的渠道；部分渠道成功时已送达渠道记入 `delivered`，重启后仅恢复未完成任务；已完成任务保留 30 天。单次 HTTP / 飞书请求超时 8 秒（授权设备流 10 秒）。清空通知记录时递增清理代次（epoch）：在途任务在每个任务开始前与每次渠道发送前检测代次变化并放弃，发送测试返回后检测到代次变化也不写回，不会把记录或任务写回刚清空的表，也不会继续外发已清空批次。
 - 发送测试：`POST /api/notify/test`（仅管理员）对指定渠道使用已保存配置同步发送一条测试消息并记入 `notify_log`（`kind = test`）；测试消息样例与测试记录同源（`TEST_MESSAGE_SAMPLE` / `_test_job`：标题「测试通知」、对象「CPU 温度（示例）」、严重程度 `severe`，记录 `action = test` 的 `severity_label` 固定显示「测试」）；未配置时返回中文提示；地址 / 服务器 / 设备错误统一转为中文摘要，不包含 URL 与凭据；前端请求超时 30 秒（覆盖最慢 SMTP 路径）。
 - 发送记录查询：`GET /api/notify/log?limit=100&offset=0&channel=&result=`（仅管理员）返回 `items`（每行含 `channel_label` / `kind_label` / `action_label` / `severity_label` / `title` / `subject` / `error` 等）、筛选后 `total`、全量 `all_total`、全量最新一条 `latest`、`has_more` 与回显的 `channel` / `result`；`limit` 夹紧 1–200、`offset` ≥ 0，`channel` 仅接受 `feishu|email|webhook`、`result` 仅接受 `ok|fail`（非法值视为不筛选）。告警抽屉通过 `event_deliveries` 读取该事件的外发记录（含 `title` / `subject` / 标签字段）与等待发送任务。
 - 清理与占用：`POST /api/data/clear` 新增 `scope: "notify"`，清空 `notify_jobs` 与 `notify_log`（不影响告警记录、系统事件与已保存的渠道设置）；`GET /api/data/stats` 新增「通知发送」分组（`notify_log` / `notify_jobs`）。

@@ -350,6 +350,8 @@
       // 刚写入设置后的几秒内以本地为准，避免在途的旧响应把开关拨回去
       if (res && res.settings && !state.settingsPending && Date.now() > state.settingsGuardUntil) {
         state.settings = res.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
       }
       if (res && res.alert_profiles) state.alertProfiles = res.alert_profiles;
       if (res && res.admin !== undefined) state.admin = !!res.admin;
@@ -404,6 +406,8 @@
       if (snap.alerts && snap.alerts.rule_stats) state.ruleStats = ruleStatsMap(snap.alerts.rule_stats);
       if (!state.settingsPending && snap.settings && Date.now() > state.settingsGuardUntil) {
         state.settings = snap.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
       }
       renderSnapshot(snap);
       if (wasOffline) {

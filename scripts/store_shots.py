@@ -47,7 +47,7 @@ SHOTS = [
     ("01-overview", "overview", ""),
     ("02-cpu", "cpu", ""),
     ("03-memory", "memory", ""),
-    ("04-storage", "storage", ""),
+    ("04-storage", "storage", "storage-topo"),
     ("05-sensors", "sensors", ""),
     ("06-containers", "containers", "services"),
     ("07-alerts", "alerts", ""),
@@ -125,9 +125,26 @@ window.MaiboShot = (function () {
     });
   }
 
+  async function fontCSS() {
+    // 0.6.23 起界面字体内置在 fonts/，foreignObject 栅格化时相对 URL 无法解析，
+    // 这里把三款 woff2 内嵌为 data URL，保证截图里的字体与交付包一致。
+    if (cssCache) return cssCache;
+    var css = await fetchText(BASE + 'maibo.css');
+    var urls = css.match(/url\("fonts\/[^"]+\.woff2"\)/g) || [];
+    for (var i = 0; i < urls.length; i++) {
+      var rel = urls[i].slice(5, -2);
+      try {
+        var data = await fetchDataURL(BASE + rel);
+        css = css.split(urls[i]).join('url("' + data + '")');
+      } catch (e) { /* 字体缺失退化为系统字体 */ }
+    }
+    cssCache = css;
+    return css;
+  }
+
   async function serialize(f, scrollY) {
     var d = f.contentDocument;
-    if (!cssCache) cssCache = await fetchText(BASE + 'maibo.css');
+    var css = await fontCSS();
     var clone = d.documentElement.cloneNode(true);
     clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
     clone.querySelectorAll('script').forEach(function (s) { s.remove(); });
@@ -136,16 +153,14 @@ window.MaiboShot = (function () {
     var head = clone.querySelector('head') || clone;
     var st = d.createElement('style');
     st.textContent = cssCache + '\nhtml,body{overflow:hidden!important}' +
-      '\n::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}';
+      '\n::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}' +
+      '\n*,*::before,*::after{animation:none!important;transition:none!important}' +
+      (scrollY
+        ? '\n.stalebar,.statusrow,.layout{transform:translateY(' + (-scrollY) + 'px)}' +
+          '\nbody::before{content:"";position:fixed;top:0;left:0;right:0;height:84px;' +
+          'background:inherit;background-attachment:fixed;z-index:39}'
+        : '');
     head.appendChild(st);
-    if (scrollY) {
-      // 模拟「页面已滚动」：顶栏固定，其余内容整体上移，等价于滚动后的视口
-      var topbar = clone.querySelector('.topbar');
-      if (topbar) {
-        topbar.setAttribute('style', (topbar.getAttribute('style') || '') +
-          ';position:fixed!important;top:12px;left:0;right:0;z-index:40;');
-      }
-    }
     var imgs = Array.prototype.slice.call(clone.querySelectorAll('img[src]'));
     for (var i = 0; i < imgs.length; i++) {
       var src = imgs[i].getAttribute('src');
@@ -171,7 +186,6 @@ window.MaiboShot = (function () {
 
   async function raster(html, scrollY) {
     var inner = '<foreignObject x="0" y="0" width="' + W + '" height="' + H + '">' + html + '</foreignObject>';
-    if (scrollY) inner = '<g transform="translate(0,' + (-scrollY) + ')">' + inner + '</g>';
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H +
       '" viewBox="0 0 ' + W + ' ' + H + '">' + inner + '</svg>';
     // 必须用 data URL：blob URL 绘到 canvas 会污染画布（toBlob 被拒）
@@ -212,6 +226,14 @@ window.MaiboShot = (function () {
       if (panel) {
         var top = panel.getBoundingClientRect().top + (f.contentWindow.pageYOffset || 0);
         scrollY = Math.max(0, Math.round(top) - 120);
+        await sleep(600);
+      }
+    } else if (action === 'storage-topo') {
+      var topo = d0.getElementById('storageTopoPanel');
+      if (topo) {
+        var sc = d0.getElementById('appScroll');
+        var topoTop = topo.getBoundingClientRect().top + (sc ? sc.scrollTop : 0);
+        scrollY = Math.max(0, Math.round(topoTop) - 84);
         await sleep(600);
       }
     }
@@ -394,12 +416,24 @@ class Handler(BaseHTTPRequestHandler):
         self._send_static(path.lstrip("/") or "index.html")
 
     def _send_api(self, name, query=""):
-        f = DATA_DIR / (name.replace("/", "_").replace("?", "_") + ".json")
+        key = name.split("?")[0]
+        q = parse_qs(query or "")
+        if key == "processes":
+            sort = (q.get("sort") or ["cpu"])[0]
+            f = DATA_DIR / ("processes_%s.json" % sort)
+            if not f.exists():
+                f = DATA_DIR / "processes.json"
+        elif key == "replay":
+            period = (q.get("period") or ["24h"])[0]
+            f = DATA_DIR / ("replay_%s.json" % period)
+            if not f.exists():
+                f = DATA_DIR / "replay.json"
+        else:
+            f = DATA_DIR / (name.replace("/", "_").replace("?", "_") + ".json")
         if not f.exists():
             self._send(404, b"{}")
             return
         raw = f.read_bytes()
-        key = name.split("?")[0]
         now = int(time.time())
         try:
             if key == "snapshot":

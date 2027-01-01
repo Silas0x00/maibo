@@ -25,6 +25,7 @@ DEFAULT_SETTINGS = {
     "config_version": CONFIG_VERSION,
     "refresh_interval": 2,
     "alert_profile": "quiet",
+    "theme": "light",
     "collect": {
         "sensors": True,
         "containers": True,
@@ -44,6 +45,8 @@ COLLECT_KEYS = ("sensors", "containers", "smart", "history", "process_history", 
 REFRESH_CHOICES = (1, 2, 5, 10)
 ALERT_PROFILES = ("quiet", "standard")
 ALERT_PROFILE_LABELS = {"quiet": "安静", "standard": "标准"}
+THEMES = ("light", "dark")
+THEME_LABELS = {"light": "浅色", "dark": "深色"}
 
 # 关注对象与别名：只接受磁盘 / 容器 / 服务 / 进程四类对象的稳定标识
 ENTITY_KEY_RE = re.compile(r"^(disk|container|service|process):[A-Za-z0-9_.:@\-]{1,120}$")
@@ -231,6 +234,12 @@ def sanitize_settings(raw, base=None):
             raise ValueError("提醒模式只能是 安静 / 标准")
         out["alert_profile"] = val
 
+    if "theme" in raw:
+        val = raw["theme"]
+        if not isinstance(val, str) or val not in THEMES:
+            raise ValueError("外观主题只能是 浅色 / 深色")
+        out["theme"] = val
+
     if "notify" in raw:
         out["notify"] = sanitize_notify_config(raw["notify"], base=out.get("notify"))
 
@@ -245,8 +254,8 @@ def sanitize_settings(raw, base=None):
 
     # version / config_version 由本函数自行写入；读回文件时允许出现，但忽略其值
     unknown = set(raw) - {"version", "config_version", "refresh_interval",
-                          "collect", "rule_overrides", "alert_profile", "notify",
-                          "watchlist", "aliases", "ignored_services"}
+                          "collect", "rule_overrides", "alert_profile", "theme",
+                          "notify", "watchlist", "aliases", "ignored_services"}
     if unknown:
         raise ValueError("未知的设置项：%s" % ", ".join(sorted(unknown)))
 

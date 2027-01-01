@@ -160,7 +160,9 @@ def build_judgment(sample, alerts_data, capabilities, recent_changes=None,
     # 计数取完整总数，列表只展示前若干条（超出部分由前端提示「另有 N 项」）
     todo = pending_items[:3]
     watch_all = watch_items + service_items
-    watch_total = len(watch_all)
+    alert_watch_total = alerts_data.get("alert_watch_count")
+    watch_total = (len(watch_items) if alert_watch_total is None
+                   else max(0, int(alert_watch_total))) + len(service_items)
     watch = watch_all[:5]
     if pending_count > 0:
         level = "action"

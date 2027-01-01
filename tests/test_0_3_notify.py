@@ -252,7 +252,7 @@ def test_secrets_and_describe():
         notifier = Notifier(paths, store)
         try:
             desc0 = notifier.describe()
-            check(desc0["admin"] is False if "admin" in desc0 else True,
+            check("admin" not in desc0,
                   "describe 只返回服务端字段（admin 由接口补充）")
             check(desc0["channels"]["webhook"]["configured"] is False
                   and desc0["channels"]["webhook"]["enabled"] is False,
@@ -775,7 +775,10 @@ def test_email_and_feishu():
                       and calls.get("port") == 587
                       and calls.get("order")[:3] == ["connect", "starttls", "login"],
                       "STARTTLS 模式先 starttls 再登录发送")
-                check("front:from@example.com" not in raw_log, "日志不含凭据字段")
+                raw_log_2 = json.dumps(notifier.log_rows(10), ensure_ascii=False)
+                check("mailer" not in raw_log_2 and "mail-pass-777" not in raw_log_2
+                      and "from@example.com" not in raw_log_2,
+                      "STARTTLS 发送记录不含账号 / 密码 / 发件人字段")
 
                 # 认证失败
                 class FakeAuthFail(FakeSMTPSSL):
@@ -1191,8 +1194,11 @@ def test_frontend_static():
     check("默认仅本机运行：不需要账号，也不做多机纳管" in html
           and "外部通知默认关闭，只有管理员在「通知」中开启渠道后，才会向对应渠道发送告警" in html,
           "通用边界文案同步为「默认仅本机 + 外部通知默认关闭」")
-    check("凭据单独保存在本机配置文件（权限 0600），保存后不再回显，也不会写入日志" in html,
-          "通知面板说明凭据 0600 且不回显")
+    check("把告警推送到外部渠道；外部渠道默认关闭，只有管理员可以配置" in html
+          and "开启后 Maibo 会向配置的飞书 / 邮件 / 通用 Webhook 发送告警" in html
+          and "凭据只保存在本机，保存后不再回显" in html
+          and "权限 0600" not in html and "不会写入日志" not in html,
+          "通知面板说明精简为面向用户的表述，不再暴露文件权限与日志实现细节")
     check("function renderNotify" in js and "function saveNotify" in js
           and "function testNotify" in js and "function clearNotifySecret" in js
           and "function loadNotifyLog" in js and "function renderNotifyLog" in js,

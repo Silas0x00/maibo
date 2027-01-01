@@ -106,6 +106,7 @@
   function renderSettingsState() {
     // 设置弹层关闭时不重写隐藏控件；打开设置时由 openSettings 立即同步一次
     if (!settingsOpen) return;
+    syncThemeControls();
     if (state.settingsPending) return;
     var s = currentSettings();
     var r = s.refresh_interval || 2;
@@ -128,6 +129,7 @@
         : !(s.collect && s.collect[key] === false);
       if (sw.classList.contains('on') !== on) sw.classList.toggle('on', on);
       setAttrIf(sw, 'aria-checked', on ? 'true' : 'false');
+      if (sw.disabled !== admin) sw.disabled = admin;
       var swTip = admin ? '需要管理员权限才能修改' : '';
       if (sw.title !== swTip) sw.title = swTip;
     });
@@ -314,7 +316,7 @@
   }
 
   function renderAbout(ctx) {
-    setText('aboutVersion', ctx.snap.version || '0.6.29');
+    setText('aboutVersion', ctx.snap.version || '0.6.35');
     var bits = [];
     if (ctx.host.cpu_model) bits.push(ctx.host.cpu_model);
     if (ctx.host.cores || ctx.host.threads) bits.push((ctx.host.cores || 0) + ' 核 ' + (ctx.host.threads || 0) + ' 线程');
@@ -336,7 +338,11 @@
       body: JSON.stringify(patch)
     }).then(function (res) {
       state.settingsPending = false;
-      if (res && res.settings) state.settings = res.settings;
+      if (res && res.settings) {
+        state.settings = res.settings;
+        if (Date.now() < (state.themeGuardUntil || 0)) state.settings.theme = currentTheme();
+        else adoptServerTheme(state.settings.theme);
+      }
       state.settingsGuardUntil = Date.now() + 6000;
       if (res && res.admin !== undefined) state.admin = !!res.admin;
       renderSettingsState();
@@ -436,7 +442,7 @@
     },
     local: {
       title: '重置本机显示偏好', confirm: '重置偏好', danger: false,
-      html: '<p>主题、存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
+      html: '<p>存储页显示模式、告警范围、每页条数、传感曲线显隐与引导标记会恢复默认，随后页面重新加载</p>' +
         '<p>不影响服务端设置、告警记录与历史采样</p>'
     }
   };
@@ -605,7 +611,7 @@
   }
 
   function clearLocalPrefs() {
-    ['maibo-theme', 'maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY].forEach(function (k) {
+    ['maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
     showFlash('本机显示偏好已重置，正在重新加载…');
@@ -628,6 +634,7 @@
       body: JSON.stringify({
         refresh_interval: 2,
         alert_profile: 'quiet',
+        theme: 'light',
         collect: { sensors: true, containers: true, smart: true, history: true, process_history: true, wake_hdd: false },
         watchlist: [],
         aliases: {},
@@ -639,6 +646,7 @@
       state.settingsPending = false;
       if (res && res.settings) state.settings = res.settings;
       state.settingsGuardUntil = Date.now() + 6000;
+      if (res && res.settings) adoptServerTheme(res.settings.theme, { force: true });
       state.rulesDirty = false;
       state.rules = null;
       renderSettingsState();

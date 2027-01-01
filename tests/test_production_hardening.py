@@ -191,11 +191,12 @@ def test_settings_consistency():
     check("关闭后停止记录历史与聚合，「今日」统计与累计观测不再更新" in HTML
           and "已有数据保留，可随时重新开启" in HTML,
           "S-04 关闭「记录历史与聚合」的副作用写入设置说明")
-    # S-05 重置本机偏好 6 个键 + 文档同步
-    check("['maibo-theme', 'maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY]" in JS
+    # S-05 重置本机偏好 5 个键（主题改存应用设置）+ 文档同步
+    check("['maibo-storage-mode', 'maibo-alert-range', 'maibo-alert-page-size', SENS_VIS_KEY, ONBOARD_KEY]" in JS
+          and "maibo-theme" not in JS.split("function clearLocalPrefs()", 1)[1].split("function restoreDefaults()", 1)[0]
           and "传感曲线显隐" in JS
-          and "重置本机显示偏好清 6 个 key" in SPEC,
-          "S-05 重置本机显示偏好包含 6 个键并与文档一致")
+          and "重置本机显示偏好清 5 个 key" in SPEC,
+          "S-05 重置本机显示偏好包含 5 个键（外观主题改存应用设置）并与文档一致")
     # S-06 恢复默认规则说明与直接生效（0.6.24：不再弹确认框）
     check("采集项恢复默认（允许唤醒休眠硬盘保持关闭）" in HTML
           and "告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认" in HTML

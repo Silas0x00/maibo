@@ -70,7 +70,9 @@ python3 tests/test_0_6_network.py             # 0.6.4 网络板块页首改版
 python3 tests/test_0_6_notify_log.py          # 0.6.6–0.6.7 通知文案、最近发送筛选与关于页文档链接
 python3 tests/test_0_6_fonts.py               # 0.6.23–0.6.24 内置字体、字体栈 / 字重、OFL 许可文本、woff2 MIME 与分享图字体
 python3 tests/test_0_6_ui_fix.py              # 0.6.24–0.6.26 界面修复：滚动区玻璃防漏绘 / 铃铛角标与未读红点 / 设置首行间距 / 悬浮单核高亮 / 布局 / 休眠文案 / info SVG / 恢复默认
-python3 tests/test_0_6_storage_topology.py    # 0.6.28 磁盘显示补全与图形化存储拓扑 + 0.6.29 多存储空间折叠 / 聚合（系统盘行 / SVG 拓扑 / 动画 / 响应式 / 版本同步）
+python3 tests/test_0_6_storage_topology.py    # 0.6.28 磁盘显示补全与图形化存储拓扑 + 0.6.29 多存储空间折叠 / 聚合 + 0.6.30 拓扑磁盘实时读写 + 0.6.31–0.6.32 拓扑系统盘 lane 配色（0.6.32 品牌蓝）（系统盘行 / SVG 拓扑 / 动画 / 响应式 / 版本同步）
+python3 tests/test_0_6_audit.py               # 0.6.33 上线前审计回归：告警无观测不误恢复 / 通知凭据与清空代次 / 前端焦点与禁用态 / 文档版本同步
+python3 tests/test_0_6_settings.py            # 0.6.34–0.6.35 设置体验与主题同步：外观主题持久化 / 双向同步 / 跨标签 URL 同步 / 通知说明精简 / 导出区粒度分段与导出 CSV
 python3 tests/test_0_6_press_modal.py         # 0.6.5 按压反馈、禁用态、弹层动效与设置控件统一（0.6.12–0.6.13）
 python3 tests/test_0_6_process.py             # 0.6.2–0.6.3 进程分组行交互、抽屉展示与分组资源
 python3 tests/test_alert_disposition.py       # 告警四态处置、稍后提醒、恢复回音
@@ -102,7 +104,7 @@ python3 scripts/preflight.py --tests          # 等价于预检 + 依次运行�
 4. `frontend/src/settings.js`（生成到 `package/app/www/maibo.js`）→ `ctx.snap.version || '<x.y.z>'` 回退值（改分片后运行 `python3 scripts/build_frontend.py`）
 5. `package/cmd/main` → `TRIM_APPVER:-<x.y.z>` 回退值
 
-另：`frontend/src/settings-notify.js` 中 Webhook 请求示例的 `"version"` 字段会被部分回归测试断言为当前版本号，属于手工同步项；`scripts/preflight.py` 目前只校验以上五处。
+另：`frontend/src/settings-notify.js` 中 Webhook 请求示例的 `"version"` 字段会被部分回归测试断言为当前版本号，需手工同步；`scripts/preflight.py` 同时校验 Webhook 示例版本、manifest `changelog` 以当前版本号开头与 `CHANGELOG.md` 顶部版本。
 
 版本策略：0.x 阶段用户可感知的大更新升次版本、修复升补丁版本，不复用已发布版本号（0.1.x → 0.2.0 起按次版本里程碑交付）；不兼容的数据或配置变更需在 `changelog` 写明并在后端做兼容（旧 `config.json` 与旧库结构升级不丢配置）。发布时同步更新仓库根 `CHANGELOG.md`。
 
@@ -120,7 +122,7 @@ bash scripts/package.sh --test     # 预检 + 全量回归 + 构建
 
 ### 包内容检查
 
-- `preflight.py` 检查版本一致性、前端产物新鲜度、规模预算、Python / JS 语法与包内容：`package/` 只包含 `manifest`、`app/`、`cmd/`、`config/`、`ui/`、`wizard/`、`LICENSE` 与图标等打包必需文件。
+- `preflight.py` 检查版本一致性（含 Webhook 示例与 CHANGELOG 顶部）、前端产物新鲜度、规模预算、Python / JS 语法与包内容：`package/` 顶层白名单只允许 `manifest`、`app/`、`cmd/`、`config/`、`ui/`、`wizard/`、`LICENSE`、`ICON.PNG`、`ICON_256.PNG`，并拒绝隐藏文件（`wizard/.gitkeep` 除外）、超 1024 KB 图标与 `join-groups` 非 `docker` 的权限配置。
 - 不包含 `docs/`、`tests/`、`scripts/`、`.tmp/`、`developer.crt`、本地数据库 / 日志。
 - `package/config/privilege` 必须保持 `run-as=package`，`join-groups` 仅 `docker`；新增系统权限需有官方文档依据并同步文档。
 - `ICON.PNG`（64×64）与 `ICON_256.PNG`（256×256）存在且 ≤1024 KB。

@@ -94,6 +94,20 @@
   }
 
   function bindModeControls() {
+    // 外观主题：与顶栏月亮 / 太阳按钮共用同一写入入口，所有登录用户可切换
+    var themeSeg = byId('setTheme');
+    if (themeSeg) {
+      themeSeg.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
+        if (!btn || !themeSeg.contains(btn) || btn.disabled) return;
+        var next = btn.dataset.themeOpt === 'dark' ? 'dark' : 'light';
+        if (next === currentTheme() && !themeUrlOverride) return;
+        putThemeSetting(next, { flash: true }).catch(function (err) {
+          showFlash((err && err.message) || '保存失败');
+        });
+      });
+    }
+
     var settingsModeSeg = byId('setStorageMode');
     if (settingsModeSeg) {
       settingsModeSeg.addEventListener('click', function (e) {
@@ -646,25 +660,44 @@
         showFlash((err && err.message) || '导出失败');
       });
     });
-    // 设置 → 数据：导出历史聚合（分钟 / 小时 / 日）
-    $$('[data-export-history]').forEach(function (hbtn) {
-      hbtn.addEventListener('click', function () {
-        if (hbtn.disabled) return;
-        var g = hbtn.dataset.exportHistory;
+    // 设置 → 数据：导出历史聚合（先选粒度，再点导出 CSV）
+    var grainSeg = byId('exportGrain');
+    var exportHistoryBtn = byId('exportHistoryBtn');
+    var exportGrain = 'hour';
+    if (grainSeg) {
+      var grainOn = $('.rseg-btn.on', grainSeg);
+      if (grainOn && grainOn.dataset.exportGrain) exportGrain = grainOn.dataset.exportGrain;
+      grainSeg.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.rseg-btn') : null;
+        if (!btn || !grainSeg.contains(btn) || btn.disabled) return;
+        var g = btn.dataset.exportGrain;
+        if (g !== 'minute' && g !== 'hour' && g !== 'day') return;
+        exportGrain = g;
+        $$('.rseg-btn', grainSeg).forEach(function (b) {
+          var on = b === btn;
+          if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+      });
+    }
+    if (exportHistoryBtn) {
+      exportHistoryBtn.addEventListener('click', function () {
+        if (exportHistoryBtn.disabled) return;
+        var g = exportGrain;
         var gLabel = g === 'minute' ? '分钟聚合' : (g === 'day' ? '日聚合' : '小时聚合');
-        hbtn.disabled = true;
+        exportHistoryBtn.disabled = true;
         fetchCsv('api/history/export?granularity=' + encodeURIComponent(g)).then(function (res) {
-          hbtn.disabled = false;
+          exportHistoryBtn.disabled = false;
           downloadBlob(res.blob, res.filename);
-          doneMark(hbtn, '已导出');
+          doneMark(exportHistoryBtn, '已导出');
           showFlash(res.truncated ? ('已导出前 ' + res.rows + ' 行（达到上限）')
             : ('已导出 ' + res.rows + ' 行' + gLabel));
         }).catch(function (err) {
-          hbtn.disabled = false;
+          exportHistoryBtn.disabled = false;
           showFlash((err && err.message) || '导出失败');
         });
       });
-    });
+    }
   }
 
   function bindNotificationCenter() {

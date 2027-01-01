@@ -59,7 +59,7 @@ Maibo is local-first by default and intentionally minimal in what it touches:
 - Reads local system interfaces (`/proc`, `/sys`, `statfs`, the local Docker Engine socket) and writes only to its own configuration, data, and temporary directories provided through `TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_PKGTMP`.
 - No account, no cloud service, and no telemetry; external notification channels are off by default and only contact the endpoints an admin explicitly configures and enables.
 - **SMART health data** (health status, wear, power-on hours, bad-sector counters) requires system permissions that are not available to an ordinary app package; where unreadable, the UI says so instead of guessing.
-- **HDD sleep protection** — by default, sleeping or unknown-state mechanical disks are skipped for temperature and SMART reads (shown as "asleep / not read"); enabling "wake sleeping HDDs" allows reads and may wake them, and the system or other programs may still wake disks.
+- **HDD sleep protection** — by default, sleeping or unknown-state mechanical disks are skipped for temperature and SMART reads (shown as "asleep / sleeping"); enabling "wake sleeping HDDs" allows reads and may wake them, and the system or other programs may still wake disks.
 - **Fan RPM** is managed internally by fnOS and is not exposed to apps through hwmon; the fan panel appears only when a reading is available.
 - **Port ownership** is resolved from `/proc/<pid>/fd` for processes in the same account, Docker port mappings, and optional read-only `systemctl list-sockets`; other processes are shown by system account or as unidentified.
 - Single-disk storage pools are presented as **single disk / no redundancy**, not as RAID.
@@ -75,7 +75,7 @@ python3 scripts/preflight.py
 python3 scripts/build_frontend.py --check
 node --check package/app/www/maibo.js
 
-# regression suites (auto-discovers all 18 test files; runs preflight first)
+# regression suites (auto-discovers all 23 test files; runs preflight first)
 python3 scripts/preflight.py --tests
 
 # rebuild the frontend bundle after editing frontend/src/*.js

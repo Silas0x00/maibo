@@ -135,8 +135,11 @@ def main():
     check("X-Maibo-Truncated" in js, "解析截断标记")
     check("达到上限" in js, "截断提示达到上限")
     check('id="alertOnlyCall"' in html, "告警页仅看主动提醒开关")
+    check('id="exportGrain"' in html and 'id="exportHistoryBtn"' in html
+          and "导出 CSV" in html,
+          "设置数据导出区为粒度分段 + 单个导出 CSV 按钮")
     for g in ("minute", "hour", "day"):
-        check(('data-export-history="%s"' % g) in html, "设置含历史 %s 聚合导出" % g)
+        check(('data-export-grain="%s"' % g) in html, "设置含历史 %s 聚合导出粒度" % g)
     check("is-reconly" in js, "告警记录只记录行降级样式")
     check("tag rec-only" in js, "告警记录只记录标签")
     check("仅看主动提醒" in js, "告警筛选状态文案")

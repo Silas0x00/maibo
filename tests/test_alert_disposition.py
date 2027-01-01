@@ -54,7 +54,7 @@ def expect_value_error(fn, msg):
 def _http(opener, port, method, path, payload=None, raw_body=None, headers=None):
     url = "http://127.0.0.1:%d%s%s" % (port, PREFIX, path)
     data = None
-    hdrs = {"X-Trim-User": "tester", "X-Trim-Admin": "true"}
+    hdrs = {"X-Trim-Userid": "1000", "X-Trim-Username": "tester", "X-Trim-Isadmin": "true"}
     if raw_body is not None:
         data = raw_body.encode("utf-8")
         hdrs["Content-Type"] = "application/json"

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""0.6.23–0.6.29 内置字体回归测试（静态断言，不访问外网）。
+"""0.6.23–0.6.32 内置字体回归测试（静态断言，不访问外网）。
 
 覆盖：
 1. 三款 woff2（Nunito / Noto Sans SC / JetBrains Mono）与三份 OFL 许可文本随包存在且内容未变
 2. maibo.css 的 @font-face、--font-sans / --font-num / --font-mono 与等宽替换
 3. server.py 静态 MIME（.woff2 → font/woff2）与同源 CSP
 4. 状态分享图使用内置字体栈并等待 document.fonts.load
-5. 版本五处 / 文档同步（0.6.29，保留 0.6.23–0.6.28 历史）
+5. 版本五处 / 文档同步（0.6.32，保留 0.6.23–0.6.31 历史）
 
 运行：python3 tests/test_0_6_fonts.py
 """
@@ -156,16 +156,25 @@ def test_share():
 
 def test_docs_version():
     print("[5] 版本与文档同步")
-    check("version                    = 0.6.29" in MANIFEST, "manifest 版本为 0.6.29")
-    check(re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None,
-          "manifest changelog 以 0.6.29：开头")
-    check('VERSION = "0.6.29"' in INIT, "__init__.py 版本为 0.6.29")
-    check('id="aboutVersion">0.6.29<' in HTML, "index.html 关于版本为 0.6.29")
-    check("ctx.snap.version || '0.6.29'" in JS, "maibo.js 回退版本为 0.6.29")
-    check('"version": "0.6.29"' in JS, "maibo.js Webhook 示例版本为 0.6.29")
-    check("TRIM_APPVER:-0.6.29" in CMDM, "cmd/main 回退版本为 0.6.29")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31"),
-          "CHANGELOG 顶部记录 0.6.29（2026-12-31）")
+    check("version                    = 0.6.35" in MANIFEST, "manifest 版本为 0.6.32")
+    check(re.search(r"^changelog\s+= 0\.6\.35：", MANIFEST, re.M) is not None,
+          "manifest changelog 以 0.6.32：开头")
+    check('VERSION = "0.6.35"' in INIT, "__init__.py 版本为 0.6.32")
+    check('id="aboutVersion">0.6.35<' in HTML, "index.html 关于版本为 0.6.32")
+    check("ctx.snap.version || '0.6.35'" in JS, "maibo.js 回退版本为 0.6.32")
+    check('"version": "0.6.35"' in JS, "maibo.js Webhook 示例版本为 0.6.32")
+    check("TRIM_APPVER:-0.6.35" in CMDM, "cmd/main 回退版本为 0.6.32")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.35 — 2027-01-01"),
+          "CHANGELOG 顶部记录 0.6.32（2026-12-31）")
+    block32 = CHANGELOG.split("## 0.6.32", 1)[1].split("## 0.6.31", 1)[0]
+    check("系统盘 lane" in block32 and "--accent" in block32 and "is-free" in block32,
+          "CHANGELOG 0.6.32 记录拓扑系统盘 lane 改用品牌蓝与中性灰范围")
+    block31 = CHANGELOG.split("## 0.6.31", 1)[1].split("## 0.6.30", 1)[0]
+    check("系统盘 lane" in block31 and "--disk" in block31 and "is-free" in block31,
+          "CHANGELOG 0.6.31 记录拓扑系统盘 lane 改用 --disk 与中性灰范围")
+    block30 = CHANGELOG.split("## 0.6.30", 1)[1].split("## 0.6.29", 1)[0]
+    check("拓扑" in block30 and "读写" in block30 and ".tpo-rw" in block30,
+          "CHANGELOG 0.6.30 记录拓扑磁盘实时读写")
     block29 = CHANGELOG.split("## 0.6.29", 1)[1].split("## 0.6.28", 1)[0]
     check("折叠" in block29 and "state.capVolsOpen" in block29,
           "CHANGELOG 0.6.29 记录多存储空间折叠")
@@ -201,12 +210,15 @@ def test_docs_version():
     check("0.6.23 已交付" in ROADMAP and "0.6.24 已交付" in ROADMAP
           and "0.6.25 已交付" in ROADMAP and "0.6.26 已交付" in ROADMAP
           and "0.6.27 已交付" in ROADMAP and "0.6.28 已交付" in ROADMAP
-          and "0.6.29 已交付" in ROADMAP and "Nunito" in ROADMAP,
-          "roadmap 记录 0.6.23 / 0.6.24 / 0.6.25 / 0.6.26 / 0.6.27 / 0.6.28 / 0.6.29 交付")
-    check("当前版本：**0.6.29**" in AGENTS and "内置字体（0.6.23）" in AGENTS
+          and "0.6.29 已交付" in ROADMAP and "0.6.30 已交付" in ROADMAP
+          and "0.6.32 已交付" in ROADMAP and "0.6.31 已交付" in ROADMAP and "Nunito" in ROADMAP,
+          "roadmap 记录 0.6.23 / 0.6.24 / 0.6.25 / 0.6.26 / 0.6.27 / 0.6.28 / 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 交付")
+    check("当前版本：**0.6.35**" in AGENTS and "内置字体（0.6.23）" in AGENTS
           and "界面修复（0.6.25）" in AGENTS and "界面修复（0.6.26）" in AGENTS
           and "存储显示与拓扑图（0.6.28）" in AGENTS
           and "多存储空间折叠与聚合（0.6.29）" in AGENTS
+          and "拓扑磁盘读写（0.6.30）" in AGENTS
+          and "拓扑系统盘 lane 配色（0.6.31–0.6.32）" in AGENTS
           and "--font-num" in AGENTS and "tests/test_0_6_fonts.py" in AGENTS,
           "AGENTS 同步当前版本、内置字体约定与测试命令")
     check("python3 tests/test_0_6_fonts.py" in DEV,
@@ -214,7 +226,7 @@ def test_docs_version():
 
 
 def main():
-    print("== 0.6.23–0.6.29 内置字体回归测试 ==")
+    print("== 0.6.23–0.6.32 内置字体回归测试 ==")
     test_assets()
     test_css()
     test_server()

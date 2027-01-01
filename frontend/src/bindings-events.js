@@ -1065,7 +1065,7 @@
     window.addEventListener('storage', function (e) {
       if (!e || !e.key) return;
       if (e.key === 'maibo-theme') {
-        if (e.newValue === 'dark' || e.newValue === 'light') setTheme(e.newValue, false);
+        syncThemeFromStorage(e.newValue);
       } else if (e.key === 'maibo-storage-mode') {
         setStorageMode(e.newValue === 'simple' ? 'simple' : 'pro', false);
       } else if (e.key === 'maibo-alert-range') {

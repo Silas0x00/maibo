@@ -1472,8 +1472,11 @@
           <span class="sval">原始 48 小时</span>
         </div>
         <div class="srow2">
-          <div class="st"><b>外观</b><span>默认浅色，可用顶栏月亮 / 太阳按钮切换；选择只保存在当前浏览器</span></div>
-          <span class="sval">仅本机浏览器</span>
+          <div class="st"><b>外观</b><span>默认浅色，可用顶栏月亮 / 太阳按钮切换</span><span>选择保存在应用设置中，顶栏与这里同步</span></div>
+          <div class="rseg" id="setTheme" role="radiogroup" aria-label="外观主题">
+            <button type="button" class="rseg-btn on" role="radio" aria-checked="true" data-theme-opt="light">浅色</button>
+            <button type="button" class="rseg-btn" role="radio" aria-checked="false" data-theme-opt="dark">深色</button>
+          </div>
         </div>
         <div class="srow2">
           <div class="st"><b>存储页显示</b><span>简约保留容量、温度、状态、风险、读写与存储拓扑</span><span>专业额外显示容量趋势、SMART 健康列、通电时长与成员明细</span><span>与存储页顶部切换同步，只保存在本机浏览器</span></div>
@@ -1503,11 +1506,11 @@
           <button type="button" class="sbtn" data-clear="reads">标为未读</button>
         </div>
         <div class="srow2">
-          <div class="st"><b>重置本机显示偏好</b><span>主题、存储显示、告警范围、每页条数、传感曲线显隐与引导标记恢复默认</span><span>不影响服务端设置与记录</span></div>
+          <div class="st"><b>重置本机显示偏好</b><span>存储显示、告警范围、每页条数、传感曲线显隐与引导标记恢复默认</span><span>不影响服务端设置与记录</span></div>
           <button type="button" class="sbtn" data-clear="local">重置</button>
         </div>
         <div class="srow2">
-          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒模式回到安静，采集项恢复默认（允许唤醒休眠硬盘保持关闭）</span><span>关注与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认</span></div>
+          <div class="st"><b>恢复默认设置</b><span>刷新频率回到每 2 秒，提醒模式回到安静，外观回到浅色，采集项恢复默认（允许唤醒休眠硬盘保持关闭）</span><span>关注与别名清空，已忽略的失败服务恢复显示，告警规则（阈值、持续时间、严重程度、提醒方式与启用状态）恢复默认</span></div>
           <button type="button" class="sbtn" data-clear="defaults">恢复默认</button>
         </div>
       </section>
@@ -1519,7 +1522,7 @@
       </section>
 
       <section class="spane" data-sbody="notify" hidden>
-        <p class="sd"><span>把告警推送到外部渠道；外部渠道默认关闭，只有管理员可以配置，开启后 Maibo 会访问你填写的飞书 / SMTP / Webhook 地址</span><span>凭据单独保存在本机配置文件（权限 0600），保存后不再回显，也不会写入日志</span></p>
+        <p class="sd"><span>把告警推送到外部渠道；外部渠道默认关闭，只有管理员可以配置</span><span>开启后 Maibo 会向配置的飞书 / 邮件 / 通用 Webhook 发送告警</span><span>凭据只保存在本机，保存后不再回显</span></p>
         <p class="ssave" id="notifyState" role="status" aria-live="polite" hidden></p>
         <div id="notifyBody"><div class="gh-empty">正在读取通知设置…</div></div>
       </section>
@@ -1582,19 +1585,22 @@
           <button type="button" class="sbtn" data-clear="notify">清空</button>
         </div>
         <h3 class="ssh">导出</h3>
-        <p class="sd"><span>按当前保留的数据导出 CSV（UTF-8 带 BOM，含范围、条数与时区），文件直接下载到浏览器</span><span>不写临时文件、不联网</span></p>
-        <div class="srow2 first">
-          <div class="st"><b>导出历史聚合</b><span>选择时间粒度导出历史聚合数据：分钟（保留 30 天）/ 小时与日（保留 1 年）</span><span>不导出 48 小时原始秒样本；所有登录用户可用</span></div>
-          <span class="hist-export">
-            <button type="button" class="sbtn" data-export-history="minute">分钟</button>
-            <button type="button" class="sbtn" data-export-history="hour">小时</button>
-            <button type="button" class="sbtn" data-export-history="day">日</button>
+        <p class="sd"><span>把当前保留的历史聚合数据导出为 CSV 文件，可直接用表格软件打开</span><span>文件包含范围、条数与时区；所有登录用户均可导出</span></p>
+        <div class="srow2 first export-row">
+          <div class="st"><b>历史聚合</b><span>选择时间粒度后点击「导出 CSV」</span><span>分钟保留 30 天，小时与日保留 1 年</span><span>不包含 48 小时原始秒样本</span></div>
+          <span class="export-ctl">
+            <div class="rseg" id="exportGrain" role="radiogroup" aria-label="导出时间粒度">
+              <button type="button" class="rseg-btn" role="radio" aria-checked="false" data-export-grain="minute">分钟</button>
+              <button type="button" class="rseg-btn on" role="radio" aria-checked="true" data-export-grain="hour">小时</button>
+              <button type="button" class="rseg-btn" role="radio" aria-checked="false" data-export-grain="day">日</button>
+            </div>
+            <button type="button" class="sbtn" id="exportHistoryBtn"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>导出 CSV</button>
           </span>
         </div>
       </section>
 
       <section class="spane" data-sbody="about" hidden>
-        <div class="srow2 first"><div class="st"><b>版本</b><span>本机运行，界面内置于应用</span></div><span class="sval" id="aboutVersion">0.6.29</span></div>
+        <div class="srow2 first"><div class="st"><b>版本</b><span>本机运行，界面内置于应用</span></div><span class="sval" id="aboutVersion">0.6.35</span></div>
         <div class="srow2"><div class="st"><b>系统</b><span id="aboutOs">—</span></div><span class="sval" id="aboutOsVal">—</span></div>
         <div class="srow2"><div class="st"><b>处理器 · 内存</b><span id="aboutDevice">—</span></div><span class="sval">本机</span></div>
         <div class="srow2">

@@ -200,16 +200,19 @@ def test_pages():
 
 
 def test_release_sync():
-    print("[6] 0.6.29 版本与文档同步")
-    check("version                    = 0.6.29" in MANIFEST, "manifest 版本为 0.6.29")
-    check(re.search(r"^changelog\s+= 0\.6\.29：", MANIFEST, re.M) is not None,
-          "manifest changelog 以 0.6.29：开头")
-    check('VERSION = "0.6.29"' in INIT, "__init__.py 版本为 0.6.29")
-    check('id="aboutVersion">0.6.29<' in HTML, "index.html 关于版本为 0.6.29")
-    check("ctx.snap.version || '0.6.29'" in JS, "maibo.js 回退版本为 0.6.29")
-    check('"version": "0.6.29"' in JS, "maibo.js Webhook 示例版本为 0.6.29")
-    check("TRIM_APPVER:-0.6.29" in CMDM, "cmd/main 回退版本为 0.6.29")
-    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.29 — 2026-12-31")
+    print("[6] 0.6.32 版本与文档同步")
+    check("version                    = 0.6.35" in MANIFEST, "manifest 版本为 0.6.32")
+    check(re.search(r"^changelog\s+= 0\.6\.35：", MANIFEST, re.M) is not None,
+          "manifest changelog 以 0.6.32：开头")
+    check('VERSION = "0.6.35"' in INIT, "__init__.py 版本为 0.6.32")
+    check('id="aboutVersion">0.6.35<' in HTML, "index.html 关于版本为 0.6.32")
+    check("ctx.snap.version || '0.6.35'" in JS, "maibo.js 回退版本为 0.6.32")
+    check('"version": "0.6.35"' in JS, "maibo.js Webhook 示例版本为 0.6.32")
+    check("TRIM_APPVER:-0.6.35" in CMDM, "cmd/main 回退版本为 0.6.32")
+    check(CHANGELOG.startswith("# Changelog\n\n## 0.6.35 — 2027-01-01")
+          and "## 0.6.31 — 2026-12-31" in CHANGELOG
+          and "## 0.6.30 — 2026-12-31" in CHANGELOG
+          and "## 0.6.29 — 2026-12-31" in CHANGELOG
           and "## 0.6.28 — 2026-12-31" in CHANGELOG
           and "## 0.6.27 — 2026-12-31" in CHANGELOG
           and "## 0.6.26 — 2026-12-31" in CHANGELOG
@@ -219,7 +222,7 @@ def test_release_sync():
           and "## 0.6.16 — 2026-12-30" in CHANGELOG
           and "## 0.6.11 — 2026-12-30" in CHANGELOG
           and "## 0.6.10 — 2026-12-30" in CHANGELOG
-          and "## 0.6.9 — 2026-12-30" in CHANGELOG, "CHANGELOG 顶部记录 0.6.29 并保留 0.6.28 / 0.6.27 / 0.6.26 / 0.6.21 / 0.6.19 / 0.6.17 / 0.6.16 / 0.6.13 / 0.6.11 / 0.6.10 / 0.6.9")
+          and "## 0.6.9 — 2026-12-30" in CHANGELOG, "CHANGELOG 顶部记录 0.6.32 并保留 0.6.31 / 0.6.30 / 0.6.29 / 0.6.28 / 0.6.27 / 0.6.26 / 0.6.21 / 0.6.19 / 0.6.17 / 0.6.16 / 0.6.13 / 0.6.11 / 0.6.10 / 0.6.9")
     check("## 0.6.8 — 2026-12-30" in CHANGELOG
           and "## 0.6.7 — 2026-12-30" in CHANGELOG
           and "## 0.6.6 — 2026-12-30" in CHANGELOG and "## 0.6.5 — 2026-12-30" in CHANGELOG,

@@ -58,7 +58,7 @@ maibo/
 | 模块 | 职责 |
 | --- | --- |
 | `server.py` | Unix Socket HTTP 服务（本地调试为 `127.0.0.1`）；网关路径前缀剥离、身份读取、API 路由、静态文件、CSP 与安全响应头、日志轮转 |
-| `maibo/config.py` | `TRIM_*` 路径解析、本地调试路径、设置读写与校验（`refresh_interval`、采集开关含 `wake_hdd` / `process_history`、`alert_profile`、`rule_overrides`、`watchlist` / `aliases`、`notify`、`config_version`），凭据文件路径 `notify-secrets.json` |
+| `maibo/config.py` | `TRIM_*` 路径解析、本地调试路径、设置读写与校验（`refresh_interval`、采集开关含 `wake_hdd` / `process_history`、`alert_profile`、`theme`（`light` / `dark`，默认 `light`）、`rule_overrides`、`watchlist` / `aliases`、`notify`、`config_version`），凭据文件路径 `notify-secrets.json` |
 | `maibo/collectors.py` | 系统数据采集：CPU（含每核频率 / 调频策略、物理核线程拓扑与核心类型）、内存、进程列表与归组（容器 / systemd 服务 / 内核线程 / 同名程序，按需全部进程与父子详情）、磁盘与阵列（含只读挂载 / 成员错误 / 一致性差异、机械盘电源状态与休眠跳过）、网络、温度传感器、GPU / NPU、端口、systemd 服务与失败单元、SMART |
 | `maibo/engine.py` | `Monitor` 调度采样、辅助线程、滚动缓存、能力项与快照组装（含 `judgment`）、事件回放 / 时段画像、服务目录与体检、容器日志 / 配置详情、告警引擎、系统事件与通知任务接线 |
 | `maibo/docker_client.py` | 只读 Docker Engine API 客户端、5 秒容器轮询器与 `DockerEventWatcher`（容器列表、stats、端口映射、诊断字段白名单、网络速率差分、容器事件有限拉取、按需 inspect 与日志读取） |
@@ -123,6 +123,7 @@ maibo/
 | `GET /api/rules` | 规则默认值、当前生效值、字段定义与当前用户是否管理员（含 `mode` / `mode_label`） |
 | `PUT /api/rules` | 保存规则覆盖（仅管理员） |
 | `GET /api/settings` / `PUT /api/settings` | 读取设置（含 `alert_profiles`；`settings.notify` 对外一律剔除，由 `/api/notify` 单独管理）/ 保存设置（仅管理员；携带 `notify` 返回 400，必须走 `PUT /api/notify`） |
+| `PUT /api/settings/theme` | 保存外观主题（请求体只接受 `theme: light|dark`，所有登录用户可写；非法值 / 多余字段 400，成功返回 `{"theme": "..."}`） |
 | `GET /api/health` | 健康检查 |
 
 CSV 响应带 `X-Maibo-Rows`、`X-Maibo-Truncated`（`1` / `0`）与 `Content-Disposition` 文件名，UTF-8 BOM 且首行 `#` 写范围、条数、导出时间与时区。
@@ -135,7 +136,7 @@ CSV 响应带 `X-Maibo-Rows`、`X-Maibo-Truncated`（`1` / `0`）与 `Content-Di
 
 | 路径 | 内容 |
 | --- | --- |
-| `${TRIM_PKGETC}/config.json` | 设置（含 `config_version`、`alert_profile`、`notify`）与规则覆盖（权限 0600） |
+| `${TRIM_PKGETC}/config.json` | 设置（含 `config_version`、`alert_profile`、`theme`、`notify`）与规则覆盖（权限 0600） |
 | `${TRIM_PKGETC}/notify-secrets.json` | 通知凭据：飞书应用凭据（`app_id` / `app_secret` / `open_id` / `brand`）与 Webhook 地址 / 密钥、SMTP 账号密码、通用 Webhook 地址与密钥（权限 0600，接口不回显） |
 | `${TRIM_PKGVAR}/maibo.db` | 历史、告警、系统事件、通知任务与发送记录、进程历史（SQLite，WAL 模式） |
 | `${TRIM_PKGVAR}/app.log` | 运行日志（启动与运行期按 5 MB 轮转，保留 3 份） |
@@ -178,7 +179,7 @@ SQLite 表与保留期：
 
 - 单页应用，共 10 个页面（概览 / CPU / 内存 / 存储 / 网络 / GPU / NPU / 传感 / 容器与服务 / 告警），切页同步 `?page=` 并保留 `?theme=`。
 - 只渲染当前可见页面；轮询在页面隐藏时暂停，`fetch` 带超时；DOM 写入守卫在文本 / 属性 / 类名 / 显隐 / 整块 HTML 未变化时跳过写入，静态模板按 HTML 缓存，隐藏页图表标记脏数据并在切页 / 布局变化时补画，`/api/history` 数据未变化时跳过重画。
-- 显示偏好只存 `localStorage`：`maibo-theme`、`maibo-storage-mode`、`maibo-alert-range`、`maibo-alert-page-size`、`maibo-sensor-vis`、`maibo-onboarded-v1`；答案层「上次查看」时间存 `maibo-ov-viewed`。
+- 外观主题存应用设置 `settings.theme`（`config.json`，默认 `light`，`PUT /api/settings/theme` 所有登录用户可写，顶栏与设置 → 通用 → 外观双向同步；`localStorage` 的 `maibo-theme` 仅作首屏缓存，`maibo-theme-synced` 记录旧版本地主题已迁入应用设置；跨标签同步与用户切换同步更新 `?theme=`，仅与首屏缓存不一致的 `?theme=` 视为显式预览覆盖（0.6.35）；其余显示偏好只存 `localStorage`：`maibo-storage-mode`、`maibo-alert-range`、`maibo-alert-page-size`、`maibo-sensor-vis`、`maibo-onboarded-v1`；答案层「上次查看」时间存 `maibo-ov-viewed`。
 - 概览首屏为硬件图表卡，其后为「值得关注」面板（`#worth`，`alerts.worth` 最多 4 条）与「回看」面板（历史回放 / 时段规律）；原答案层（`judgment` 状态句 / 依据 / 待办 / 留意 / 最近变化 / 盲区）收进标题旁「系统结论」状态按钮（显示 `judgment.label`）与弹框 `#conclModal`，顶栏铃铛仍是通知中心；一键体检入口位于「系统结论」弹层与移动端「更多」。首次访问弹出 30 秒首启卡替代默认 7 步导览（导览保留在设置 → 通用 → 使用引导）。
 - 容器与服务页含容器 / 服务 / 端口 / 目录四个页签；目录按 Compose 项目分组并展示配置体检与引擎占用，容器日志与配置详情仅管理员可见。
 - 分享面板（顶栏入口 `#shareBtn` 当前隐藏，底层代码与弹层保留）包含状态图（Canvas 自绘，使用内置字体栈并在绘制前等待字体就绪，默认隐藏主机名 / IP / 序列号）与页面截图（克隆 DOM 内联样式后经 SVG `foreignObject` 绘制到 Canvas；预览用 FileReader data URL，不放宽 CSP）；CSV 导出走统一 `fetchCsv` 并解析 `X-Maibo-Rows` / `X-Maibo-Truncated`。

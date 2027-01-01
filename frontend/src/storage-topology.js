@@ -191,13 +191,13 @@
     if (W < 560) {
       return {
         wide: false, W: W, pad: 10, diskGap: 10, diskBayPad: 8,
-        diskH: 64, volH: 80, arrH: 58, diskMin: 128, diskMax: 280
+        diskH: 80, volH: 80, arrH: 58, diskMin: 128, diskMax: 280
       };
     }
     var pad = W >= 820 ? 14 : (W >= 640 ? 12 : 10);
     return {
       wide: true, W: W, pad: pad, diskGap: 10,
-      diskBayPad: 8, diskH: 64, volH: 80, arrH: 58, diskMin: W >= 820 ? 150 : 130,
+      diskBayPad: 8, diskH: 80, volH: 80, arrH: 58, diskMin: W >= 820 ? 150 : 130,
       diskMax: W >= 820 ? 220 : 205,
       volW: W >= 820 ? 190 : (W >= 640 ? 176 : 168),
       arrW: W >= 820 ? 148 : (W >= 640 ? 134 : 120),
@@ -545,11 +545,35 @@
     return html + '</g>';
   }
 
+  function topoDiskRwInfo(d) {
+    if (diskSleepLabel(d)) return { text: '读写 —', muted: true, tip: null };
+    if (d.read_mbps == null && d.write_mbps == null) {
+      return { text: '读写 —', muted: true, tip: '—' };
+    }
+    var r = d.read_mbps == null ? null : Number(d.read_mbps);
+    var w = d.write_mbps == null ? null : Number(d.write_mbps);
+    if (r != null && w != null && r <= 0 && w <= 0) {
+      return { text: '空闲', muted: true, tip: '空闲' };
+    }
+    var text = '读 ' + (r != null ? fmtRateNum(r) : '—') +
+      ' · 写 ' + (w != null ? fmtRateNum(w) : '—') + ' MB/s';
+    var tip = '读 ' + (r != null ? fmtRate(r) : '—') +
+      ' · 写 ' + (w != null ? fmtRate(w) : '—');
+    return { text: text, muted: false, tip: tip };
+  }
+
   function topoDiskTip(d) {
     var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c)
       : (diskAsleep(d) ? '已休眠' : (diskTempSkipped(d) ? '休眠中' : '—'));
+    var sleepTxt = diskSleepLabel(d);
+    var rw = topoDiskRwInfo(d);
     var bits = [d.name, d.model || '—', fmtBytes(d.size_bytes), d.type || '',
-      '温度 ' + tempTxt, diskState(d).label, '点击查看详情'];
+      '温度 ' + tempTxt];
+    if (rw.tip) bits.push('读写：' + rw.tip);
+    if (!sleepTxt && d.busy_pct != null && !isNaN(d.busy_pct)) {
+      bits.push('繁忙度 ' + fmtPct1(d.busy_pct));
+    }
+    bits.push(diskState(d).label, '点击查看详情');
     return bits.join(' · ');
   }
 
@@ -561,9 +585,9 @@
       return '<g class="tpo-node tpo-disk is-missing">' +
         '<title>' + esc(nm + ' · ' + meta) + '</title>' +
         '<rect class="tpo-node-bg" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + TOPO_NODE_R + '"/>' +
-        '<text class="tpo-dev" x="' + (x + 10) + '" y="' + (y + 25) + '">' + esc(topoTrunc(nm, w - 20, 11.5)) + '</text>' +
-        '<text class="tpo-sub" x="' + (x + 10) + '" y="' + (y + 43) + '">' + esc(topoTrunc(meta, w - 20, 10)) + '</text>' +
-        '<text class="tpo-state is-bad" x="' + (x + 10) + '" y="' + (y + 58) + '">未检测到</text>' +
+        '<text class="tpo-dev" x="' + (x + 10) + '" y="' + (y + 29) + '">' + esc(topoTrunc(nm, w - 20, 11.5)) + '</text>' +
+        '<text class="tpo-sub" x="' + (x + 10) + '" y="' + (y + 49) + '">' + esc(topoTrunc(meta, w - 20, 10)) + '</text>' +
+        '<text class="tpo-state is-bad" x="' + (x + 10) + '" y="' + (y + 68) + '">未检测到</text>' +
         '</g>';
     }
     var d = item.disk;
@@ -578,6 +602,9 @@
     var modelTxt = topoTrunc(d.model || '—', w - 16, 10);
     var stateW = topoMeasure(stt.label, 10);
     var capTxt = topoTrunc(fmtBytes(d.size_bytes) + ' · ' + typeShort, Math.max(20, w - 16 - stateW - 6), 10);
+    var rw = topoDiskRwInfo(d);
+    var rwMax = Math.max(24, w - 16);
+    var rwTxt = topoTrunc(rw.text, rwMax, 10);
     var aria = '查看 ' + d.name + ' 详情：' + (d.model || '—') + '，' + fmtBytes(d.size_bytes) + '，' + stt.label;
     return '<g class="tpo-node tpo-disk is-link" data-entity="' + esc(ent('disk', d.name)) +
       '" data-topo-disk="' + esc(d.name) + '" role="button" tabindex="0" aria-label="' + esc(aria) + '">' +
@@ -592,6 +619,8 @@
       '<text class="tpo-sub" x="' + (x + 8) + '" y="' + (y + 57) + '">' + esc(capTxt) + '</text>' +
       '<text class="tpo-state is-' + esc(stt.cls) + '" data-topo-state="' + esc(d.name) + '" x="' + (x + w - 8) +
         '" y="' + (y + 57) + '" text-anchor="end">' + esc(stt.label) + '</text>' +
+      '<text class="tpo-rw' + (rw.muted ? ' is-muted' : '') + '" data-topo-rw="' + esc(d.name) +
+        '" data-topo-rw-w="' + rwMax + '" x="' + (x + 8) + '" y="' + (y + 73) + '">' + esc(rwTxt) + '</text>' +
       '</g>';
   }
 
@@ -675,7 +704,7 @@
   function topoIndexLive(host) {
     var map = {
       vpct: {}, vbar: {}, vused: {}, vtitle: {},
-      temp: {}, state: {}, led: {}, dtitle: {}, arrpct: {}, syncbar: {}
+      temp: {}, state: {}, led: {}, rw: {}, dtitle: {}, arrpct: {}, syncbar: {}
     };
     function collect(sel, bucket, attr) {
       $$(sel, host).forEach(function (el) {
@@ -690,6 +719,7 @@
     collect('[data-topo-temp]', map.temp, 'data-topo-temp');
     collect('[data-topo-state]', map.state, 'data-topo-state');
     collect('[data-topo-led]', map.led, 'data-topo-led');
+    collect('[data-topo-rw]', map.rw, 'data-topo-rw');
     collect('[data-topo-dtitle]', map.dtitle, 'data-topo-dtitle');
     collect('[data-topo-arrpct]', map.arrpct, 'data-topo-arrpct');
     collect('[data-topo-syncbar]', map.syncbar, 'data-topo-syncbar');
@@ -747,8 +777,9 @@
       var tempEl = map.temp[d.name];
       var ledEl = map.led[d.name];
       var stateEl = map.state[d.name];
+      var rwEl = map.rw[d.name];
       var titleEl = map.dtitle[d.name];
-      if (!tempEl && !ledEl && !stateEl && !titleEl) return;
+      if (!tempEl && !ledEl && !stateEl && !titleEl && !rwEl) return;
       var tempTxt = d.temp_c != null && !isNaN(d.temp_c) ? fmtTemp(d.temp_c) : '—';
       var tempCls = 'tpo-temp' + (diskTempTier(d) ? ' is-hot'
         : ((diskAsleep(d) || diskTempSkipped(d)) ? ' is-muted' : ''));
@@ -757,6 +788,12 @@
       var stt = diskState(d);
       topoSetText(stateEl, stt.label);
       topoSetClass(stateEl, 'tpo-state is-' + stt.cls);
+      if (rwEl) {
+        var rw = topoDiskRwInfo(d);
+        var rwMax = Number(rwEl.getAttribute('data-topo-rw-w')) || 96;
+        topoSetText(rwEl, topoTrunc(rw.text, rwMax, 10));
+        topoSetClass(rwEl, 'tpo-rw' + (rw.muted ? ' is-muted' : ''));
+      }
       var busy = d.busy_pct != null && !isNaN(d.busy_pct) ? Number(d.busy_pct) : 0;
       var active = !diskAsleep(d) && !diskTempSkipped(d) && !d.faulty &&
         (busy > 1.5 || Number(d.read_mbps) > 0.2 || Number(d.write_mbps) > 0.2);

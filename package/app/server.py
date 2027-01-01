@@ -70,6 +70,7 @@ POST_ROUTES = {
 }
 PUT_ROUTES = {
     "/api/settings": ("_handle_settings_put", True, "需要管理员权限才能修改设置"),
+    "/api/settings/theme": ("_handle_theme_put", False, ""),
     "/api/rules": ("_handle_rules_put", True, "需要管理员权限才能修改告警规则"),
     "/api/notify": ("_handle_notify_put", True, "需要管理员权限才能配置通知"),
 }
@@ -757,6 +758,28 @@ class MaiboHandler(BaseHTTPRequestHandler):
                  user.get("name") or user["uid"], updated.get("refresh_interval"),
                  updated.get("collect"), sorted((updated.get("rule_overrides") or {}).keys()))
         self._send_json(200, {"settings": self._sanitize_settings(updated), "admin": True})
+
+    def _handle_theme_put(self, user):
+        """更新外观主题（所有登录用户可用，是唯一允许非管理员写入的设置项）。"""
+        data, err = self._read_json_body()
+        if err:
+            self._error_json(400, err)
+            return
+        if set(data.keys()) != {"theme"}:
+            self._error_json(400, "外观主题接口只接受 theme 字段")
+            return
+        try:
+            updated = self.mon.settings.update({"theme": data.get("theme")})
+        except ValueError as exc:
+            self._error_json(400, str(exc))
+            return
+        except OSError:
+            log.exception("写入外观主题失败")
+            self._error_json(500, "写入外观主题失败")
+            return
+        log.info("theme updated by %s: %s",
+                 user.get("name") or user["uid"], updated.get("theme"))
+        self._send_json(200, {"theme": updated["theme"]})
 
     def _handle_rules_put(self, user):
         if not user["is_admin"]:
